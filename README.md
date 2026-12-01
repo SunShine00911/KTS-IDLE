@@ -1,0 +1,38 @@
+# KTS IDLE
+
+> 以 Python IDLE 为参照，做一个开箱即用的 Kotlin Script 交互式开发环境。
+
+## 愿景
+
+JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）的交互式开发又有对标 Python / Jupyter 的趋势。KTS IDLE 要验证的命题是：
+
+> 能不能做出一个像 Python IDLE 一样双击即用、同时又能承载 `.kts` 脚本与交互式探索的 Kotlin 开发环境？
+
+项目当前只有这一个设想，其余都是待决策项。**决策先于代码**：先把不可逆的选择写成 ADR，再把方案拆成 spec 与工单，最后才实现。
+
+## 当前阶段
+
+**决策前置（Decision-first）**。仓库骨架已建立，产品代码尚未开始。
+
+## 决策流程
+
+项目级技能位于 `.workbuddy/skills/`（源自 mattpocock/skills 1.3.2）。建议流程：
+
+1. `grill-with-docs` — 通过访谈打磨想法，同时沉淀 `GLOSSARY.md` 与 ADR
+2. `to-spec` — 把已讨论清楚的内容收敛成规格
+3. `to-tickets` — 拆成带阻塞边的 tracer-bullet 工单
+4. `implement` — 每个工单走 `tdd` 红绿循环，收尾跑 `code-review`
+
+大方向仍模糊时，用 `wayfinder` 先绘制决策地图，只产出决策、不产出交付物。
+
+## 目录约定
+
+- `docs/adr/` — 架构决策记录（ADR）
+- `docs/agents/` — Agent 工作约定（议题跟踪器、统一语言、分类标签）
+- `GLOSSARY.md` — 项目统一语言
+- `.scratch/` — 本地 markdown 议题跟踪器（spec 与工单）
+- `.workbuddy/skills/` — 项目级技能包
+
+## 远端
+
+`https://github.com/SunShine00911/KTS-IDLE.git`
