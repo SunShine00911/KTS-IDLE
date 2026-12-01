@@ -20,3 +20,4 @@
 - [0012 v1 验收采用端到端闭环场景](./0012-end-to-end-acceptance.md)
 - [0013 离线引导阶段允许临时偏离执行核心与构建决策](./0013-offline-bootstrap-deviation.md) — **superseded**（2026-12-01 已还清）
 - [0014 脚本依赖统一走阿里云 Maven 镜像](./0014-maven-mirror-baseline.md)
+- [0015 第一版界面为单窗口左右分栏](./0015-single-window-editor-and-console.md)

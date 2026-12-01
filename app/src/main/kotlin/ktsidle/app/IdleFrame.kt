@@ -1,0 +1,34 @@
+package ktsidle.app
+
+import ktsidle.core.KtsSession
+import java.awt.Dimension
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import java.io.File
+import javax.swing.JFrame
+
+/** The single application window (ADR-0015): menu bar, editor, console, status bar. */
+class IdleFrame(session: KtsSession) : JFrame() {
+
+    val panel = KtsIdlePanel(session)
+
+    init {
+        title = panel.documentTitle()
+        jMenuBar = panel.menuBar
+        contentPane.add(panel)
+        defaultCloseOperation = DO_NOTHING_ON_CLOSE
+        panel.onTitleChanged = { title = it }
+
+        addWindowListener(object : WindowAdapter() {
+            override fun windowClosing(e: WindowEvent) {
+                if (panel.confirmDiscard()) dispose()
+            }
+        })
+
+        minimumSize = Dimension(720, 480)
+        setSize(1120, 720)
+        setLocationRelativeTo(null)
+    }
+
+    fun open(file: File) = panel.loadScript(file)
+}
