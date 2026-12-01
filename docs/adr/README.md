@@ -24,3 +24,4 @@
 - [0016 编辑器自带词法高亮](./0016-self-lexed-syntax-highlighting.md)
 - [0017 自动缩进采用四空格](./0017-four-space-indentation.md)
 - [0018 脚本运行在后台线程](./0018-background-script-execution.md)
+- [0019 REPL 输入放在控制台底部](./0019-repl-input-in-console-footer.md)

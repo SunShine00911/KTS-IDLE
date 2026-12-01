@@ -13,8 +13,9 @@ import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
 
 /**
- * The console pane. In v1 it is read-only output; ticket 05 adds the REPL input
- * line below it and reuses the same text stream (ADR-0015).
+ * The console pane: a read-only text stream fed by [ConsoleSink], with the REPL input
+ * attached at the bottom (ADR-0019). Colours distinguish output, errors, the echo of
+ * what the user typed, and status notices.
  */
 class ConsoleView : JPanel(BorderLayout()), ConsoleSink {
 
@@ -28,6 +29,8 @@ class ConsoleView : JPanel(BorderLayout()), ConsoleSink {
     private val outputStyle = style(Color(0x1F1F1F))
     private val errorStyle = style(Color(0xB3261E))
     private val diagnosticStyle = style(Color(0xB3261E))
+    private val inputStyle = style(Color(0x1565C0))
+    private val noticeStyle = style(Color(0x6B6B6B))
     private val scrollPane = JScrollPane(textPane)
 
     init {
@@ -48,11 +51,18 @@ class ConsoleView : JPanel(BorderLayout()), ConsoleSink {
 
     override fun appendDiagnostic(text: String) = append(text, diagnosticStyle)
 
+    override fun appendInput(text: String) = append(text, inputStyle)
+
+    override fun appendNotice(text: String) = append(text, noticeStyle)
+
+    /** Puts the REPL input line at the foot of the console. */
+    fun attachInput(input: java.awt.Component) = add(input, BorderLayout.SOUTH)
+
     override fun clear() = runOnEdt {
         textPane.document.remove(0, textPane.document.length)
     }
 
-    /** Snapshot of everything shown so far; used by tests and by ticket 05. */
+    /** Snapshot of everything shown so far. */
     fun text(): String = textPane.document.getText(0, textPane.document.length)
 
     private fun append(text: String, style: SimpleAttributeSet) {

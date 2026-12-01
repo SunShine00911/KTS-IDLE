@@ -9,26 +9,35 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.Executor
 
-class RunControllerTest {
+/**
+ * One controller owns both entry points so the editor and the REPL provably share a
+ * session (ADR-0005) and never run concurrently (ADR-0018).
+ */
+class SessionControllerTest {
 
     private class FakeSession(private val result: ExecutionResult) : KtsSession {
         val scripts = mutableListOf<String>()
+        val expressions = mutableListOf<String>()
+        var resets = 0
 
         override fun executeScript(source: String): ExecutionResult {
             scripts += source
             return result
         }
 
-        override fun evaluate(expression: String) = error("the run action must not evaluate")
+        override fun evaluate(expression: String): ExecutionResult {
+            expressions += expression
+            return result
+        }
 
-        override fun reset() = error("the run action must not reset")
+        override fun reset() {
+            resets++
+        }
     }
 
     private class ThrowingSession : KtsSession {
         override fun executeScript(source: String): ExecutionResult = throw IllegalStateException("boom")
-
-        override fun evaluate(expression: String) = error("unused")
-
+        override fun evaluate(expression: String): ExecutionResult = throw IllegalStateException("boom")
         override fun reset() = error("unused")
     }
 
@@ -49,6 +58,14 @@ class RunControllerTest {
             entries += "diagnostic" to text
         }
 
+        override fun appendInput(text: String) {
+            entries += "input" to text
+        }
+
+        override fun appendNotice(text: String) {
+            entries += "notice" to text
+        }
+
         override fun clear() {
             entries.clear()
             entries += "clear" to ""
@@ -58,37 +75,39 @@ class RunControllerTest {
     private val direct = Executor { it.run() }
 
     private fun controller(session: KtsSession, console: RecordingConsole, onRunning: (Boolean) -> Unit = {}) =
-        RunController(session, console, direct, onRunning)
+        SessionController(session, console, direct, onRunning)
 
     @Test
     fun `runs the current source through the session`() {
         val session = FakeSession(ExecutionResult(stdout = "hello\n", stderr = ""))
         val console = RecordingConsole()
 
-        controller(session, console).run("println(\"hello\")")
+        controller(session, console).runScript("println(\"hello\")")
 
         assertEquals(listOf("println(\"hello\")"), session.scripts)
         assertEquals("hello\n", console.text)
     }
 
     @Test
-    fun `adds a newline to output that does not end with one`() {
-        val session = FakeSession(ExecutionResult(stdout = "hello", stderr = ""))
+    fun `evaluates expressions through the session, not the script entry point`() {
+        val session = FakeSession(ExecutionResult(stdout = "", stderr = "", value = 2, valueType = "kotlin.Int"))
         val console = RecordingConsole()
 
-        controller(session, console).run("print(\"hello\")")
+        controller(session, console).evaluate("1 + 1")
 
-        assertEquals("hello\n", console.text)
+        assertEquals(listOf("1 + 1"), session.expressions)
+        assertTrue(session.scripts.isEmpty())
+        assertEquals("=> 2  (kotlin.Int)\n", console.text)
     }
 
     @Test
-    fun `does not double the newline`() {
-        val session = FakeSession(ExecutionResult(stdout = "hello\n\n", stderr = ""))
+    fun `adds a newline to output that does not end with one`() {
+        val session = FakeSession(ExecutionResult(stdout = "hello", stderr = ""))
+
         val console = RecordingConsole()
+        controller(session, console).runScript("print(\"hello\")")
 
-        controller(session, console).run("println(\"hello\")")
-
-        assertEquals("hello\n\n", console.text)
+        assertEquals("hello\n", console.text)
     }
 
     @Test
@@ -96,7 +115,7 @@ class RunControllerTest {
         val session = FakeSession(ExecutionResult(stdout = "", stderr = "warn\n"))
         val console = RecordingConsole()
 
-        controller(session, console).run("System.err.println(\"warn\")")
+        controller(session, console).runScript("System.err.println(\"warn\")")
 
         assertEquals(listOf("error" to "warn\n"), console.entries)
     }
@@ -112,31 +131,34 @@ class RunControllerTest {
         )
         val console = RecordingConsole()
 
-        controller(session, console).run("foo")
+        controller(session, console).runScript("foo")
 
         assertEquals("行 3, 列 5: 未解析的引用: foo\n", console.text)
         assertEquals("diagnostic", console.entries.single().first)
     }
 
     @Test
-    fun `diagnostics without a location are still shown`() {
-        val session = FakeSession(ExecutionResult("", "", errors = listOf(ScriptDiagnostic("依赖解析失败：找不到 'a:b:1'"))))
+    fun `compiler severity prefixes are dropped`() {
+        val session = FakeSession(
+            ExecutionResult("", "", errors = listOf(ScriptDiagnostic("ERROR Unresolved reference: n", 1, 1)))
+        )
         val console = RecordingConsole()
 
-        controller(session, console).run("x")
+        controller(session, console).evaluate("n + 1")
 
-        assertEquals("错误: 依赖解析失败：找不到 'a:b:1'\n", console.text)
+        assertEquals("行 1, 列 1: Unresolved reference: n\n", console.text)
     }
 
     @Test
-    fun `prints the value of the last expression`() {
-        val session = FakeSession(ExecutionResult("", "", value = 42, valueType = "kotlin.Int"))
+    fun `diagnostics without a location are still shown`() {
+        val session = FakeSession(
+            ExecutionResult("", "", errors = listOf(ScriptDiagnostic("依赖解析失败：找不到 'a:b:1'")))
+        )
         val console = RecordingConsole()
 
-        controller(session, console).run("6 * 7")
+        controller(session, console).evaluate("x")
 
-        assertTrue(console.text.contains("=> 42"), "expected the value, got '${console.text}'")
-        assertTrue(console.text.contains("kotlin.Int"))
+        assertEquals("错误: 依赖解析失败：找不到 'a:b:1'\n", console.text)
     }
 
     @Test
@@ -144,7 +166,7 @@ class RunControllerTest {
         val session = FakeSession(ExecutionResult("", "", value = 42, valueType = null))
         val console = RecordingConsole()
 
-        controller(session, console).run("6 * 7")
+        controller(session, console).evaluate("6 * 7")
 
         assertEquals("=> 42\n", console.text)
     }
@@ -153,20 +175,37 @@ class RunControllerTest {
     fun `reports an unexpected failure as a diagnostic`() {
         val console = RecordingConsole()
 
-        controller(ThrowingSession(), console).run("x")
+        controller(ThrowingSession(), console).evaluate("x")
 
         assertTrue(console.text.contains("执行失败"))
         assertTrue(console.text.contains("boom"))
     }
 
     @Test
-    fun `toggles the running state around the execution`() {
+    fun `toggles the running state around both entry points`() {
         val states = mutableListOf<Boolean>()
         val session = FakeSession(ExecutionResult("", ""))
 
-        controller(session, RecordingConsole()) { states += it }.run("1")
+        val controller = controller(session, RecordingConsole()) { states += it }
+        controller.runScript("1")
+        controller.evaluate("1")
 
-        assertEquals(listOf(true, false), states)
+        assertEquals(listOf(true, false, true, false), states)
+    }
+
+    @Test
+    fun `reset clears the session and leaves the console history in place`() {
+        val session = FakeSession(ExecutionResult(stdout = "hello\n", stderr = ""))
+        val console = RecordingConsole()
+        val controller = controller(session, console)
+        controller.runScript("println(\"hello\")")
+
+        controller.reset()
+
+        assertEquals(1, session.resets)
+        assertTrue(console.text.contains("hello"), "history should survive a reset")
+        assertEquals("notice", console.entries.last().first)
+        assertTrue(console.entries.last().second.contains("会话已重置"))
     }
 
     @Test
@@ -174,7 +213,7 @@ class RunControllerTest {
         val session = FakeSession(ExecutionResult("hello", ""))
         val console = RecordingConsole()
         val controller = controller(session, console)
-        controller.run("println(\"hello\")")
+        controller.runScript("println(\"hello\")")
 
         controller.clearOutput()
 

@@ -1,6 +1,7 @@
 package ktsidle.app
 
 import ktsidle.app.editor.ScriptEditor
+import ktsidle.app.repl.ReplInput
 import ktsidle.core.KtsSession
 import java.awt.BorderLayout
 import java.awt.Color
@@ -39,9 +40,11 @@ class KtsIdlePanel(
 
     private val editor = ScriptEditor()
     private val console = ConsoleView()
-    private val controller = RunController(session, console, executor) { running ->
+    private val controller = SessionController(session, console, executor) { running ->
         runOnEdt { setRunning(running) }
     }
+    private val replInput = ReplInput().apply { onSubmit = { submitRepl(it) } }
+    private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
     private val statusLabel = JLabel("就绪").apply {
         font = font.deriveFont(Font.PLAIN, 12f)
         foreground = Color(0x6B6B6B)
@@ -61,6 +64,7 @@ class KtsIdlePanel(
     var onTitleChanged: (String) -> Unit = {}
 
     val runAction: Action = action("运行脚本", KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
+    val resetAction: Action = action("重置会话", KeyStroke.getKeyStroke(KeyEvent.VK_R, menuShortcut)) { resetSession() }
     val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
 
     val menuBar: JMenuBar = buildMenuBar()
@@ -73,6 +77,8 @@ class KtsIdlePanel(
             dividerSize = 6
             border = BorderFactory.createEmptyBorder()
         }
+
+        console.attachInput(replInput)
 
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
@@ -126,7 +132,17 @@ class KtsIdlePanel(
         statusLabel.text = "已保存 ${target.name}"
     }
 
-    fun runCurrentScript() = controller.run(scriptText())
+    fun runCurrentScript() = controller.runScript(scriptText())
+
+    /** Sends a REPL line to the same session the editor runs in; echoes it first (ADR-0019). */
+    fun submitRepl(line: String) {
+        val command = line.trim()
+        if (command.isEmpty()) return
+        console.appendInput(">>> $command\n")
+        controller.evaluate(command)
+    }
+
+    fun resetSession() = controller.reset()
 
     /** Returns false when the user decides to stay (cancel, or a cancelled save dialog). */
     fun confirmDiscard(): Boolean {
@@ -155,6 +171,7 @@ class KtsIdlePanel(
                 isFloatable = false
                 border = BorderFactory.createEmptyBorder(2, 4, 2, 4)
                 add(JButton(runAction).apply { isFocusable = false })
+                add(JButton(resetAction).apply { isFocusable = false })
             },
             BorderLayout.NORTH
         )
@@ -162,7 +179,7 @@ class KtsIdlePanel(
     }
 
     private fun buildMenuBar(): JMenuBar {
-        val shortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+        val shortcut = menuShortcut
 
         val fileMenu = JMenu("文件").apply {
             add(item(action("新建", KeyStroke.getKeyStroke(KeyEvent.VK_N, shortcut)) {
@@ -191,6 +208,7 @@ class KtsIdlePanel(
 
         val runMenu = JMenu("运行").apply {
             add(item(runAction))
+            add(item(resetAction))
             addSeparator()
             add(item(clearOutputAction))
         }
@@ -229,6 +247,8 @@ class KtsIdlePanel(
 
     private fun setRunning(running: Boolean) {
         runAction.isEnabled = !running
+        resetAction.isEnabled = !running
+        replInput.setInputEnabled(!running)
         statusLabel.text = if (running) "运行中…" else "就绪"
     }
 

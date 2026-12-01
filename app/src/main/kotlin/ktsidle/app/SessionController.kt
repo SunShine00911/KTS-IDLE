@@ -2,35 +2,56 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.ScriptDiagnostic
+import java.util.concurrent.Executor
 
-/** Where run results are rendered. The UI supplies a Swing implementation; tests record. */
+/** Where results are rendered. The UI supplies a Swing implementation; tests record. */
 interface ConsoleSink {
     fun appendOutput(text: String)
     fun appendError(text: String)
     fun appendDiagnostic(text: String)
+
+    /** Echo of what the user typed into the REPL. */
+    fun appendInput(text: String)
+
+    /** Non-error status such as the reset marker. */
+    fun appendNotice(text: String)
+
     fun clear()
 }
 
 /**
- * Runs the current script through the execution core (ADR-0003: never through the
- * compiler directly) on a background [java.util.concurrent.Executor], so the UI
- * thread stays responsive (ADR-0015).
+ * The single owner of the interactive session (ADR-0005): script runs, REPL
+ * evaluations and resets all go through here, serialized on one background thread
+ * (ADR-0018) so the editor and the console can never interleave compiler work.
  *
  * Callbacks and console writes may arrive on the executor thread; the UI adapts.
  */
-class RunController(
+class SessionController(
     private val session: KtsSession,
     private val console: ConsoleSink,
-    private val executor: java.util.concurrent.Executor,
+    private val executor: Executor,
     private val onRunningChanged: (Boolean) -> Unit = {}
 ) {
 
-    fun run(source: String) {
+    fun runScript(source: String) = submit { session.executeScript(source) }
+
+    fun evaluate(expression: String) = submit { session.evaluate(expression) }
+
+    fun reset() = submit {
+        session.reset()
+        console.appendNotice("— 会话已重置 —\n")
+        null
+    }
+
+    fun clearOutput() = console.clear()
+
+    private fun submit(work: () -> ExecutionResult?) {
         onRunningChanged(true)
         try {
             executor.execute {
                 try {
-                    deliver(session.executeScript(source))
+                    work()?.let(::deliver)
                 } catch (exception: Exception) {
                     reportFailure(exception)
                 } finally {
@@ -43,8 +64,6 @@ class RunController(
             onRunningChanged(false)
         }
     }
-
-    fun clearOutput() = console.clear()
 
     private fun deliver(result: ExecutionResult) {
         if (result.stdout.isNotEmpty()) console.appendOutput(terminated(result.stdout))
@@ -60,10 +79,12 @@ class RunController(
         console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
     }
 
-    private fun format(diagnostic: ktsidle.core.ScriptDiagnostic): String {
-        val line = diagnostic.line ?: return "错误: ${diagnostic.message}"
+    private fun format(diagnostic: ScriptDiagnostic): String {
+        // The compiler prefixes messages with a severity word we already convey by colour.
+        val message = diagnostic.message.removePrefix("ERROR ").removePrefix("WARNING ")
+        val line = diagnostic.line ?: return "错误: $message"
         val column = diagnostic.column?.let { ", 列 $it" } ?: ""
-        return "行 $line$column: ${diagnostic.message}"
+        return "行 $line$column: $message"
     }
 
     private fun terminated(text: String) = if (text.endsWith("\n")) text else "$text\n"
