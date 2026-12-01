@@ -18,3 +18,4 @@
 - [0010 Kotlin 版本锁定在 2.4.21](./0010-pin-kotlin-2421.md)
 - [0011 测试优先放在执行核心的公开接口](./0011-test-at-core-interface.md)
 - [0012 v1 验收采用端到端闭环场景](./0012-end-to-end-acceptance.md)
+- [0013 离线引导阶段允许临时偏离执行核心与构建决策](./0013-offline-bootstrap-deviation.md)
