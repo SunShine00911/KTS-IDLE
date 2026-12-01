@@ -1,12 +1,14 @@
 package ktsidle.app
 
+import ktsidle.core.ExecutionResult
+import ktsidle.core.ScriptDiagnostic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
  * The bundle's self-check is the only thing that proves a trimmed runtime can still
- * compile scripts, so it is tested against the real execution core, not a fake.
+ * compile scripts, so the happy path runs against the real execution core.
  */
 class SelfTestTest {
 
@@ -21,5 +23,22 @@ class SelfTestTest {
         assertTrue(text.contains("KTS-IDLE"), text)
         assertTrue(text.contains("42"), text)
         assertTrue(text.contains("SELFTEST OK"), text)
+    }
+
+    @Test
+    fun `a broken core fails the self test instead of reporting success`() {
+        val lines = mutableListOf<String>()
+        val broken = FakeSession(
+            scriptResult = ExecutionResult(
+                "", "", errors = listOf(ScriptDiagnostic("Unresolved reference: nope", 1, 7))
+            )
+        )
+
+        val exitCode = SelfTest.run(session = broken, out = { lines += it })
+
+        assertEquals(1, exitCode)
+        val text = lines.joinToString("\n")
+        assertTrue(text.contains("Unresolved reference: nope (行 1)"), text)
+        assertTrue(text.contains("SELFTEST FAILED"), text)
     }
 }

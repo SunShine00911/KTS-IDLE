@@ -13,7 +13,8 @@ dependencies {
 }
 
 application {
-    mainClass.set("ktsidle.app.MainKt")
+    // Declared once in gradle.properties so launchers, self-check and this module agree.
+    mainClass.set(providers.gradleProperty("ktsidle.mainClass").getOrElse("ktsidle.app.MainKt"))
 }
 
 tasks.test {

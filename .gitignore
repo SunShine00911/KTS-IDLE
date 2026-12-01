@@ -1,6 +1,7 @@
 # Gradle
 .gradle/
 build/
+local.properties
 !gradle/wrapper/gradle-wrapper.jar
 
 # Kotlin / JVM

@@ -23,7 +23,7 @@ object SelfTest {
 
     fun run(session: KtsSession = DefaultKtsSession(), out: (String) -> Unit = ::println): Int {
         val script = session.executeScript(SCRIPT.trimIndent())
-        if (script.errors.isNotEmpty()) return failWithDiagnostics(out, script.errors)
+        if (script.errors.isNotEmpty()) return fail(out, script.errors.map(::describe))
 
         val problems = buildList {
             if (script.stdout.trim() != "KTS-IDLE") add("stdout was '${script.stdout.trim()}'")
@@ -35,7 +35,7 @@ object SelfTest {
         // Evaluation goes through the session, so this also proves the REPL path works
         // with the same Kotlin compiler inside the image.
         val evaluation = session.evaluate("greeting.length")
-        if (evaluation.errors.isNotEmpty()) return failWithDiagnostics(out, evaluation.errors)
+        if (evaluation.errors.isNotEmpty()) return fail(out, evaluation.errors.map(::describe))
         if (evaluation.value != 8) {
             return fail(out, listOf("greeting.length was ${evaluation.value} (${evaluation.valueType})"))
         }
@@ -45,11 +45,11 @@ object SelfTest {
         return 0
     }
 
-    private fun failWithDiagnostics(out: (String) -> Unit, diagnostics: List<ScriptDiagnostic>): Int =
-        fail(out, diagnostics.map { "$it" }.ifEmpty { listOf("no diagnostics reported") })
+    private fun describe(diagnostic: ScriptDiagnostic): String =
+        diagnostic.message + (diagnostic.line?.let { " (行 $it)" } ?: "")
 
     private fun fail(out: (String) -> Unit, problems: List<String>): Int {
-        problems.forEach { out("selftest: $it") }
+        problems.ifEmpty { listOf("no diagnostics reported") }.forEach { out("selftest: $it") }
         out("SELFTEST FAILED")
         return 1
     }

@@ -18,5 +18,6 @@
 | 依赖缓存（Dependency Cache） | `@file:DependsOn` 解析后的 jar 所在的用户级 Maven 本地仓库，Reset 不清理 | classpath、依赖目录 |
 | 版本目录（Version Catalog） | Gradle 中集中管理依赖版本的机制，本项目的 Kotlin 版本锁定在 2.4.21 | 依赖声明、构建脚本 |
 | 启动包（Launch Bundle） | jlink 精简运行时与应用一起打包后的可双击目录 | fat JAR、安装包 |
+| 自检（Self-check） | 启动包内 `--selftest` 入口：用真核心编译并求值一段脚本，不开窗口，靠退出码判定 | 测试、冒烟测试（指界面） |
 
 > 本表会在 `grill-with-docs` / `domain-modeling` 过程中随决策增长。

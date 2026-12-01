@@ -32,7 +32,7 @@ subprojects {
 // ADR-0021: the launch bundle is reproducible, so archives must not embed timestamps.
 // Same sources + same toolchains ⇒ byte-identical jars ⇒ identical bundle manifest.
 subprojects {
-    tasks.withType<Jar>().configureEach {
+    tasks.withType<AbstractArchiveTask>().configureEach {
         isPreserveFileTimestamps = false
         isReproducibleFileOrder = true
     }

@@ -1,4 +1,6 @@
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.Properties
 
 plugins {
     base
@@ -8,9 +10,22 @@ plugins {
 // The image is built by a JDK 21 so the bundled runtime matches the bytecode target
 // (ADR-0009); a different JDK would silently change what users actually run.
 
-val jdkHome: String? =
-    providers.gradleProperty("ktsidle.jlinkJdk").orNull
-        ?: providers.environmentVariable("KTSIDLE_JLINK_JDK").orNull
+/**
+ * Where the JDK 21 for jlink lives, in order: `-Pktsidle.jlinkJdk`, the machine-local
+ * `local.properties` (git-ignored), then nothing — in which case packaging fails loudly.
+ */
+val jdkHome: File? = run {
+    val fromProperties = providers.gradleProperty("ktsidle.jlinkJdk").orNull
+    val fromLocal = rootProject.file("local.properties")
+        .takeIf { it.isFile }
+        ?.let { file ->
+            Properties().apply { file.inputStream().use(::load) }.getProperty("ktsidle.jlinkJdk")
+        }
+    (fromProperties ?: fromLocal)?.let(::file)
+}
+
+/** Single source of truth for the entry point: launchers, self-check and `:app` all read it. */
+val mainClass: String = providers.gradleProperty("ktsidle.mainClass").getOrElse("ktsidle.app.MainKt")
 
 val bundleDir = layout.buildDirectory.dir("bundle/kts-idle")
 val imageDir = layout.buildDirectory.dir("jlink-image")
@@ -36,11 +51,15 @@ dependencies {
 }
 
 /**
- * Modules the bundled runtime must carry. `jdeps --print-module-deps` over the app
- * classpath yields the static set; `jdk.compiler`, `jdk.zipfs`, `java.xml` and
- * `java.logging` are added because the script compiler reaches them reflectively.
- * `checkBundle` keeps this honest: it compiles and runs a script inside the image,
- * so a missing module fails the build instead of the user.
+ * Modules the bundled runtime must carry. Taken from `jdeps --print-module-deps
+ * --ignore-missing-deps --multi-release 21` over `:app`'s runtime classpath on
+ * 2026-12-01, plus `java.compiler`, `java.xml`, `java.logging` and `jdk.zipfs`, which
+ * the script compiler reaches reflectively. The list is not computed during the build:
+ * jdeps cannot see reflection, so a human decision is needed either way.
+ * `checkBundle` is what keeps it honest — it compiles and runs a script inside the image.
+ *
+ * Careful: a line ending in a backslash inside a Kotlin block comment silently swallows
+ * the rest of the script, so command lines in comments are never wrapped with one.
  */
 val runtimeModules = listOf(
     "java.base",
@@ -63,22 +82,21 @@ val jlinkImage = tasks.register<Exec>("jlinkImage") {
     group = "distribution"
     description = "Builds the trimmed JDK 21 runtime image with jlink."
 
-    val home = jdkHome?.let(::file)
-    inputs.property("jdk", home?.absolutePath ?: "<unset>")
+    inputs.property("jdk", jdkHome?.absolutePath ?: "<unset>")
     inputs.property("modules", runtimeModules)
     outputs.dir(imageDir)
 
     doFirst {
-        requireJdk21(home)
+        requireJdk21(jdkHome)
         // jlink refuses to write into an existing image.
         imageDir.get().asFile.deleteRecursively()
     }
 
     commandLine(
         buildList {
-            add((tool(home, "jlink") ?: File(home ?: File("."), "bin/jlink")).absolutePath)
+            add((jdkTool(jdkHome, "jlink") ?: File(jdkHome ?: File("."), "bin/jlink")).absolutePath)
             add("--module-path")
-            add(File(home ?: File("."), "jmods").absolutePath)
+            add(File(jdkHome ?: File("."), "jmods").absolutePath)
             add("--add-modules")
             add(runtimeModules.joinToString(","))
             add("--output")
@@ -109,17 +127,23 @@ val bundle = tasks.register("bundle") {
         appRuntime.files.forEach { jar -> jar.copyTo(File(lib, jar.name), overwrite = true) }
         imageDir.get().asFile.copyRecursively(File(root, "runtime"), overwrite = true)
 
+        val batch = windowsLauncher(mainClass)
+        check(batch.all { it.code < 128 }) {
+            "bin/kts-idle.bat must stay ASCII (cmd reads it in the OEM code page)"
+        }
+
         File(root, "bin").mkdirs()
-        File(root, "bin/kts-idle.bat").writeText(windowsLauncher(), Charsets.UTF_8)
+        File(root, "bin/kts-idle.bat").writeText(batch, Charsets.UTF_8)
         File(root, "bin/kts-idle").apply {
-            writeText(unixLauncher(), Charsets.UTF_8)
+            writeText(unixLauncher(mainClass), Charsets.UTF_8)
             setExecutable(true)
         }
         File(root, "bundle-manifest.txt").writeText(
             manifest(
                 version = version,
-                jdkVersion = jdkVersion(jdkHome?.let(::file)),
+                jdkVersion = jdkVersion(jdkHome),
                 modules = runtimeModules,
+                runtimeRoot = File(root, "runtime"),
                 jars = appRuntime.files
             )
         )
@@ -135,32 +159,33 @@ val bundleZip = tasks.register<Zip>("bundleZip") {
     from(bundleDir) { into("kts-idle") }
 }
 
+/**
+ * Runs the packaged launcher — not `runtime/bin/java` directly — so the batch/sh script,
+ * the relative paths inside it and the image are all exercised the way a user runs them.
+ */
 val checkBundle = tasks.register<Exec>("checkBundle") {
     group = "verification"
-    description = "Runs the bundle's own runtime to prove scripting works inside the image."
+    description = "Runs the bundle's own launcher to prove scripting works inside the image."
     dependsOn(bundle)
 
     val root = bundleDir.get().asFile
-    val exe = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+    val windows = System.getProperty("os.name").startsWith("Windows")
     workingDir(root)
-    commandLine(
-        File(root, "runtime/bin/$exe").absolutePath,
-        "-Dfile.encoding=UTF-8",
-        "-cp",
-        "lib/*",
-        "ktsidle.app.MainKt",
-        "--selftest"
-    )
+    if (windows) {
+        commandLine("cmd", "/c", File(root, "bin/kts-idle.bat").absolutePath, "--selftest")
+    } else {
+        commandLine(File(root, "bin/kts-idle").absolutePath, "--selftest")
+    }
 }
 
 fun requireJdk21(home: File?) {
     if (home == null) {
         throw GradleException(
-            "未配置 jlink 用的 JDK 21：请设置 gradle.properties 的 ktsidle.jlinkJdk，" +
-                "或传 -Pktsidle.jlinkJdk=<jdk-21 路径>。"
+            "未配置 jlink 用的 JDK 21：请在 gradle.properties 或 -P 传 ktsidle.jlinkJdk，" +
+                "或在 local.properties 里写 ktsidle.jlinkJdk=<jdk-21 路径>。"
         )
     }
-    if (tool(home, "jlink") == null || !File(home, "jmods").isDirectory) {
+    if (jdkTool(home, "jlink") == null || !File(home, "jmods").isDirectory) {
         throw GradleException("$home 不是完整 JDK：缺少 bin/jlink 或 jmods。")
     }
     val major = jdkVersion(home)?.substringBefore('.')
@@ -175,7 +200,7 @@ fun jdkVersion(home: File?): String? {
 }
 
 /** Windows JDK tools are `.exe`; Unix ones are not. */
-fun tool(home: File?, name: String): File? {
+fun jdkTool(home: File?, name: String): File? {
     if (home == null) return null
     return listOf(name, "$name.exe")
         .map { File(home, "bin/$it") }
@@ -183,52 +208,74 @@ fun tool(home: File?, name: String): File? {
 }
 
 /** ASCII only: cmd.exe reads batch files in the OEM code page on Chinese Windows. */
-fun windowsLauncher(): String = """
+fun windowsLauncher(mainClass: String): String = """
     |@echo off
     |setlocal
     |set "APP_HOME=%~dp0.."
+    |set "JAVA_CONSOLE=%APP_HOME%\runtime\bin\java.exe"
     |set "JAVA=%APP_HOME%\runtime\bin\javaw.exe"
-    |if not exist "%JAVA%" set "JAVA=%APP_HOME%\runtime\bin\java.exe"
-    |if not exist "%JAVA%" (
+    |if not exist "%JAVA%" set "JAVA=%JAVA_CONSOLE%"
+    |if not exist "%JAVA_CONSOLE%" (
     |    echo Cannot find the bundled runtime at "%APP_HOME%\runtime".
     |    pause
     |    exit /b 1
     |)
+    |rem --selftest stays in this console so the exit code and output are usable (checkBundle).
+    |if /i "%~1"=="--selftest" goto selftest
     |rem javaw keeps a console from flashing; this batch file returns immediately.
-    |start "KTS IDLE" "%JAVA%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" ktsidle.app.MainKt %*
+    |start "KTS IDLE" "%JAVA%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
+    |exit /b 0
+    |
+    |:selftest
+    |"%JAVA_CONSOLE%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
+    |exit /b %ERRORLEVEL%
 """.trimMargin().replace("\n", "\r\n")
 
-fun unixLauncher(): String = """
+fun unixLauncher(mainClass: String): String = """
     |#!/bin/sh
     |APP_HOME=${'$'}(cd "${'$'}(dirname "${'$'}0")/.." && pwd)
-    |exec "${'$'}APP_HOME/runtime/bin/java" -Dfile.encoding=UTF-8 -cp "${'$'}APP_HOME/lib/*" ktsidle.app.MainKt "${'$'}@"
+    |exec "${'$'}APP_HOME/runtime/bin/java" -Dfile.encoding=UTF-8 -cp "${'$'}APP_HOME/lib/*" $mainClass "${'$'}@"
 """.trimMargin()
 
 /**
  * Reproducibility lives in this file: the same manifest means the same JDK, the same
- * Kotlin version (version catalog) and byte-identical jars. jlink stamps timestamps
- * into the image, so the directory itself is not byte-identical across builds.
+ * Kotlin version (version catalog), byte-identical jars and an identical runtime tree.
+ * File timestamps are not part of the hash, so unpacking on another machine still holds.
  */
-fun manifest(version: String, jdkVersion: String?, modules: List<String>, jars: Set<File>): String =
-    buildString {
-        appendLine("kts-idle $version")
-        appendLine("runtime: jlink JDK ${jdkVersion ?: "unknown"}")
-        appendLine("modules: ${modules.joinToString(",")}")
-        appendLine("lib:")
-        jars.sortedBy { it.name }.forEach { jar ->
-            appendLine("  ${jar.name} ${jar.length()} ${sha256(jar)}")
-        }
+fun manifest(
+    version: String,
+    jdkVersion: String?,
+    modules: List<String>,
+    runtimeRoot: File,
+    jars: Set<File>
+): String = buildString {
+    val (runtimeHash, runtimeFiles) = treeHash(runtimeRoot)
+    appendLine("kts-idle $version")
+    appendLine("runtime: jlink JDK ${jdkVersion ?: "unknown"}, $runtimeFiles files, sha256=$runtimeHash")
+    appendLine("modules: ${modules.joinToString(",")}")
+    appendLine("lib:")
+    jars.sortedBy { it.name }.forEach { jar ->
+        appendLine("  ${jar.name} ${jar.length()} ${sha256(jar)}")
     }
+}
+
+/** Content hash of a directory: relative paths plus bytes, no timestamps. */
+fun treeHash(root: File): Pair<String, Int> {
+    val digest = MessageDigest.getInstance("SHA-256")
+    var count = 0
+    root.walkTopDown()
+        .filter { it.isFile }
+        .sortedBy { it.relativeTo(root).invariantSeparatorsPath }
+        .forEach { file ->
+            digest.update(file.relativeTo(root).invariantSeparatorsPath.toByteArray())
+            digest.update(file.readBytes())
+            count++
+        }
+    return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) } to count
+}
 
 fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { stream ->
-        val buffer = ByteArray(1 shl 16)
-        while (true) {
-            val read = stream.read(buffer)
-            if (read < 0) break
-            digest.update(buffer, 0, read)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    digest.update(file.readBytes())
+    return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
 }
