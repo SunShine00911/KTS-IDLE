@@ -12,5 +12,8 @@
 | 开箱即用（Out-of-the-box） | 用户下载后无需自行安装 Kotlin/JDK 即可启动 | 免安装、便携版 |
 | 接缝（Seam） | 测试时可以替换或观察行为的边界 | 接口（过窄） |
 | ADR | 架构决策记录，位于 `docs/adr/` | 设计文档、方案说明 |
+| 会话重置（Reset） | 清空当前交互会话的变量状态，但保留磁盘上的依赖缓存 | 重启、清空缓存 |
+| 版本目录（Version Catalog） | Gradle 中集中管理依赖版本的机制，本项目的 Kotlin 版本锁定在 2.4.21 | 依赖声明、构建脚本 |
+| 启动包（Launch Bundle） | jlink 精简运行时与应用一起打包后的可双击目录 | fat JAR、安装包 |
 
 > 本表会在 `grill-with-docs` / `domain-modeling` 过程中随决策增长。

@@ -14,3 +14,7 @@
 - [0006 联网解析脚本依赖并本地缓存](./0006-maven-dependency-resolution.md)
 - [0007 第一版编辑器只做高亮、缩进、行号与运行入口](./0007-editor-capability-boundary.md)
 - [0008 采用 Gradle Kotlin DSL 多模块结构](./0008-gradle-multimodule.md)
+- [0009 内置运行时基于 JDK 21 LTS](./0009-jdk-21-baseline.md)
+- [0010 Kotlin 版本锁定在 2.4.21](./0010-pin-kotlin-2421.md)
+- [0011 测试优先放在执行核心的公开接口](./0011-test-at-core-interface.md)
+- [0012 v1 验收采用端到端闭环场景](./0012-end-to-end-acceptance.md)
