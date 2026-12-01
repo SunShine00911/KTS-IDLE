@@ -85,6 +85,10 @@ class DefaultKtsSession : KtsSession {
     @Synchronized
     private fun runSnippet(source: String): ExecutionResult {
         val (preparedSource, injectedLines) = withDefaultRepository(source)
+        val invalidCoordinates = malformedCoordinates(preparedSource, injectedLines)
+        if (invalidCoordinates.isNotEmpty()) {
+            return ExecutionResult(stdout = "", stderr = "", errors = invalidCoordinates)
+        }
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
         val originalOut = System.out
@@ -147,17 +151,54 @@ class DefaultKtsSession : KtsSession {
         // "(Line_0.main.kts:2:14)" rather than a structured CompilerMessageLocation.
         private val REPL_LOCATION = Regex("(.*?)\\((?:Line_\\d+\\.)?[^:()]*\\.kts:(\\d+):(\\d+)\\)")
 
+        private val DEPENDS_ON = Regex("@file:DependsOn\\s*\\(\\s*\"([^\"]+)\"")
+        private val UNRESOLVED_FILE = Regex("^WARNING File '([^']+)' not found$")
+
+        /**
+         * Reject malformed coordinates in file annotations before compiling the snippet.
+         * Only the file header is scanned: later `@file:` text is either a string literal
+         * or ordinary code, not an annotation.
+         */
+        private fun malformedCoordinates(source: String, injectedLines: Int): List<ScriptDiagnostic> {
+            val diagnostics = mutableListOf<ScriptDiagnostic>()
+            for ((index, line) in source.lineSequence().withIndex()) {
+                val trimmed = line.trimStart()
+                val isHeaderLine = trimmed.isBlank() ||
+                    trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") ||
+                    trimmed.startsWith("package ") || trimmed.startsWith("import ") || trimmed.startsWith("@file:")
+                if (!isHeaderLine) break
+                if (!trimmed.startsWith("@file:DependsOn")) continue
+                val coordinate = DEPENDS_ON.find(trimmed)?.groupValues?.get(1) ?: continue
+                if (MavenCoordinate.parse(coordinate) != null) continue
+                diagnostics += ScriptDiagnostic(
+                    message = "依赖坐标格式无效：'$coordinate'，应为 group:artifact:version",
+                    line = (index + 1 - injectedLines).coerceAtLeast(1)
+                )
+            }
+            return diagnostics
+        }
+
         /** Split a REPL error message into diagnostics with source-mapped positions. */
         private fun parseDiagnostics(message: String, injectedLines: Int): List<ScriptDiagnostic> {
             val matches = REPL_LOCATION.findAll(message).toList()
-            if (matches.isEmpty()) return listOf(ScriptDiagnostic(message.trim()))
+            if (matches.isEmpty()) return listOf(ScriptDiagnostic(clarify(message.trim())))
             return matches.map { match ->
                 ScriptDiagnostic(
-                    message = match.groupValues[1].trim(),
+                    message = clarify(match.groupValues[1].trim()),
                     line = match.groupValues[2].toIntOrNull()?.minus(injectedLines)?.coerceAtLeast(1),
                     column = match.groupValues[3].toIntOrNull()
                 )
             }
+        }
+
+        /**
+         * Turn the compiler's "File '<coordinate>' not found" warning into an actionable
+         * resolution failure. Other missing-file diagnostics are left untouched.
+         */
+        private fun clarify(message: String): String {
+            val coordinate = UNRESOLVED_FILE.find(message)?.groupValues?.get(1) ?: return message
+            if (MavenCoordinate.parse(coordinate) == null) return message
+            return "依赖解析失败：找不到 '$coordinate'。请检查坐标版本，或确认仓库可访问（离线时需已缓存）。"
         }
 
         /**

@@ -15,6 +15,7 @@
 | 会话重置（Reset） | 清空当前交互会话的变量状态，但保留磁盘上的依赖缓存 | 重启、清空缓存 |
 | 表达式求值（Evaluate） | 在当前会话中编译并运行一个表达式，区别于执行完整脚本 | 执行脚本、解释 |
 | 结果值（Value） | 表达式求值得到的运行时值，回传时连同其类型名一起给出 | 输出（仅指 stdout）、返回值（过宽） |
+| 依赖缓存（Dependency Cache） | `@file:DependsOn` 解析后的 jar 所在的用户级 Maven 本地仓库，Reset 不清理 | classpath、依赖目录 |
 | 版本目录（Version Catalog） | Gradle 中集中管理依赖版本的机制，本项目的 Kotlin 版本锁定在 2.4.21 | 依赖声明、构建脚本 |
 | 启动包（Launch Bundle） | jlink 精简运行时与应用一起打包后的可双击目录 | fat JAR、安装包 |
 
