@@ -75,6 +75,72 @@ class KtsSessionTest {
     }
 
     @Test
+    fun `evaluate returns the value and its type`() {
+        val result = session.evaluate("2 + 3")
+
+        assertEquals(5, result.value)
+        assertEquals("kotlin.Int", result.valueType)
+        assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
+    }
+
+    @Test
+    fun `evaluate captures output as well as the result value`() {
+        val result = session.evaluate("""println("from repl"); 7""")
+
+        assertEquals("from repl", result.stdout.trim())
+        assertEquals(7, result.value)
+    }
+
+    @Test
+    fun `script variables remain visible to later evaluations`() {
+        val script = session.executeScript("val answer = 42")
+        assertTrue(script.errors.isEmpty(), "script failed: ${script.errors}")
+
+        assertEquals(43, session.evaluate("answer + 1").value)
+    }
+
+    @Test
+    fun `consecutive evaluations share session state`() {
+        session.evaluate("val counter = 1")
+
+        assertEquals(2, session.evaluate("counter + 1").value)
+        assertEquals(3, session.evaluate("counter + 2").value)
+    }
+
+    @Test
+    fun `reset clears variables but leaves dependencies usable again`() {
+        session.executeScript(
+            """
+            @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
+            import org.apache.commons.lang3.StringUtils
+            val greeting = StringUtils.reverse("KTS-IDLE")
+            """.trimIndent()
+        )
+        assertEquals("ELDI-STK", session.evaluate("greeting").value)
+
+        session.reset()
+
+        val afterReset = session.evaluate("greeting")
+        assertTrue(
+            afterReset.errors.any { "greeting" in it.message },
+            "reset should make the old variable unresolved, got ${afterReset.errors}"
+        )
+
+        // Observable proof through the seam that the on-disk cache survived reset:
+        // point at a nonexistent repository, so a fresh download cannot succeed.
+        val reloaded = session.executeScript(
+            """
+            @file:Repository("file:///D:/kts-idle-does-not-exist")
+            @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
+            import org.apache.commons.lang3.StringUtils
+            println(StringUtils.reverse("IDLE"))
+            """.trimIndent()
+        )
+        assertEquals("ELDI", reloaded.stdout.trim())
+        assertTrue(reloaded.errors.isEmpty(), "dependency should still resolve after reset, got ${reloaded.errors}")
+    }
+
+    @Test
     fun `top level import works in real kts script`() {
         val result = session.executeScript(
             """
