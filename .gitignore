@@ -8,6 +8,9 @@ build/
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
 
+# Agent working memory (project skills in .workbuddy/skills stay tracked)
+.workbuddy/memory/
+
 # IDE
 .idea/
 *.iml
