@@ -12,11 +12,23 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 ## 当前阶段
 
-**决策前置（Decision-first）已完成，进入按工单实施阶段**。12 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪，产品代码尚未开始。
+**决策前置（Decision-first）已完成，进入按工单实施阶段**。14 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪；工单 01（执行核心）已完成。
 
 - 规格：`.scratch/kts-idle-v1/spec.md`
 - 工单：`.scratch/kts-idle-v1/issues/`（从 `01` 开始，按阻塞顺序取用）
 - 决策：`docs/adr/`
+
+## 构建与测试
+
+依赖与 Gradle 发行包统一走阿里云镜像，不使用官方源（见 `settings.gradle.kts` 与 `gradle/wrapper/gradle-wrapper.properties`）。
+
+```bash
+./gradlew build                 # 构建全部模块
+./gradlew :core:test            # 运行执行核心测试
+./gradlew :core:runScript --args=<script.kts>   # 用执行核心跑一个 .kts 文件
+```
+
+Gradle 8.14.3，Kotlin 2.4.21（版本目录 `gradle/libs.versions.toml`），字节码目标 JVM 21。模块：`:core`（执行核心）、`:app`（Swing 界面）、`:distribution`（启动包）。
 
 ## 决策流程
 

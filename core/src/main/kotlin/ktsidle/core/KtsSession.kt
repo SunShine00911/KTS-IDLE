@@ -1,18 +1,18 @@
 package ktsidle.core
 
-import org.jetbrains.kotlin.cli.common.ExitCode
-import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
-import org.jetbrains.kotlin.cli.common.arguments.parseCommandLineArguments
-import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
-import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector
-import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
-import org.jetbrains.kotlin.config.Services
+import org.jetbrains.kotlin.mainKts.MainKtsScript
+import kotlin.script.experimental.api.ResultValue
+import kotlin.script.experimental.api.ResultWithDiagnostics
+import kotlin.script.experimental.api.ScriptDiagnostic as KotlinDiagnostic
+import kotlin.script.experimental.api.ScriptEvaluationConfiguration
+import kotlin.script.experimental.api.constructorArgs
+import kotlin.script.experimental.host.StringScriptSource
+import kotlin.script.experimental.jvmhost.BasicJvmScriptingHost
+import kotlin.script.experimental.jvmhost.createJvmCompilationConfigurationFromTemplate
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
-import java.net.URLClassLoader
-import java.nio.file.Files
+import java.nio.charset.StandardCharsets
 
 /** Public seam for executing a script. UI code depends on this, never on compiler classes. */
 interface KtsSession {
@@ -27,82 +27,87 @@ data class ExecutionResult(
     val errors: List<ScriptDiagnostic> = emptyList()
 )
 
+/**
+ * Executes `.kts` scripts through the Kotlin Scripting API with an embedded compiler.
+ * Holds the host and compilation configuration so a session is a stable, reusable object.
+ */
 class DefaultKtsSession : KtsSession {
 
+    private val host = BasicJvmScriptingHost()
+    private val compilationConfiguration = createJvmCompilationConfigurationFromTemplate<MainKtsScript>()
+
     override fun executeScript(source: String): ExecutionResult {
-        val workDir = Files.createTempDirectory("kts-idle-").toFile()
-        try {
-            val sourceFile = File(workDir, "__KtsIdleScript.kt")
-            sourceFile.writeText(wrapScript(source))
-
-            val classesDir = File(workDir, "classes").apply { mkdirs() }
-            val collector = CollectingMessageCollector()
-            val arguments = parseCommandLineArguments(
-                K2JVMCompilerArguments::class,
-                listOf(
-                    "-classpath", System.getProperty("java.class.path"),
-                    "-jvm-target", "21",
-                    "-d", classesDir.absolutePath,
-                    sourceFile.absolutePath
-                )
-            )
-            val outcome = K2JVMCompiler().exec(collector, Services.EMPTY, arguments)
-            if (outcome != ExitCode.OK || collector.hasErrors()) {
-                return ExecutionResult(stdout = "", stderr = "", errors = collector.diagnostics)
-            }
-
-            return runCompiledScript(classesDir)
-        } finally {
-            workDir.deleteRecursively()
-        }
-    }
-
-    private fun runCompiledScript(classesDir: File): ExecutionResult {
+        val (preparedSource, injectedLines) = withDefaultRepository(source)
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
         val originalOut = System.out
         val originalErr = System.err
-        var errors: List<ScriptDiagnostic> = emptyList()
-        try {
-            System.setOut(PrintStream(out, true, "UTF-8"))
-            System.setErr(PrintStream(err, true, "UTF-8"))
-            URLClassLoader(arrayOf(classesDir.toURI().toURL()), DefaultKtsSession::class.java.classLoader).use { loader ->
-                val scriptClass = loader.loadClass("__KtsIdleScript")
-                scriptClass.getMethod("main", Array<String>::class.java).invoke(null, emptyArray<String>())
-            }
-        } catch (e: java.lang.reflect.InvocationTargetException) {
-            val cause = e.targetException ?: e
-            errors = listOf(ScriptDiagnostic("${cause::class.java.simpleName}: ${cause.message.orEmpty()}"))
+
+        // Kotlin 2.4's MainKtsScript constructor is (args: Array<String>, scriptFile: File).
+        // The File is the location reported by diagnostics; inline sources use a virtual path.
+        val sourceName = "script.kts"
+        val evaluationConfiguration = ScriptEvaluationConfiguration {
+            constructorArgs(emptyArray<String>(), File(sourceName))
+        }
+
+        val outcome = try {
+            System.setOut(PrintStream(out, true, UTF_8))
+            System.setErr(PrintStream(err, true, UTF_8))
+            host.eval(StringScriptSource(preparedSource, sourceName, sourceName), compilationConfiguration, evaluationConfiguration)
         } finally {
             System.setOut(originalOut)
             System.setErr(originalErr)
         }
-        return ExecutionResult(stdout = out.toString("UTF-8"), stderr = err.toString("UTF-8"), errors = errors)
+
+        val errors = outcome.reports
+            .filter { it.severity >= KotlinDiagnostic.Severity.ERROR }
+            .map { report ->
+                val location = report.location?.start
+                ScriptDiagnostic(
+                    message = report.message,
+                    line = location?.line?.minus(injectedLines)?.coerceAtLeast(1),
+                    column = location?.col
+                )
+            }
+            .toMutableList()
+
+        when {
+            outcome is ResultWithDiagnostics.Failure && errors.isEmpty() ->
+                errors += ScriptDiagnostic("Script execution failed")
+            outcome is ResultWithDiagnostics.Success &&
+                outcome.value.returnValue is ResultValue.Error -> {
+                val failure = (outcome.value.returnValue as ResultValue.Error).error
+                errors += ScriptDiagnostic("${failure::class.java.simpleName}: ${failure.message.orEmpty()}")
+            }
+        }
+
+        return ExecutionResult(
+            stdout = out.toString(UTF_8),
+            stderr = err.toString(UTF_8),
+            errors = errors
+        )
     }
-}
 
-private fun wrapScript(source: String): String = buildString {
-    appendLine("object __KtsIdleScript {")
-    appendLine("  @JvmStatic fun main(args: Array<String>) {")
-    appendLine(source)
-    appendLine("  }")
-    appendLine("}")
-}
+    companion object {
+        private val UTF_8 = StandardCharsets.UTF_8.name()
 
-private class CollectingMessageCollector : MessageCollector {
-    val diagnostics = mutableListOf<ScriptDiagnostic>()
-
-    override fun clear() {
-        diagnostics.clear()
-    }
-
-    override fun hasErrors() = diagnostics.isNotEmpty()
-
-    override fun report(severity: CompilerMessageSeverity, message: String, location: CompilerMessageSourceLocation?) {
-        if (severity == CompilerMessageSeverity.ERROR) {
-            // The generated wrapper adds two lines before user source (ADR-0013).
-            val userLine = location?.line?.let { (it - 2).coerceAtLeast(1) }
-            diagnostics += ScriptDiagnostic(message, userLine, location?.column)
+        /**
+         * Ensure `@file:DependsOn` resolves from the configured mirror even when the script
+         * does not declare a repository itself (ADR-0014). Returns the source to compile and
+         * the number of lines prepended, so diagnostics can be mapped back to user lines.
+         */
+        private fun withDefaultRepository(source: String): Pair<String, Int> {
+            val declaresRepository = source.lineSequence().any {
+                it.trimStart().startsWith("@file:Repository")
+            }
+            if (declaresRepository) return source to 0
+            return "$DEFAULT_REPOSITORY_ANNOTATION\n$source" to 1
         }
     }
 }
+
+/** Maven mirror used for all script dependency resolution; see ADR-0014. */
+const val DEFAULT_REPOSITORY_URL = "https://maven.aliyun.com/repository/public/"
+
+private const val DEFAULT_REPOSITORY_ANNOTATION =
+    "@file:Repository(\"$DEFAULT_REPOSITORY_URL\")"

@@ -1,8 +1,11 @@
 ---
 status: accepted
+superseded-by: 0014 (仓库基线部分)
 ---
 
 # 联网解析脚本依赖并本地缓存
+
+> 注：本 ADR 中「从 Maven Central 解析」的仓库基线已由 [ADR-0014](./0014-maven-mirror-baseline.md) 取代为阿里云镜像。其余约束不变。
 
 `.kts` 中的 `@file:DependsOn` 坐标从 Maven Central 解析，产物缓存在用户目录供后续会话复用。理由：脚本自包含地声明依赖是 Kotlin Script 相对普通 Java 的核心优势，放弃它会让「现代版 Java」的设想失去意义。
 

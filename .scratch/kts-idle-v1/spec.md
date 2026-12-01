@@ -25,7 +25,7 @@
 10. As a user, I want to type an expression into the REPL and see its value and type, so that I can explore interactively.
 11. As a user, I want variables defined by a script run to remain available in the REPL, so that I can continue exploring without re-running setup code.
 12. As a user, I want an explicit Reset action, so that I can return to a clean session state.
-13. As a user, I want `@file:DependsOn` declarations resolved from Maven Central, so that my script can use third-party libraries without external build files.
+13. As a user, I want `@file:DependsOn` declarations resolved from the configured Maven mirror (Aliyun, see ADR-0014), so that my script can use third-party libraries without external build files.
 14. As a user, I want resolved dependencies cached locally, so that subsequent runs do not re-download them.
 15. As a user, I want dependency resolution failures reported in the console, so that I can correct the coordinates.
 16. As a user, I want an example `.kts` file shipped with the app, so that I can see a working script immediately after launch.
@@ -38,7 +38,7 @@
 - **`:core` public surface**: a session abstraction exposing `executeScript(source)`, `evaluate(expression)`, and `reset()`; a result type carrying stdout/stderr, value and type, and structured errors; a dependency resolver. The UI depends only on these, never on compiler classes. See ADR-0002, ADR-0005, ADR-0006.
 - **Compiler**: `kotlin-compiler-embeddable` 2.4.21 with Kotlin Scripting API; JVM target 21. See ADR-0002, ADR-0009, ADR-0010.
 - **Session semantics**: script execution and REPL evaluation share one session; Reset clears in-memory state but leaves the on-disk dependency cache intact. See ADR-0005, ADR-0006.
-- **Dependency resolution**: `@file:DependsOn` coordinates resolved against Maven Central, cached under a user-level directory; failures surface as console diagnostics. See ADR-0006.
+- **Dependency resolution**: `@file:DependsOn` coordinates resolved against the configured Maven mirror (Aliyun by default, ADR-0014), cached under a user-level directory; failures surface as console diagnostics. See ADR-0006 and ADR-0014.
 - **UI**: Swing with an editor pane and a console pane. Editor provides syntax highlighting, auto-indent and line numbers plus Run / Send-to-REPL / Reset actions; no smart completion in v1. See ADR-0003, ADR-0007.
 - **Packaging**: jlink-generated JDK 21 runtime plus application, with a double-clickable launcher; no reliance on external JDK. See ADR-0004, ADR-0009.
 - **Acceptance**: the end-to-end scenario in ADR-0012.

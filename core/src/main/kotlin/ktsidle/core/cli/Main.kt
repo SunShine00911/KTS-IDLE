@@ -6,7 +6,7 @@ import java.io.File
 /** Throwaway harness so the execution core can be demoed before the UI exists. */
 fun main(args: Array<String>) {
     if (args.isEmpty()) {
-        println("usage: run-core-cli.sh <script.kts>")
+        println("usage: ./gradlew :core:runScript --args=<script.kts>")
         return
     }
 
