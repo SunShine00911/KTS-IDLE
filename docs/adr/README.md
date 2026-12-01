@@ -4,4 +4,9 @@
 
 状态：`proposed` → `accepted` → `superseded`（由新 ADR 取代时，在旧 ADR 里注明取代者）。
 
-当前 ADR：无。首轮决策访谈完成后写入。
+当前 ADR：
+
+- [0001 第一版做成 IDLE 式闭环](./0001-idle-shaped-first-version.md)
+- [0002 执行核心基于嵌入式 Kotlin 编译器](./0002-embedded-kotlin-compiler.md)
+- [0003 第一版界面使用 Swing](./0003-swing-for-first-interface.md)
+- [0004 分发形态为内置精简 JRE 的启动包](./0004-bundled-jre-distribution.md)
