@@ -20,25 +20,10 @@ class KtsIdlePanelTest {
     @TempDir
     lateinit var dir: File
 
-    private class FakeSession(private val stdout: String = "") : KtsSession {
-        val scripts = mutableListOf<String>()
-        val expressions = mutableListOf<String>()
-        var resets = 0
-
-        override fun executeScript(source: String): ExecutionResult {
-            scripts += source
-            return ExecutionResult(stdout = stdout, stderr = "")
-        }
-
-        override fun evaluate(expression: String): ExecutionResult {
-            expressions += expression
-            return ExecutionResult(stdout = "", stderr = "", value = expression.length, valueType = "kotlin.Int")
-        }
-
-        override fun reset() {
-            resets++
-        }
-    }
+    private fun session(stdout: String = "") = FakeSession(
+        scriptResult = ExecutionResult(stdout = stdout, stderr = ""),
+        evaluation = { ExecutionResult("", "", value = it.length, valueType = "kotlin.Int") }
+    )
 
     private val direct = Executor { it.run() }
 
@@ -46,7 +31,7 @@ class KtsIdlePanelTest {
 
     @Test
     fun `starts with an empty untitled script`() {
-        val panel = KtsIdlePanel(FakeSession(), direct)
+        val panel = KtsIdlePanel(session(), direct)
 
         assertEquals("", panel.scriptText())
         assertEquals("未命名 — KTS IDLE", panel.documentTitle())
@@ -57,7 +42,7 @@ class KtsIdlePanelTest {
     fun `opens an existing script and saves the edits back`() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
-        val panel = KtsIdlePanel(FakeSession(), direct)
+        val panel = KtsIdlePanel(session(), direct)
 
         panel.loadScript(file)
 
@@ -76,7 +61,7 @@ class KtsIdlePanelTest {
     fun `unsaved marker clears when the text matches the file again`() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
-        val panel = KtsIdlePanel(FakeSession(), direct)
+        val panel = KtsIdlePanel(session(), direct)
         panel.loadScript(file)
 
         panel.setScriptText("println(2)")
@@ -88,7 +73,7 @@ class KtsIdlePanelTest {
 
     @Test
     fun `save as appends the kts extension`() {
-        val panel = KtsIdlePanel(FakeSession(), direct)
+        val panel = KtsIdlePanel(session(), direct)
         panel.setScriptText("val x = 1")
 
         val target = File(dir, "scratch")
@@ -100,21 +85,21 @@ class KtsIdlePanelTest {
 
     @Test
     fun `running sends the editor text to the session and shows its output`() {
-        val session = FakeSession(stdout = "ok\n")
-        val panel = KtsIdlePanel(session, direct)
+        val fake = session(stdout = "ok\n")
+        val panel = KtsIdlePanel(fake, direct)
         panel.setScriptText("println(\"ok\")")
 
         panel.runCurrentScript()
         drainEdt()
 
-        assertEquals(listOf("println(\"ok\")"), session.scripts)
+        assertEquals(listOf("println(\"ok\")"), fake.scripts)
         assertTrue(panel.consoleText().contains("ok"), "console showed '${panel.consoleText()}'")
     }
 
     @Test
     fun `repl submits to the same session the editor ran with`() {
-        val session = FakeSession(stdout = "ok\n")
-        val panel = KtsIdlePanel(session, direct)
+        val fake = session(stdout = "ok\n")
+        val panel = KtsIdlePanel(fake, direct)
         panel.setScriptText("val greeting = \"hi\"")
         panel.runCurrentScript()
         drainEdt()
@@ -122,32 +107,45 @@ class KtsIdlePanelTest {
         panel.submitRepl("greeting.length")
         drainEdt()
 
-        assertEquals(listOf("val greeting = \"hi\""), session.scripts)
-        assertEquals(listOf("greeting.length"), session.expressions)
+        assertEquals(listOf("val greeting = \"hi\""), fake.scripts)
+        assertEquals(listOf("greeting.length"), fake.expressions)
         assertTrue(panel.consoleText().contains(">>> greeting.length"), panel.consoleText())
         assertTrue(panel.consoleText().contains("=> 15"), panel.consoleText())
     }
 
     @Test
     fun `reset clears the shared session but keeps the console history`() {
-        val session = FakeSession(stdout = "ok\n")
-        val panel = KtsIdlePanel(session, direct)
+        val fake = session(stdout = "ok\n")
+        val panel = KtsIdlePanel(fake, direct)
         panel.runCurrentScript()
         drainEdt()
 
         panel.resetSession()
         drainEdt()
 
-        assertEquals(1, session.resets)
+        assertEquals(1, fake.resets)
         assertTrue(panel.consoleText().contains("ok"))
         assertTrue(panel.consoleText().contains("会话已重置"))
+    }
+
+    @Test
+    fun `send to repl submits the caret line`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        panel.setScriptText("val a = 1\nprintln(a)\n")
+
+        panel.sendSelectionToRepl()
+        drainEdt()
+
+        assertEquals(listOf("val a = 1"), fake.expressions)
+        assertTrue(panel.consoleText().contains(">>> val a = 1"))
     }
 
     @Test
     fun `new script clears the current file but keeps the console history`() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
-        val panel = KtsIdlePanel(FakeSession(stdout = "ok\n"), direct)
+        val panel = KtsIdlePanel(session(stdout = "ok\n"), direct)
         panel.loadScript(file)
         panel.runCurrentScript()
         drainEdt()

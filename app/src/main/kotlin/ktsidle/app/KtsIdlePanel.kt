@@ -59,12 +59,18 @@ class KtsIdlePanel(
 
     private var currentFile: File? = null
     private var savedText = ""
+    private var busy = false
+    private var replHadFocus = false
 
     /** Notified whenever the window title would change. */
     var onTitleChanged: (String) -> Unit = {}
 
     val runAction: Action = action("运行脚本", KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
     val resetAction: Action = action("重置会话", KeyStroke.getKeyStroke(KeyEvent.VK_R, menuShortcut)) { resetSession() }
+    val sendToReplAction: Action = action(
+        "发送到 REPL",
+        KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuShortcut)
+    ) { sendSelectionToRepl() }
     val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
 
     val menuBar: JMenuBar = buildMenuBar()
@@ -136,11 +142,15 @@ class KtsIdlePanel(
 
     /** Sends a REPL line to the same session the editor runs in; echoes it first (ADR-0019). */
     fun submitRepl(line: String) {
+        if (busy) return
         val command = line.trim()
         if (command.isEmpty()) return
         console.appendInput(">>> $command\n")
         controller.evaluate(command)
     }
+
+    /** Sends the editor's selection (or the caret's line) to the same session. */
+    fun sendSelectionToRepl() = submitRepl(editor.selectedOrLineText())
 
     fun resetSession() = controller.reset()
 
@@ -171,6 +181,7 @@ class KtsIdlePanel(
                 isFloatable = false
                 border = BorderFactory.createEmptyBorder(2, 4, 2, 4)
                 add(JButton(runAction).apply { isFocusable = false })
+                add(JButton(sendToReplAction).apply { isFocusable = false })
                 add(JButton(resetAction).apply { isFocusable = false })
             },
             BorderLayout.NORTH
@@ -208,6 +219,7 @@ class KtsIdlePanel(
 
         val runMenu = JMenu("运行").apply {
             add(item(runAction))
+            add(item(sendToReplAction))
             add(item(resetAction))
             addSeparator()
             add(item(clearOutputAction))
@@ -246,9 +258,14 @@ class KtsIdlePanel(
     private fun isDirty(): Boolean = scriptText() != savedText
 
     private fun setRunning(running: Boolean) {
+        busy = running
+        if (running) replHadFocus = replInput.hasFocus()
         runAction.isEnabled = !running
+        sendToReplAction.isEnabled = !running
         resetAction.isEnabled = !running
         replInput.setInputEnabled(!running)
+        // Disabling a focused component moves the focus away; give it back afterwards.
+        if (!running && replHadFocus) replInput.focusInput()
         statusLabel.text = if (running) "运行中…" else "就绪"
     }
 

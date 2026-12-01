@@ -25,3 +25,4 @@
 - [0017 自动缩进采用四空格](./0017-four-space-indentation.md)
 - [0018 脚本运行在后台线程](./0018-background-script-execution.md)
 - [0019 REPL 输入放在控制台底部](./0019-repl-input-in-console-footer.md)
+- [0020 发送到 REPL 使用选区或当前行](./0020-send-to-repl-uses-selection-or-line.md)

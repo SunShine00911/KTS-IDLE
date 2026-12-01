@@ -12,7 +12,7 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 ## 当前阶段
 
-**决策前置（Decision-first）已完成，进入按工单实施阶段**。19 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪；工单 01（执行核心）、02（会话求值与 Reset）、03（依赖解析与缓存）、04（Swing 编辑器与运行入口）与 05（REPL 控制台与会话联动）已完成。
+**决策前置（Decision-first）已完成，进入按工单实施阶段**。20 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪；工单 01（执行核心）、02（会话求值与 Reset）、03（依赖解析与缓存）、04（Swing 编辑器与运行入口）与 05（REPL 控制台与会话联动）已完成。
 
 - 规格：`.scratch/kts-idle-v1/spec.md`
 - 工单：`.scratch/kts-idle-v1/issues/`（从 `01` 开始，按阻塞顺序取用）

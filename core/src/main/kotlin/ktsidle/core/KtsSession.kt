@@ -181,10 +181,10 @@ class DefaultKtsSession : KtsSession {
         /** Split a REPL error message into diagnostics with source-mapped positions. */
         private fun parseDiagnostics(message: String, injectedLines: Int): List<ScriptDiagnostic> {
             val matches = REPL_LOCATION.findAll(message).toList()
-            if (matches.isEmpty()) return listOf(ScriptDiagnostic(clarify(message.trim())))
+            if (matches.isEmpty()) return listOf(ScriptDiagnostic(clarify(message.trim()).stripSeverity()))
             return matches.map { match ->
                 ScriptDiagnostic(
-                    message = clarify(match.groupValues[1].trim()),
+                    message = clarify(match.groupValues[1].trim()).stripSeverity(),
                     line = match.groupValues[2].toIntOrNull()?.minus(injectedLines)?.coerceAtLeast(1),
                     column = match.groupValues[3].toIntOrNull()
                 )
@@ -195,6 +195,12 @@ class DefaultKtsSession : KtsSession {
          * Turn the compiler's "File '<coordinate>' not found" warning into an actionable
          * resolution failure. Other missing-file diagnostics are left untouched.
          */
+        /**
+         * The compiler prefixes each message with its severity word; callers already colour
+         * diagnostics, so every entry point drops it here rather than in the UI (ADR-0011).
+         */
+        private fun String.stripSeverity(): String = removePrefix("ERROR ").removePrefix("WARNING ")
+
         private fun clarify(message: String): String {
             val coordinate = UNRESOLVED_FILE.find(message)?.groupValues?.get(1) ?: return message
             if (MavenCoordinate.parse(coordinate) == null) return message

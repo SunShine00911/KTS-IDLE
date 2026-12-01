@@ -75,6 +75,18 @@ class KtsSessionTest {
     }
 
     @Test
+    fun `compile diagnostics drop the severity prefix`() {
+        val result = DefaultKtsSession().executeScript("missingName + 1")
+
+        assertTrue(result.errors.isNotEmpty(), "expected a diagnostic")
+        assertTrue(result.errors.any { "Unresolved" in it.message }, "got ${result.errors}")
+        assertTrue(
+            result.errors.none { it.message.startsWith("ERROR ") || it.message.startsWith("WARNING ") },
+            "severity words belong to the UI: ${result.errors}"
+        )
+    }
+
+    @Test
     fun `evaluate returns the value and its type`() {
         val result = session.evaluate("2 + 3")
 

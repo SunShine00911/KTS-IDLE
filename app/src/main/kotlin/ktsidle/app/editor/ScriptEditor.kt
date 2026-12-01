@@ -98,6 +98,14 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     fun selectAll() = textPane.selectAll()
 
+    /** Argument for "Send to REPL": current selection, or the caret's line. */
+    fun selectedOrLineText(): String = SelectionTarget.textAt(
+        text = textPane.text,
+        selectionStart = textPane.selectionStart,
+        selectionEnd = textPane.selectionEnd,
+        caret = textPane.caretPosition
+    )
+
     private fun onTextEdited() {
         onModified()
         highlightTimer.restart()

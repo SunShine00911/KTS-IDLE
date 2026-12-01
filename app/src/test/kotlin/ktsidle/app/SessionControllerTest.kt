@@ -15,26 +15,6 @@ import java.util.concurrent.Executor
  */
 class SessionControllerTest {
 
-    private class FakeSession(private val result: ExecutionResult) : KtsSession {
-        val scripts = mutableListOf<String>()
-        val expressions = mutableListOf<String>()
-        var resets = 0
-
-        override fun executeScript(source: String): ExecutionResult {
-            scripts += source
-            return result
-        }
-
-        override fun evaluate(expression: String): ExecutionResult {
-            expressions += expression
-            return result
-        }
-
-        override fun reset() {
-            resets++
-        }
-    }
-
     private class ThrowingSession : KtsSession {
         override fun executeScript(source: String): ExecutionResult = throw IllegalStateException("boom")
         override fun evaluate(expression: String): ExecutionResult = throw IllegalStateException("boom")
@@ -79,7 +59,7 @@ class SessionControllerTest {
 
     @Test
     fun `runs the current source through the session`() {
-        val session = FakeSession(ExecutionResult(stdout = "hello\n", stderr = ""))
+        val session = FakeSession(scriptResult = ExecutionResult(stdout = "hello\n", stderr = ""))
         val console = RecordingConsole()
 
         controller(session, console).runScript("println(\"hello\")")
@@ -90,7 +70,7 @@ class SessionControllerTest {
 
     @Test
     fun `evaluates expressions through the session, not the script entry point`() {
-        val session = FakeSession(ExecutionResult(stdout = "", stderr = "", value = 2, valueType = "kotlin.Int"))
+        val session = FakeSession(scriptResult = ExecutionResult(stdout = "", stderr = "", value = 2, valueType = "kotlin.Int"))
         val console = RecordingConsole()
 
         controller(session, console).evaluate("1 + 1")
@@ -102,7 +82,7 @@ class SessionControllerTest {
 
     @Test
     fun `adds a newline to output that does not end with one`() {
-        val session = FakeSession(ExecutionResult(stdout = "hello", stderr = ""))
+        val session = FakeSession(scriptResult = ExecutionResult(stdout = "hello", stderr = ""))
 
         val console = RecordingConsole()
         controller(session, console).runScript("print(\"hello\")")
@@ -112,7 +92,7 @@ class SessionControllerTest {
 
     @Test
     fun `stderr goes to the console as an error`() {
-        val session = FakeSession(ExecutionResult(stdout = "", stderr = "warn\n"))
+        val session = FakeSession(scriptResult = ExecutionResult(stdout = "", stderr = "warn\n"))
         val console = RecordingConsole()
 
         controller(session, console).runScript("System.err.println(\"warn\")")
@@ -138,18 +118,6 @@ class SessionControllerTest {
     }
 
     @Test
-    fun `compiler severity prefixes are dropped`() {
-        val session = FakeSession(
-            ExecutionResult("", "", errors = listOf(ScriptDiagnostic("ERROR Unresolved reference: n", 1, 1)))
-        )
-        val console = RecordingConsole()
-
-        controller(session, console).evaluate("n + 1")
-
-        assertEquals("行 1, 列 1: Unresolved reference: n\n", console.text)
-    }
-
-    @Test
     fun `diagnostics without a location are still shown`() {
         val session = FakeSession(
             ExecutionResult("", "", errors = listOf(ScriptDiagnostic("依赖解析失败：找不到 'a:b:1'")))
@@ -163,7 +131,7 @@ class SessionControllerTest {
 
     @Test
     fun `value without a reported type is printed bare`() {
-        val session = FakeSession(ExecutionResult("", "", value = 42, valueType = null))
+        val session = FakeSession(scriptResult = ExecutionResult("", "", value = 42, valueType = null))
         val console = RecordingConsole()
 
         controller(session, console).evaluate("6 * 7")
@@ -182,9 +150,31 @@ class SessionControllerTest {
     }
 
     @Test
+    fun `a queued task keeps the controller busy until it finishes`() {
+        val queued = ArrayDeque<Runnable>()
+        val console = RecordingConsole()
+        val states = mutableListOf<Boolean>()
+        val controller = SessionController(
+            FakeSession(scriptResult = ExecutionResult("", "")),
+            console,
+            Executor { queued.addLast(it) }
+        ) { states += it }
+
+        controller.runScript("1")
+        controller.evaluate("2")
+        assertEquals(listOf(true), states)
+
+        queued.removeFirst().run()
+        assertEquals(listOf(true), states, "the second task is still queued")
+
+        queued.removeFirst().run()
+        assertEquals(listOf(true, false), states)
+    }
+
+    @Test
     fun `toggles the running state around both entry points`() {
         val states = mutableListOf<Boolean>()
-        val session = FakeSession(ExecutionResult("", ""))
+        val session = FakeSession(scriptResult = ExecutionResult("", ""))
 
         val controller = controller(session, RecordingConsole()) { states += it }
         controller.runScript("1")
@@ -195,7 +185,7 @@ class SessionControllerTest {
 
     @Test
     fun `reset clears the session and leaves the console history in place`() {
-        val session = FakeSession(ExecutionResult(stdout = "hello\n", stderr = ""))
+        val session = FakeSession(scriptResult = ExecutionResult(stdout = "hello\n", stderr = ""))
         val console = RecordingConsole()
         val controller = controller(session, console)
         controller.runScript("println(\"hello\")")
@@ -210,7 +200,7 @@ class SessionControllerTest {
 
     @Test
     fun `clearing empties the console`() {
-        val session = FakeSession(ExecutionResult("hello", ""))
+        val session = FakeSession(scriptResult = ExecutionResult("hello", ""))
         val console = RecordingConsole()
         val controller = controller(session, console)
         controller.runScript("println(\"hello\")")

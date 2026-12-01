@@ -4,6 +4,7 @@ import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
 import ktsidle.core.ScriptDiagnostic
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Where results are rendered. The UI supplies a Swing implementation; tests record. */
 interface ConsoleSink {
@@ -23,7 +24,7 @@ interface ConsoleSink {
 /**
  * The single owner of the interactive session (ADR-0005): script runs, REPL
  * evaluations and resets all go through here, serialized on one background thread
- * (ADR-0018) so the editor and the console can never interleave compiler work.
+ * (ADR-0018) so the editor and the console can never interleave execution-core work.
  *
  * Callbacks and console writes may arrive on the executor thread; the UI adapts.
  */
@@ -33,6 +34,8 @@ class SessionController(
     private val executor: Executor,
     private val onRunningChanged: (Boolean) -> Unit = {}
 ) {
+
+    private val pending = AtomicInteger(0)
 
     fun runScript(source: String) = submit { session.executeScript(source) }
 
@@ -47,7 +50,8 @@ class SessionController(
     fun clearOutput() = console.clear()
 
     private fun submit(work: () -> ExecutionResult?) {
-        onRunningChanged(true)
+        // Busy means "queue is not empty", so a queued task does not unlock the UI early.
+        if (pending.getAndIncrement() == 0) onRunningChanged(true)
         try {
             executor.execute {
                 try {
@@ -55,14 +59,18 @@ class SessionController(
                 } catch (exception: Exception) {
                     reportFailure(exception)
                 } finally {
-                    onRunningChanged(false)
+                    finished()
                 }
             }
         } catch (exception: RuntimeException) {
             // The executor rejected the task (for example during shutdown).
             reportFailure(exception)
-            onRunningChanged(false)
+            finished()
         }
+    }
+
+    private fun finished() {
+        if (pending.decrementAndGet() == 0) onRunningChanged(false)
     }
 
     private fun deliver(result: ExecutionResult) {
@@ -80,11 +88,9 @@ class SessionController(
     }
 
     private fun format(diagnostic: ScriptDiagnostic): String {
-        // The compiler prefixes messages with a severity word we already convey by colour.
-        val message = diagnostic.message.removePrefix("ERROR ").removePrefix("WARNING ")
-        val line = diagnostic.line ?: return "错误: $message"
+        val line = diagnostic.line ?: return "错误: ${diagnostic.message}"
         val column = diagnostic.column?.let { ", 列 $it" } ?: ""
-        return "行 $line$column: $message"
+        return "行 $line$column: ${diagnostic.message}"
     }
 
     private fun terminated(text: String) = if (text.endsWith("\n")) text else "$text\n"

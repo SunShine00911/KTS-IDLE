@@ -43,25 +43,24 @@ class ReplInput : JPanel(BorderLayout()) {
 
         field.addActionListener { submit() }
 
-        bind(field, KeyEvent.VK_UP, "ktsidle.history-up") { historyUp() }
-        bind(field, KeyEvent.VK_DOWN, "ktsidle.history-down") { historyDown() }
+        bind(KeyEvent.VK_UP, "ktsidle.history-up") { historyUp() }
+        bind(KeyEvent.VK_DOWN, "ktsidle.history-down") { historyDown() }
     }
 
     fun submit(line: String = field.text) {
         if (!field.isEnabled) return
-        val command = line.trim()
-        if (command.isEmpty()) return
-        history.record(command)
+        if (line.isBlank()) return
+        history.record(line.trim())
         field.text = ""
-        onSubmit(command)
+        onSubmit(line)
     }
 
-    fun setInput(text: String) {
+    internal fun setInput(text: String) {
         field.text = text
         field.caretPosition = text.length
     }
 
-    fun inputText(): String = field.text
+    internal fun inputText(): String = field.text
 
     fun setInputEnabled(enabled: Boolean) {
         field.isEnabled = enabled
@@ -81,9 +80,9 @@ class ReplInput : JPanel(BorderLayout()) {
         history.next()?.let(::setInput)
     }
 
-    private fun bind(target: JTextField, keyCode: Int, name: String, body: () -> Unit) {
-        target.inputMap.put(KeyStroke.getKeyStroke(keyCode, 0), name)
-        target.actionMap.put(name, object : AbstractAction() {
+    private fun bind(keyCode: Int, name: String, body: () -> Unit) {
+        field.inputMap.put(KeyStroke.getKeyStroke(keyCode, 0), name)
+        field.actionMap.put(name, object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) = body()
         })
     }
