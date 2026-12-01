@@ -18,8 +18,8 @@ import javax.swing.KeyStroke
  */
 class ReplInput : JPanel(BorderLayout()) {
 
-    /** Called with the trimmed submission; exceptions are the controller's business. */
-    var onSubmit: (String) -> Unit = {}
+    /** Called with the submission; return true when it was accepted, false to keep the text. */
+    var onSubmit: (String) -> Boolean = { false }
 
     private val prompt = JLabel(">>>").apply {
         font = Font(Font.MONOSPACED, Font.BOLD, 13)
@@ -50,9 +50,9 @@ class ReplInput : JPanel(BorderLayout()) {
     fun submit(line: String = field.text) {
         if (!field.isEnabled) return
         if (line.isBlank()) return
+        if (!onSubmit(line)) return
         history.record(line.trim())
         field.text = ""
-        onSubmit(line)
     }
 
     internal fun setInput(text: String) {

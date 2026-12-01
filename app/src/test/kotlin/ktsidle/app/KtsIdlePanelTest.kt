@@ -3,6 +3,7 @@ package ktsidle.app
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -22,7 +23,7 @@ class KtsIdlePanelTest {
 
     private fun session(stdout: String = "") = FakeSession(
         scriptResult = ExecutionResult(stdout = stdout, stderr = ""),
-        evaluation = { ExecutionResult("", "", value = it.length, valueType = "kotlin.Int") }
+        evaluation = { ExecutionResult("", "", value = it, valueType = "kotlin.String") }
     )
 
     private val direct = Executor { it.run() }
@@ -110,7 +111,7 @@ class KtsIdlePanelTest {
         assertEquals(listOf("val greeting = \"hi\""), fake.scripts)
         assertEquals(listOf("greeting.length"), fake.expressions)
         assertTrue(panel.consoleText().contains(">>> greeting.length"), panel.consoleText())
-        assertTrue(panel.consoleText().contains("=> 15"), panel.consoleText())
+        assertTrue(panel.consoleText().contains("=> greeting.length"), panel.consoleText())
     }
 
     @Test
@@ -126,6 +127,26 @@ class KtsIdlePanelTest {
         assertEquals(1, fake.resets)
         assertTrue(panel.consoleText().contains("ok"))
         assertTrue(panel.consoleText().contains("会话已重置"))
+    }
+
+    @Test
+    fun `repl submissions are refused, not swallowed, while the core is busy`() {
+        val queued = ArrayDeque<Runnable>()
+        val fake = session()
+        val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) })
+        panel.setScriptText("1")
+        panel.runCurrentScript()
+
+        assertFalse(panel.submitRepl("2"))
+        assertTrue(fake.expressions.isEmpty())
+        assertFalse(panel.consoleText().contains(">>> 2"))
+
+        queued.removeFirst().run()
+        drainEdt()
+
+        assertTrue(panel.submitRepl("2"))
+        queued.removeFirst().run()
+        assertEquals(listOf("2"), fake.expressions)
     }
 
     @Test

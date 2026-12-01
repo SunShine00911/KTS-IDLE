@@ -83,6 +83,8 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     fun focus() = textPane.requestFocusInWindow()
 
+    fun hasFocusInEditor(): Boolean = textPane.hasFocus()
+
     fun undo() = if (undoManager.canUndo()) undoManager.undo() else Unit
 
     fun redo() = if (undoManager.canRedo()) undoManager.redo() else Unit

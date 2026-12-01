@@ -119,7 +119,7 @@ class DefaultKtsSession : KtsSession {
 
         val errors = when (compiled) {
             is ReplCompileResult.Error -> parseDiagnostics(compiled.message, injectedLines).toMutableList()
-            is ReplCompileResult.Incomplete -> mutableListOf(ScriptDiagnostic(compiled.message))
+            is ReplCompileResult.Incomplete -> mutableListOf(ScriptDiagnostic(compiled.message.stripSeverity()))
             else -> mutableListOf()
         }
         var value: Any? = null

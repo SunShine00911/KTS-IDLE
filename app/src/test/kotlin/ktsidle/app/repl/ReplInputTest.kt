@@ -6,7 +6,12 @@ import org.junit.jupiter.api.Test
 class ReplInputTest {
 
     private val submitted = mutableListOf<String>()
-    private val input = ReplInput().apply { onSubmit = { submitted += it } }
+    private val input = ReplInput().apply {
+        onSubmit = {
+            submitted += it
+            true
+        }
+    }
 
     @Test
     fun `enter submits the current text and clears the field`() {
@@ -55,6 +60,18 @@ class ReplInputTest {
 
         input.historyDown()
         assertEquals("half typed", input.inputText())
+    }
+
+    @Test
+    fun `a rejected submission keeps the text and skips the history`() {
+        val rejecting = ReplInput()
+        rejecting.setInput("1 + 1")
+
+        rejecting.pressEnter()
+
+        assertEquals("1 + 1", rejecting.inputText())
+        rejecting.historyUp()
+        assertEquals("1 + 1", rejecting.inputText(), "nothing should have been recorded")
     }
 
     @Test

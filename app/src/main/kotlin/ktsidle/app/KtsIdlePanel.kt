@@ -7,6 +7,7 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
+import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
@@ -59,7 +60,6 @@ class KtsIdlePanel(
 
     private var currentFile: File? = null
     private var savedText = ""
-    private var busy = false
     private var replHadFocus = false
 
     /** Notified whenever the window title would change. */
@@ -140,17 +140,23 @@ class KtsIdlePanel(
 
     fun runCurrentScript() = controller.runScript(scriptText())
 
-    /** Sends a REPL line to the same session the editor runs in; echoes it first (ADR-0019). */
-    fun submitRepl(line: String) {
-        if (busy) return
+    /**
+     * Sends a REPL line to the same session the editor runs in; echoes it first (ADR-0019).
+     * Returns false — without eating the text — when the core is still busy.
+     */
+    fun submitRepl(line: String): Boolean {
+        if (controller.isBusy) return false
         val command = line.trim()
-        if (command.isEmpty()) return
+        if (command.isEmpty()) return false
         console.appendInput(">>> $command\n")
         controller.evaluate(command)
+        return true
     }
 
     /** Sends the editor's selection (or the caret's line) to the same session. */
-    fun sendSelectionToRepl() = submitRepl(editor.selectedOrLineText())
+    fun sendSelectionToRepl() {
+        submitRepl(editor.selectedOrLineText())
+    }
 
     fun resetSession() = controller.reset()
 
@@ -258,15 +264,23 @@ class KtsIdlePanel(
     private fun isDirty(): Boolean = scriptText() != savedText
 
     private fun setRunning(running: Boolean) {
-        busy = running
         if (running) replHadFocus = replInput.hasFocus()
         runAction.isEnabled = !running
         sendToReplAction.isEnabled = !running
         resetAction.isEnabled = !running
         replInput.setInputEnabled(!running)
-        // Disabling a focused component moves the focus away; give it back afterwards.
-        if (!running && replHadFocus) replInput.focusInput()
+        if (!running) restoreReplFocus()
         statusLabel.text = if (running) "运行中…" else "就绪"
+    }
+
+    /**
+     * Disabling the focused input moves focus away; hand it back only when the user has not
+     * moved focus somewhere meaningful in the meantime (for example into the editor).
+     */
+    private fun restoreReplFocus() {
+        if (!replHadFocus) return
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+        if (owner == null || owner === this) replInput.focusInput()
     }
 
     private fun notifyTitle() = onTitleChanged(documentTitle())

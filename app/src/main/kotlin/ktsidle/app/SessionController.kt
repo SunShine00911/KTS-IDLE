@@ -37,6 +37,9 @@ class SessionController(
 
     private val pending = AtomicInteger(0)
 
+    /** True while any submission — running or queued — is still in flight. */
+    val isBusy: Boolean get() = pending.get() > 0
+
     fun runScript(source: String) = submit { session.executeScript(source) }
 
     fun evaluate(expression: String) = submit { session.evaluate(expression) }
