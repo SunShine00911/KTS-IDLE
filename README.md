@@ -12,7 +12,7 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 ## 当前阶段
 
-**决策前置（Decision-first）已完成，进入按工单实施阶段**。20 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪；工单 01（执行核心）、02（会话求值与 Reset）、03（依赖解析与缓存）、04（Swing 编辑器与运行入口）与 05（REPL 控制台与会话联动）已完成。
+**决策前置（Decision-first）已完成，进入按工单实施阶段**。21 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪；工单 01（执行核心）、02（会话求值与 Reset）、03（依赖解析与缓存）、04（Swing 编辑器与运行入口）、05（REPL 控制台与会话联动）与 06（内置 JRE 启动包）已完成。
 
 - 规格：`.scratch/kts-idle-v1/spec.md`
 - 工单：`.scratch/kts-idle-v1/issues/`（从 `01` 开始，按阻塞顺序取用）
@@ -28,7 +28,14 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 ./gradlew :app:test             # 运行界面层测试
 ./gradlew :app:run              # 启动桌面应用
 ./gradlew :core:runScript --args=<script.kts>   # 用执行核心跑一个 .kts 文件
+
+# 启动包：需要本机有 JDK 21（只用于 jlink，路径见 gradle.properties 的 ktsidle.jlinkJdk）
+./gradlew :distribution:bundle       # 产出 distribution/build/bundle/kts-idle/
+./gradlew :distribution:checkBundle  # 在打包出来的运行时里跑自检（不用外部 JDK）
+./gradlew :distribution:bundleZip    # 压缩成 distribution/build/dist/kts-idle-0.1.0-SNAPSHOT.zip
 ```
+
+启动包解压后双击 `bin/kts-idle.bat`（macOS/Linux 用 `bin/kts-idle`）即可，无需安装 JDK 或设置 `JAVA_HOME`。包内 `bundle-manifest.txt` 记录了构建用的 JDK、模块清单与每个 jar 的哈希。
 
 Gradle 8.14.3，Kotlin 2.4.21（版本目录 `gradle/libs.versions.toml`），字节码目标 JVM 21。模块：`:core`（执行核心）、`:app`（Swing 界面）、`:distribution`（启动包）。
 
