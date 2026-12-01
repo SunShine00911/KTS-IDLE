@@ -38,7 +38,7 @@ class SelfTestTest {
 
         assertEquals(1, exitCode)
         val text = lines.joinToString("\n")
-        assertTrue(text.contains("Unresolved reference: nope (行 1)"), text)
+        assertTrue(text.contains("Unresolved reference: nope (at 1,7)"), text)
         assertTrue(text.contains("SELFTEST FAILED"), text)
     }
 }

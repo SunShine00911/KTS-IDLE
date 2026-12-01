@@ -29,7 +29,8 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 ./gradlew :app:run              # 启动桌面应用
 ./gradlew :core:runScript --args=<script.kts>   # 用执行核心跑一个 .kts 文件
 
-# 启动包：需要本机有 JDK 21（只用于 jlink，路径见 gradle.properties 的 ktsidle.jlinkJdk）
+# 启动包：需要本机有 JDK 21（只用于 jlink；路径写在 local.properties 的 ktsidle.jlinkJdk，
+# 或用 -Pktsidle.jlinkJdk=<路径> 传入。local.properties 不入库）
 ./gradlew :distribution:bundle       # 产出 distribution/build/bundle/kts-idle/
 ./gradlew :distribution:checkBundle  # 在打包出来的运行时里跑自检（不用外部 JDK）
 ./gradlew :distribution:bundleZip    # 压缩成 distribution/build/dist/kts-idle-0.1.0-SNAPSHOT.zip

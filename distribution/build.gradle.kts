@@ -1,6 +1,5 @@
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.Properties
 
 plugins {
     base
@@ -18,9 +17,11 @@ val jdkHome: File? = run {
     val fromProperties = providers.gradleProperty("ktsidle.jlinkJdk").orNull
     val fromLocal = rootProject.file("local.properties")
         .takeIf { it.isFile }
-        ?.let { file ->
-            Properties().apply { file.inputStream().use(::load) }.getProperty("ktsidle.jlinkJdk")
-        }
+        ?.readLines()
+        ?.firstOrNull { it.trimStart().startsWith("ktsidle.jlinkJdk=") }
+        ?.substringAfter('=')
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
     (fromProperties ?: fromLocal)?.let(::file)
 }
 
@@ -115,36 +116,47 @@ val bundle = tasks.register("bundle") {
     dependsOn(jlinkImage)
     // Read at configuration time: reaching for `project` during execution is deprecated.
     val version = project.version.toString()
+    val kotlinVersion = libs.versions.kotlin.get()
+    // Mostly a final guard: requireJdk21 already checked this before jlink ran.
+    val resolvedJdk = requireNotNull(jdkHome) { "未配置 jlink 用的 JDK 21，见 ADR-0021。" }
+    val resolvedJdkVersion = jdkVersion(resolvedJdk)
     inputs.files(appRuntime)
     inputs.dir(imageDir)
+    inputs.property("mainClass", mainClass)
+    inputs.property("version", version)
+    inputs.property("kotlinVersion", kotlinVersion)
+    inputs.property("jdkVersion", resolvedJdkVersion ?: "<unknown>")
     outputs.dir(bundleDir)
 
     doLast {
         val root = bundleDir.get().asFile
         root.deleteRecursively()
-        val lib = File(root, "lib").apply { mkdirs() }
-
-        appRuntime.files.forEach { jar -> jar.copyTo(File(lib, jar.name), overwrite = true) }
-        imageDir.get().asFile.copyRecursively(File(root, "runtime"), overwrite = true)
 
         val batch = windowsLauncher(mainClass)
+        val shell = unixLauncher(mainClass)
         check(batch.all { it.code < 128 }) {
             "bin/kts-idle.bat must stay ASCII (cmd reads it in the OEM code page)"
         }
 
+        val lib = File(root, "lib").apply { mkdirs() }
+        appRuntime.files.forEach { jar -> jar.copyTo(File(lib, jar.name), overwrite = true) }
+        imageDir.get().asFile.copyRecursively(File(root, "runtime"), overwrite = true)
+
         File(root, "bin").mkdirs()
-        File(root, "bin/kts-idle.bat").writeText(batch, Charsets.UTF_8)
-        File(root, "bin/kts-idle").apply {
-            writeText(unixLauncher(mainClass), Charsets.UTF_8)
+        val batchFile = File(root, "bin/kts-idle.bat").apply { writeText(batch, Charsets.UTF_8) }
+        val shellFile = File(root, "bin/kts-idle").apply {
+            writeText(shell, Charsets.UTF_8)
             setExecutable(true)
         }
         File(root, "bundle-manifest.txt").writeText(
             manifest(
                 version = version,
-                jdkVersion = jdkVersion(jdkHome),
+                kotlinVersion = kotlinVersion,
+                jdkVersion = resolvedJdkVersion,
                 modules = runtimeModules,
                 runtimeRoot = File(root, "runtime"),
-                jars = appRuntime.files
+                jars = appRuntime.files,
+                launchers = listOf(batchFile, shellFile)
             )
         )
     }
@@ -156,7 +168,12 @@ val bundleZip = tasks.register<Zip>("bundleZip") {
     dependsOn(bundle)
     archiveFileName.set("kts-idle-${project.version}.zip")
     destinationDirectory.set(layout.buildDirectory.dir("dist"))
-    from(bundleDir) { into("kts-idle") }
+    from(bundleDir) {
+        into("kts-idle")
+        eachFile {
+            if (path.endsWith("bin/kts-idle")) permissions { unix("rwxr-xr-x") }
+        }
+    }
 }
 
 /**
@@ -244,19 +261,22 @@ fun unixLauncher(mainClass: String): String = """
  */
 fun manifest(
     version: String,
+    kotlinVersion: String,
     jdkVersion: String?,
     modules: List<String>,
     runtimeRoot: File,
-    jars: Set<File>
+    jars: Set<File>,
+    launchers: List<File>
 ): String = buildString {
     val (runtimeHash, runtimeFiles) = treeHash(runtimeRoot)
     appendLine("kts-idle $version")
+    appendLine("kotlin: $kotlinVersion")
     appendLine("runtime: jlink JDK ${jdkVersion ?: "unknown"}, $runtimeFiles files, sha256=$runtimeHash")
     appendLine("modules: ${modules.joinToString(",")}")
     appendLine("lib:")
-    jars.sortedBy { it.name }.forEach { jar ->
-        appendLine("  ${jar.name} ${jar.length()} ${sha256(jar)}")
-    }
+    jars.sortedBy { it.name }.forEach { file -> appendLine("  ${file.name} ${file.length()} ${sha256(file)}") }
+    appendLine("bin:")
+    launchers.sortedBy { it.name }.forEach { file -> appendLine("  ${file.name} ${file.length()} ${sha256(file)}") }
 }
 
 /** Content hash of a directory: relative paths plus bytes, no timestamps. */
@@ -268,14 +288,28 @@ fun treeHash(root: File): Pair<String, Int> {
         .sortedBy { it.relativeTo(root).invariantSeparatorsPath }
         .forEach { file ->
             digest.update(file.relativeTo(root).invariantSeparatorsPath.toByteArray())
-            digest.update(file.readBytes())
+            hashInto(digest, file)
             count++
         }
-    return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) } to count
+    return digest.hex() to count
 }
 
 fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    digest.update(file.readBytes())
-    return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+    hashInto(digest, file)
+    return digest.hex()
 }
+
+/** Streams the file: the compiler jar alone is 58MB and must not land on the heap. */
+fun hashInto(digest: MessageDigest, file: File) {
+    file.inputStream().use { stream ->
+        val buffer = ByteArray(1 shl 16)
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+}
+
+fun MessageDigest.hex(): String = digest().joinToString("") { "%02x".format(Locale.ROOT, it) }

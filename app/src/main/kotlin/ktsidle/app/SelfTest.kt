@@ -45,11 +45,14 @@ object SelfTest {
         return 0
     }
 
-    private fun describe(diagnostic: ScriptDiagnostic): String =
-        diagnostic.message + (diagnostic.line?.let { " (行 $it)" } ?: "")
+    /** ASCII on purpose: this text goes to a cmd console that may use the OEM code page. */
+    private fun describe(diagnostic: ScriptDiagnostic): String {
+        val where = listOfNotNull(diagnostic.line, diagnostic.column).joinToString(",")
+        return if (where.isEmpty()) diagnostic.message else "${diagnostic.message} (at $where)"
+    }
 
     private fun fail(out: (String) -> Unit, problems: List<String>): Int {
-        problems.ifEmpty { listOf("no diagnostics reported") }.forEach { out("selftest: $it") }
+        problems.forEach { out("selftest: $it") }
         out("SELFTEST FAILED")
         return 1
     }
