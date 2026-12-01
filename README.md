@@ -12,7 +12,11 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 ## 当前阶段
 
-**决策前置（Decision-first）**。仓库骨架已建立，产品代码尚未开始。
+**决策前置（Decision-first）已完成，进入按工单实施阶段**。12 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪，产品代码尚未开始。
+
+- 规格：`.scratch/kts-idle-v1/spec.md`
+- 工单：`.scratch/kts-idle-v1/issues/`（从 `01` 开始，按阻塞顺序取用）
+- 决策：`docs/adr/`
 
 ## 决策流程
 
