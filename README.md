@@ -12,7 +12,7 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 ## 当前阶段
 
-**决策前置（Decision-first）已完成，进入按工单实施阶段**。21 条 ADR、一份规格和 7 个带阻塞边的工单已经就绪；工单 01（执行核心）、02（会话求值与 Reset）、03（依赖解析与缓存）、04（Swing 编辑器与运行入口）、05（REPL 控制台与会话联动）与 06（内置 JRE 启动包）已完成。
+**v1 的 7 个工单全部完成**（执行核心、会话求值与 Reset、依赖解析与缓存、Swing 编辑器、REPL 控制台、内置 JRE 启动包、端到端验收），22 条 ADR 记录了不可逆取舍。现在可以拿启动包走一遍完整场景。
 
 - 规格：`.scratch/kts-idle-v1/spec.md`
 - 工单：`.scratch/kts-idle-v1/issues/`（从 `01` 开始，按阻塞顺序取用）
@@ -34,9 +34,19 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 ./gradlew :distribution:bundle       # 产出 distribution/build/bundle/kts-idle/
 ./gradlew :distribution:checkBundle  # 在打包出来的运行时里跑自检（不用外部 JDK）
 ./gradlew :distribution:bundleZip    # 压缩成 distribution/build/dist/kts-idle-0.1.0-SNAPSHOT.zip
+./gradlew :distribution:acceptance   # 解压 zip 到空目录，在无 JDK 的净化环境里跑完整验收（ADR-0022）
+./gradlew :distribution:guiSmoke     # 按双击路径起窗口，确认标题出现后关掉（仅 Windows）
 ```
 
-启动包解压后双击 `bin/kts-idle.bat`（macOS/Linux 用 `bin/kts-idle`）即可，无需安装 JDK 或设置 `JAVA_HOME`。包内 `bundle-manifest.txt` 记录了构建用的 JDK、模块清单与每个 jar 的哈希。
+启动包解压后双击 `bin/kts-idle.bat`（macOS/Linux 用 `bin/kts-idle`）即可，无需安装 JDK 或设置 `JAVA_HOME`。包内 `bundle-manifest.txt` 记录了构建用的 JDK、模块清单与每个 jar、示例的哈希。
+
+## 验收（工单 07）
+
+包根的 `examples/` 随包分发：`demo.kts`（无依赖）与 `dependencies.kts`（`@file:DependsOn` commons-lang3）。不想点鼠标时，`bin\kts-idle.bat --acceptance` 会自己走完 ADR-0012 的场景：
+
+打开示例 → 运行（与 F5 同一个 Action）→ 在 REPL 里用脚本声明的变量 → Reset 后变量消失 → 运行依赖示例并确认 jar 进了本地缓存 → 再跑一次确认缓存没有被重写。成功打印 `ACCEPTANCE OK` 并返回 0，失败逐条列出差异。加 `--screenshot=<路径>` 会把窗口截下来。
+
+`./gradlew :distribution:acceptance` 做的是同一件事，但把 zip 解到一个**刚清空的目录**，并清掉 `JAVA_HOME`/`CLASSPATH`、把 `PATH` 限制在系统目录；运行前先断言这套环境里 `where java` 失败。证据边界：同一台机器、同一个用户目录（`~/.m2` 与用户配置共用），没有模拟缺 VC++ 运行库、杀软拦截等；真机双击仍需人工确认一次（ADR-0022）。
 
 Gradle 8.14.3，Kotlin 2.4.21（版本目录 `gradle/libs.versions.toml`），字节码目标 JVM 21。模块：`:core`（执行核心）、`:app`（Swing 界面）、`:distribution`（启动包）。
 

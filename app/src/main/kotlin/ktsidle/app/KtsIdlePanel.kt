@@ -98,6 +98,9 @@ class KtsIdlePanel(
 
     fun setScriptText(source: String) = editor.setText(source)
 
+    /** True while a run, evaluation or reset is still in flight (used by the bundle acceptance). */
+    val isBusy: Boolean get() = controller.isBusy
+
     fun documentTitle(): String = ScriptFiles.title(currentFile, isDirty())
 
     fun consoleText(): String = console.text()

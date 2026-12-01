@@ -19,5 +19,8 @@
 | 版本目录（Version Catalog） | Gradle 中集中管理依赖版本的机制，本项目的 Kotlin 版本锁定在 2.4.21 | 依赖声明、构建脚本 |
 | 启动包（Launch Bundle） | jlink 精简运行时与应用一起打包后的可双击目录 | fat JAR、安装包 |
 | 自检（Self-check） | 启动包内 `--selftest` 入口：用真核心编译并求值一段脚本，不开窗口，靠退出码判定 | 测试、冒烟测试（指界面） |
+| 验收驱动（Acceptance） | 启动包内 `--acceptance` 入口：构造真实界面控件、触发真实动作，按 ADR-0012 的闭环场景逐条断言 | 端到端测试（过宽）、演示 |
+| 随包示例（Shipped Example） | 打包时复制到启动包根 `examples/` 的脚本，用来演示主链路与依赖解析 | 样例代码、模板 |
+| 净化环境（Sanitized Environment） | 移除 `JAVA_HOME`/`CLASSPATH`、`PATH` 只留系统目录的进程环境，用来近似「没装 JDK 的机器」 | 干净系统、沙箱 |
 
 > 本表会在 `grill-with-docs` / `domain-modeling` 过程中随决策增长。

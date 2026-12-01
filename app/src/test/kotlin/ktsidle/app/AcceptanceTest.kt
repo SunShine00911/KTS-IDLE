@@ -1,0 +1,83 @@
+package ktsidle.app
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+
+class AcceptanceTest {
+
+    @Test
+    fun `plain usage is not an acceptance run`() {
+        assertNull(AcceptanceOptions.parse(listOf("demo.kts")))
+        assertNull(AcceptanceOptions.parse(emptyList()))
+    }
+
+    @Test
+    fun `defaults point at the scripts shipped in the bundle`() {
+        val options = AcceptanceOptions.parse(listOf("--acceptance"))!!
+
+        assertEquals(File("examples/demo.kts"), options.script)
+        assertEquals(File("examples/dependencies.kts"), options.dependencyScript)
+        assertNull(options.screenshot)
+    }
+
+    @Test
+    fun `positional script and named options are accepted in any order`() {
+        val options = AcceptanceOptions.parse(
+            listOf("--acceptance", "--screenshot=out/shot.png", "my.kts", "--dep=deps.kts")
+        )!!
+
+        assertEquals(File("my.kts"), options.script)
+        assertEquals(File("deps.kts"), options.dependencyScript)
+        assertEquals(File("out/shot.png"), options.screenshot)
+    }
+
+    @Test
+    fun `unknown and empty options fail instead of being ignored`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AcceptanceOptions.parse(listOf("--acceptance", "--dep"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AcceptanceOptions.parse(listOf("--acceptance", "--screenshot="))
+        }
+    }
+
+    @Test
+    fun `the acceptance scenario runs on the shipped examples through the real core`() {
+        val examples = examplesDirectory()
+        assumeTrue(examples != null, "examples/ not found from ${System.getProperty("user.dir")}")
+
+        val lines = mutableListOf<String>()
+        val options = AcceptanceOptions(
+            script = File(examples, "demo.kts"),
+            dependencyScript = File(examples, "dependencies.kts")
+        )
+
+        val exitCode = Acceptance.run(ktsidle.core.DefaultKtsSession(), options, out = { lines += it })
+
+        val transcript = lines.joinToString("\n")
+        assertEquals(0, exitCode, transcript)
+        assertTrue(transcript.contains("ACCEPTANCE OK"), transcript)
+        assertTrue(transcript.contains("REPL reused a script variable"), transcript)
+        assertTrue(transcript.contains("reset dropped the variable"), transcript)
+        assertTrue(transcript.contains("the example still runs after reset"), transcript)
+        assertTrue(transcript.contains("reused the cached artifact without rewriting it"), transcript)
+        assertFalse(transcript.contains("ACCEPTANCE FAILED"), transcript)
+    }
+
+    /** Gradle runs tests with the module directory as the working directory. */
+    private fun examplesDirectory(): File? {
+        var directory: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (directory != null) {
+            val script = File(directory, "examples/demo.kts")
+            if (script.isFile) return script.parentFile
+            directory = directory.parentFile
+        }
+        return null
+    }
+}

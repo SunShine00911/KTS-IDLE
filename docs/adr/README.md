@@ -27,3 +27,4 @@
 - [0019 REPL 输入放在控制台底部](./0019-repl-input-in-console-footer.md)
 - [0020 发送到 REPL 使用选区或当前行](./0020-send-to-repl-uses-selection-or-line.md)
 - [0021 启动包由 jlink 运行时与类路径启动器组成](./0021-jlink-runtime-with-classpath-launcher.md)
+- [0022 启动包内置示例，验收在全新解压目录的净化环境里跑真实界面](./0022-shipped-examples-and-sanitized-acceptance.md)

@@ -31,6 +31,9 @@ val mainClass: String = providers.gradleProperty("ktsidle.mainClass").getOrElse(
 val bundleDir = layout.buildDirectory.dir("bundle/kts-idle")
 val imageDir = layout.buildDirectory.dir("jlink-image")
 
+/** Scripts shipped for the acceptance scenario (ADR-0022); copied next to the launchers. */
+val examplesDir = rootProject.file("examples")
+
 /** Application jars come from `:app`'s runtime classpath, never from a hand-kept list. */
 val appRuntime: Configuration by configurations.creating {
     isCanBeConsumed = false
@@ -122,6 +125,7 @@ val bundle = tasks.register("bundle") {
     val resolvedJdkVersion = jdkVersion(resolvedJdk)
     inputs.files(appRuntime)
     inputs.dir(imageDir)
+    inputs.dir(examplesDir)
     inputs.property("mainClass", mainClass)
     inputs.property("version", version)
     inputs.property("kotlinVersion", kotlinVersion)
@@ -141,6 +145,7 @@ val bundle = tasks.register("bundle") {
         val lib = File(root, "lib").apply { mkdirs() }
         appRuntime.files.forEach { jar -> jar.copyTo(File(lib, jar.name), overwrite = true) }
         imageDir.get().asFile.copyRecursively(File(root, "runtime"), overwrite = true)
+        examplesDir.copyRecursively(File(root, "examples"), overwrite = true)
 
         File(root, "bin").mkdirs()
         val batchFile = File(root, "bin/kts-idle.bat").apply { writeText(batch, Charsets.UTF_8) }
@@ -156,6 +161,7 @@ val bundle = tasks.register("bundle") {
                 modules = runtimeModules,
                 runtimeRoot = File(root, "runtime"),
                 jars = appRuntime.files,
+                examples = examplesDir,
                 launchers = listOf(batchFile, shellFile)
             )
         )
@@ -192,6 +198,217 @@ val checkBundle = tasks.register<Exec>("checkBundle") {
         commandLine("cmd", "/c", File(root, "bin/kts-idle.bat").absolutePath, "--selftest")
     } else {
         commandLine(File(root, "bin/kts-idle").absolutePath, "--selftest")
+    }
+}
+
+/**
+ * Ticket 07 / ADR-0022: the "machine without a JDK" demonstration, minus the second
+ * machine. The zip is unpacked into an empty directory and the bundled launcher runs
+ * with a sanitized environment (no JAVA_HOME, PATH limited to the system directories).
+ * Before anything else, `where java` must fail in exactly that environment — a green
+ * acceptance in a dirty environment would prove nothing.
+ */
+val acceptance = tasks.register("acceptance") {
+    group = "verification"
+    description = "Runs --acceptance from a freshly unpacked bundle with no JDK on PATH."
+    dependsOn(bundleZip)
+
+    val archive = bundleZip.flatMap { it.archiveFile }
+    val root = layout.buildDirectory.dir("acceptance")
+
+    doLast {
+        val windows = System.getProperty("os.name").startsWith("Windows")
+        val work = root.get().asFile
+        work.deleteRecursively()
+        val unpacked = File(work, "unpacked")
+        copy {
+            from(zipTree(archive.get().asFile))
+            into(unpacked)
+        }
+        val bundle = File(unpacked, "kts-idle")
+        val launcher = File(bundle, if (windows) "bin/kts-idle.bat" else "bin/kts-idle")
+        check(launcher.isFile) { "解压后的启动包里没有 $launcher" }
+
+        val cleaned = sanitizedEnvironment(windows)
+        val foundJava = javaOnPath(cleaned, bundle, windows)
+        check(foundJava == null) {
+            "净化环境里仍能执行 java（$foundJava）；这台机器上的验收说明不了「没装 JDK」"
+        }
+        println("acceptance: no java on PATH in the sanitized environment")
+
+        val screenshot = File(work, "acceptance.png").absolutePath
+        val arguments = listOf(
+            "--acceptance",
+            if (windows) "examples\\demo.kts" else "examples/demo.kts",
+            "--dep=" + if (windows) "examples\\dependencies.kts" else "examples/dependencies.kts",
+            "--screenshot=$screenshot"
+        )
+        val command = if (windows) {
+            // Absolute, because PATH deliberately carries no JDK and cmd.exe resolves
+            // differently once JAVA_HOME is gone.
+            listOf(comSpec(), "/c", launcher.absolutePath)
+        } else {
+            listOf(launcher.absolutePath)
+        } + arguments
+
+        // Plain ProcessBuilder rather than an Exec task: `environment().clear()` is the
+        // only way to guarantee the child sees no inherited JAVA_HOME / CLASSPATH.
+        val process = ProcessBuilder(command)
+            .directory(bundle)
+            .redirectErrorStream(true)
+            .apply {
+                environment().clear()
+                environment().putAll(cleaned)
+            }
+            .start()
+        process.inputStream.bufferedReader().forEachLine { println(it) }
+        val exitCode = process.waitFor()
+        check(exitCode == 0) { "启动包的验收返回 $exitCode，见上方输出" }
+    }
+}
+
+/**
+ * Ticket 06 left one thing without automated evidence: the launcher's double-click
+ * path (`start javaw`) actually opening a window. This starts the bundled launcher the
+ * way Explorer does, waits for a window whose title is the script name, prints it and
+ * closes it again. Windows-only: the POSIX launcher runs in the foreground.
+ */
+val guiSmoke = tasks.register("guiSmoke") {
+    group = "verification"
+    description = "Starts the bundle like a double-click and checks the window appears."
+    dependsOn(bundle)
+
+    doLast {
+        if (!System.getProperty("os.name").startsWith("Windows")) {
+            println("guiSmoke: skipped (the POSIX launcher blocks the terminal)")
+            return@doLast
+        }
+        val bundle = bundleDir.get().asFile
+        val cleaned = sanitizedEnvironment(windows = true)
+        val startedAt = java.time.Instant.now().minusSeconds(5)
+        val launcher = File(bundle, "bin/kts-idle.bat")
+        val log = layout.buildDirectory.file("gui-smoke/launcher.log").get().asFile
+        log.parentFile.mkdirs()
+        // Redirect to a file: `start` hands the same handle to javaw, so reading a pipe
+        // here would block until the app exits.
+        val process = ProcessBuilder(
+            comSpec(),
+            "/c",
+            launcher.absolutePath,
+            "examples\\demo.kts"
+        )
+            .directory(bundle)
+            .redirectErrorStream(true)
+            .redirectOutput(log)
+            .apply {
+                environment().clear()
+                environment().putAll(cleaned)
+            }
+            .start()
+        process.waitFor()
+        val launcherOutput = log.takeIf { it.isFile }?.readText()?.trim().orEmpty()
+
+        try {
+            val deadline = System.currentTimeMillis() + 60_000
+            var title: String? = null
+            while (title == null && System.currentTimeMillis() < deadline) {
+                title = windowTitles(startedAt).firstOrNull()
+                if (title == null) Thread.sleep(1000)
+            }
+            check(title != null) {
+                "启动后 60 秒内没有出现窗口。启动器输出：${launcherOutput.ifEmpty { "<none>" }}"
+            }
+            check(title.contains("KTS IDLE")) { "窗口标题是 '$title'，不是 KTS IDLE 的窗口" }
+            // The em dash in the title is not representable in the OEM code page.
+            println("guiSmoke: window opened: " + title.map { if (it.code in 0x20..0x7E) it else '-' }.joinToString(""))
+        } finally {
+            javawProcesses(startedAt, "Stop-Process -Id {0} -Force")
+        }
+    }
+}
+
+/** cmd.exe by absolute path: the sanitized PATH carries no JDK, so nothing else is assumed. */
+fun comSpec(): String = File(System.getenv("ComSpec") ?: "C:\\Windows\\System32\\cmd.exe").absolutePath
+
+/** Windows FILETIME as a plain number, so the shell needs no date parsing. */
+fun fileTime(instant: java.time.Instant): Long = (instant.toEpochMilli() + 11_644_473_600_000L) * 10_000L
+
+/** Window titles of javaw processes that started after [since]. */
+fun windowTitles(since: java.time.Instant): List<String> =
+    powershell(
+        "Get-Process javaw -ErrorAction SilentlyContinue | " +
+            "Where-Object { \$_.StartTime.ToFileTime() -gt ${fileTime(since)} -and \$_.MainWindowTitle } | " +
+            "Select-Object -ExpandProperty MainWindowTitle"
+    ).lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+fun javawProcesses(since: java.time.Instant, action: String) {
+    val ids = powershell(
+        "Get-Process javaw -ErrorAction SilentlyContinue | " +
+            "Where-Object { \$_.StartTime.ToFileTime() -gt ${fileTime(since)} } | " +
+            "Select-Object -ExpandProperty Id"
+    ).lines().map { it.trim() }.filter { it.isNotEmpty() }
+    ids.forEach { id -> powershell(action.replace("{0}", id)) }
+}
+
+fun powershell(script: String): String {
+    val executable = File(
+        System.getenv("SystemRoot") ?: "C:\\Windows",
+        "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    return try {
+        val process = ProcessBuilder(executable.absolutePath, "-NoProfile", "-NonInteractive", "-Command", script)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+        process.waitFor()
+        output
+    } catch (unavailable: java.io.IOException) {
+        ""
+    }
+}
+
+/** System directories only: a JDK has to be installed and on PATH to be found. */
+fun sanitizedEnvironment(windows: Boolean): Map<String, String> {
+    if (!windows) {
+        return mapOf(
+            "PATH" to "/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME" to (System.getenv("HOME") ?: "")
+        )
+    }
+    val kept = listOf(
+        "SystemRoot", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
+        "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "SystemDrive"
+    )
+    val environment = kept.mapNotNull { name -> System.getenv(name)?.let { name to it } }
+        .toMap()
+        .toMutableMap()
+    val systemRoot = environment["SystemRoot"] ?: "C:\\Windows"
+    environment["PATH"] = "$systemRoot\\System32;$systemRoot"
+    // JAVA_HOME, JDK_HOME and CLASSPATH are deliberately not passed through.
+    return environment
+}
+
+/** Path of a `java` reachable from [cleaned], or null. Probes with that environment. */
+fun javaOnPath(cleaned: Map<String, String>, workingDir: File, windows: Boolean): String? {
+    val command = if (windows) {
+        listOf(File(System.getenv("SystemRoot") ?: "C:\\Windows", "System32/where.exe").absolutePath, "java")
+    } else {
+        listOf("/bin/sh", "-c", "command -v java")
+    }
+    return try {
+        val process = ProcessBuilder(command)
+            .directory(workingDir)
+            .redirectErrorStream(true)
+            .apply {
+                this.environment().clear()
+                this.environment().putAll(cleaned)
+            }
+            .start()
+        val output = process.inputStream.readBytes().toString(Charsets.UTF_8).trim()
+        val exitCode = process.waitFor()
+        output.takeIf { exitCode == 0 && it.isNotEmpty() }
+    } catch (unavailable: java.io.IOException) {
+        null
     }
 }
 
@@ -237,13 +454,15 @@ fun windowsLauncher(mainClass: String): String = """
     |    pause
     |    exit /b 1
     |)
-    |rem --selftest stays in this console so the exit code and output are usable (checkBundle).
-    |if /i "%~1"=="--selftest" goto selftest
+    |rem Console modes (--selftest, --acceptance) stay in this window: their output and
+    |rem exit code are the result, and javaw would swallow both.
+    |if /i "%~1"=="--selftest" goto console
+    |if /i "%~1"=="--acceptance" goto console
     |rem javaw keeps a console from flashing; this batch file returns immediately.
     |start "KTS IDLE" "%JAVA%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
     |exit /b 0
     |
-    |:selftest
+    |:console
     |"%JAVA_CONSOLE%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
     |exit /b %ERRORLEVEL%
 """.trimMargin().replace("\n", "\r\n")
@@ -266,6 +485,7 @@ fun manifest(
     modules: List<String>,
     runtimeRoot: File,
     jars: Set<File>,
+    examples: File,
     launchers: List<File>
 ): String = buildString {
     val (runtimeHash, runtimeFiles) = treeHash(runtimeRoot)
@@ -275,6 +495,11 @@ fun manifest(
     appendLine("modules: ${modules.joinToString(",")}")
     appendLine("lib:")
     jars.sortedBy { it.name }.forEach { file -> appendLine("  ${file.name} ${file.length()} ${sha256(file)}") }
+    appendLine("examples:")
+    examples.walkTopDown()
+        .filter { it.isFile }
+        .sortedBy { it.relativeTo(examples).invariantSeparatorsPath }
+        .forEach { file -> appendLine("  ${file.relativeTo(examples).invariantSeparatorsPath} ${file.length()} ${sha256(file)}") }
     appendLine("bin:")
     launchers.sortedBy { it.name }.forEach { file -> appendLine("  ${file.name} ${file.length()} ${sha256(file)}") }
 }
