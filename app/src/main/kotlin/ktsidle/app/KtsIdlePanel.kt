@@ -15,7 +15,7 @@ import java.util.concurrent.Executors
 import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.BorderFactory
-import javax.swing.JFileChooser
+import javax.swing.JButton
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JMenu
@@ -24,9 +24,9 @@ import javax.swing.JMenuItem
 import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JSplitPane
+import javax.swing.JToolBar
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
-import javax.swing.filechooser.FileNameExtensionFilter
 
 /**
  * Main window content for v1: script editor on the left, console on the right,
@@ -40,7 +40,7 @@ class KtsIdlePanel(
     private val editor = ScriptEditor()
     private val console = ConsoleView()
     private val controller = RunController(session, console, executor) { running ->
-        ConsoleView.onEdt { setRunning(running) }
+        runOnEdt { setRunning(running) }
     }
     private val statusLabel = JLabel("就绪").apply {
         font = font.deriveFont(Font.PLAIN, 12f)
@@ -55,25 +55,20 @@ class KtsIdlePanel(
     }
 
     private var currentFile: File? = null
-    private var dirty = false
+    private var savedText = ""
 
     /** Notified whenever the window title would change. */
     var onTitleChanged: (String) -> Unit = {}
 
-    val runAction: Action = action("运行脚本", KeyEvent.VK_F5, 0) { runCurrentScript() }
-    val clearOutputAction: Action = action("清空控制台", 0, 0) { controller.clearOutput() }
+    val runAction: Action = action("运行脚本", KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
+    val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
 
     val menuBar: JMenuBar = buildMenuBar()
 
     init {
-        editor.onModified = {
-            if (!dirty) {
-                dirty = true
-                notifyTitle()
-            }
-        }
+        editor.onModified = { notifyTitle() }
 
-        val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editor, console).apply {
+        val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorWithToolbar(), console).apply {
             resizeWeight = 0.62
             dividerSize = 6
             border = BorderFactory.createEmptyBorder()
@@ -82,6 +77,7 @@ class KtsIdlePanel(
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         minimumSize = Dimension(640, 420)
+        notifyTitle()
     }
 
     // ---- document state -----------------------------------------------------
@@ -90,22 +86,23 @@ class KtsIdlePanel(
 
     fun setScriptText(source: String) = editor.setText(source)
 
-    fun documentTitle(): String = ScriptFiles.title(currentFile, dirty)
+    fun documentTitle(): String = ScriptFiles.title(currentFile, isDirty())
 
     fun consoleText(): String = console.text()
 
     fun newScript() {
         editor.setText("")
+        savedText = ""
         currentFile = null
-        dirty = false
         notifyTitle()
         editor.focus()
     }
 
     fun loadScript(file: File) {
-        editor.setText(ScriptFiles.read(file))
+        val source = ScriptFiles.read(file)
+        editor.setText(source)
+        savedText = source
         currentFile = file
-        dirty = false
         notifyTitle()
         editor.focus()
     }
@@ -114,7 +111,7 @@ class KtsIdlePanel(
     fun saveScript(): Boolean {
         val file = currentFile ?: return saveScriptAs()
         ScriptFiles.write(file, scriptText())
-        dirty = false
+        savedText = scriptText()
         notifyTitle()
         statusLabel.text = "已保存 ${file.name}"
         return true
@@ -124,7 +121,7 @@ class KtsIdlePanel(
         val target = ScriptFiles.withKtsExtension(file)
         ScriptFiles.write(target, scriptText())
         currentFile = target
-        dirty = false
+        savedText = scriptText()
         notifyTitle()
         statusLabel.text = "已保存 ${target.name}"
     }
@@ -133,7 +130,7 @@ class KtsIdlePanel(
 
     /** Returns false when the user decides to stay (cancel, or a cancelled save dialog). */
     fun confirmDiscard(): Boolean {
-        if (!dirty) return true
+        if (!isDirty()) return true
         val choice = JOptionPane.showConfirmDialog(
             this,
             "当前脚本尚未保存，是否保存？",
@@ -150,28 +147,46 @@ class KtsIdlePanel(
 
     fun focusEditor() = editor.focus()
 
-    // ---- actions ------------------------------------------------------------
+    // ---- layout -------------------------------------------------------------
+
+    private fun editorWithToolbar(): JPanel = JPanel(BorderLayout()).apply {
+        add(
+            JToolBar().apply {
+                isFloatable = false
+                border = BorderFactory.createEmptyBorder(2, 4, 2, 4)
+                add(JButton(runAction).apply { isFocusable = false })
+            },
+            BorderLayout.NORTH
+        )
+        add(editor, BorderLayout.CENTER)
+    }
 
     private fun buildMenuBar(): JMenuBar {
         val shortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
         val fileMenu = JMenu("文件").apply {
-            add(item(action("新建", KeyEvent.VK_N, shortcut) { if (confirmDiscard()) newScript() }))
-            add(item(action("打开…", KeyEvent.VK_O, shortcut) { if (confirmDiscard()) chooseAndOpen() }))
-            add(item(action("保存", KeyEvent.VK_S, shortcut) { saveScript() }))
-            add(item(action("另存为…", KeyEvent.VK_S, shortcut or KeyEvent.SHIFT_DOWN_MASK) { saveScriptAs() }))
+            add(item(action("新建", KeyStroke.getKeyStroke(KeyEvent.VK_N, shortcut)) {
+                if (confirmDiscard()) newScript()
+            }))
+            add(item(action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, shortcut)) {
+                if (confirmDiscard()) ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel)?.let(::loadScript)
+            }))
+            add(item(action("保存", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut)) { saveScript() }))
+            add(item(action("另存为…", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut or KeyEvent.SHIFT_DOWN_MASK)) {
+                saveScriptAs()
+            }))
             addSeparator()
-            add(item(action("退出", KeyEvent.VK_Q, shortcut) { requestCloseThroughWindow() }))
+            add(item(action("退出", KeyStroke.getKeyStroke(KeyEvent.VK_Q, shortcut)) { requestCloseThroughWindow() }))
         }
 
         val editMenu = JMenu("编辑").apply {
-            add(item(action("撤销", KeyEvent.VK_Z, shortcut) { editor.undo() }))
-            add(item(action("重做", KeyEvent.VK_Y, shortcut) { editor.redo() }))
+            add(item(action("撤销", KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { editor.undo() }))
+            add(item(action("重做", KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { editor.redo() }))
             addSeparator()
-            add(item(action("剪切", KeyEvent.VK_X, shortcut) { editor.cut() }))
-            add(item(action("复制", KeyEvent.VK_C, shortcut) { editor.copy() }))
-            add(item(action("粘贴", KeyEvent.VK_V, shortcut) { editor.paste() }))
-            add(item(action("全选", KeyEvent.VK_A, shortcut) { editor.selectAll() }))
+            add(item(action("剪切", KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { editor.cut() }))
+            add(item(action("复制", KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { editor.copy() }))
+            add(item(action("粘贴", KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { editor.paste() }))
+            add(item(action("全选", KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) { editor.selectAll() }))
         }
 
         val runMenu = JMenu("运行").apply {
@@ -189,46 +204,28 @@ class KtsIdlePanel(
 
     private fun item(action: Action) = JMenuItem(action)
 
-    private fun action(
-        name: String,
-        keyCode: Int,
-        modifiers: Int,
-        body: () -> Unit
-    ): Action = object : AbstractAction(name) {
-        init {
-            if (keyCode != 0) {
-                putValue(ACCELERATOR_KEY, KeyStroke.getKeyStroke(keyCode, modifiers))
+    private fun action(name: String, accelerator: KeyStroke?, body: () -> Unit): Action =
+        object : AbstractAction(name) {
+            init {
+                if (accelerator != null) putValue(ACCELERATOR_KEY, accelerator)
             }
-        }
 
-        override fun actionPerformed(e: ActionEvent) = body()
-    }
-
-    private fun chooseAndOpen() {
-        val chooser = scriptChooser("打开脚本")
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            loadScript(chooser.selectedFile)
+            override fun actionPerformed(e: ActionEvent) = body()
         }
-    }
 
     private fun saveScriptAs(): Boolean {
-        val chooser = scriptChooser("另存为").apply {
-            selectedFile = currentFile ?: File("script.kts")
-        }
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return false
-        saveScriptTo(chooser.selectedFile)
+        val target = ScriptDialogs.chooseScriptToSave(this, currentFile) ?: return false
+        saveScriptTo(target)
         return true
-    }
-
-    private fun scriptChooser(title: String) = JFileChooser().apply {
-        dialogTitle = title
-        fileFilter = FileNameExtensionFilter("Kotlin 脚本 (*.kts)", ScriptFiles.EXTENSION)
     }
 
     private fun requestCloseThroughWindow() {
         val window = SwingUtilities.getWindowAncestor(this) as? JFrame ?: return
         window.dispatchEvent(java.awt.event.WindowEvent(window, java.awt.event.WindowEvent.WINDOW_CLOSING))
     }
+
+    /** Dirty means "text differs from what is on disk", so undo back to the saved text clears it. */
+    private fun isDirty(): Boolean = scriptText() != savedText
 
     private fun setRunning(running: Boolean) {
         runAction.isEnabled = !running

@@ -8,7 +8,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextPane
-import javax.swing.SwingUtilities
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
@@ -49,7 +48,7 @@ class ConsoleView : JPanel(BorderLayout()), ConsoleSink {
 
     override fun appendDiagnostic(text: String) = append(text, diagnosticStyle)
 
-    override fun clear() = onEdt {
+    override fun clear() = runOnEdt {
         textPane.document.remove(0, textPane.document.length)
     }
 
@@ -58,7 +57,7 @@ class ConsoleView : JPanel(BorderLayout()), ConsoleSink {
 
     private fun append(text: String, style: SimpleAttributeSet) {
         if (text.isEmpty()) return
-        onEdt {
+        runOnEdt {
             val document: StyledDocument = textPane.styledDocument
             document.insertString(document.length, text, style)
             textPane.caretPosition = document.length
@@ -67,15 +66,5 @@ class ConsoleView : JPanel(BorderLayout()), ConsoleSink {
 
     private fun style(color: Color) = SimpleAttributeSet().apply {
         StyleConstants.setForeground(this, color)
-    }
-
-    internal companion object {
-        /**
-         * Apply immediately on the EDT; otherwise queue. Run results arrive from the
-         * execution thread, so this is the single place that crosses back to Swing.
-         */
-        fun onEdt(block: () -> Unit) {
-            if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeLater(block)
-        }
     }
 }

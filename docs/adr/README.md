@@ -21,3 +21,6 @@
 - [0013 离线引导阶段允许临时偏离执行核心与构建决策](./0013-offline-bootstrap-deviation.md) — **superseded**（2026-12-01 已还清）
 - [0014 脚本依赖统一走阿里云 Maven 镜像](./0014-maven-mirror-baseline.md)
 - [0015 第一版界面为单窗口左右分栏](./0015-single-window-editor-and-console.md)
+- [0016 编辑器自带词法高亮](./0016-self-lexed-syntax-highlighting.md)
+- [0017 自动缩进采用四空格](./0017-four-space-indentation.md)
+- [0018 脚本运行在后台线程](./0018-background-script-execution.md)

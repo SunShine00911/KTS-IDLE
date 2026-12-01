@@ -14,6 +14,7 @@ import javax.swing.KeyStroke
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
+import javax.swing.event.UndoableEditListener
 import javax.swing.text.BadLocationException
 import javax.swing.text.DefaultEditorKit
 import javax.swing.undo.UndoManager
@@ -47,9 +48,10 @@ class ScriptEditor : JPanel(BorderLayout()) {
     private val gutter = LineNumberGutter(textPane)
     private val highlighter = KotlinHighlighter()
     private val undoManager = UndoManager()
-    private val highlightTimer = Timer(HIGHLIGHT_DELAY_MS) { highlighter.applyTo(textPane.styledDocument) }
+    private val undoListener = UndoableEditListener { undoManager.addEdit(it.edit) }
+    private val highlightTimer = Timer(HIGHLIGHT_DELAY_MS) { highlight() }
 
-    /** Called after every document change, on the thread that made it. */
+    /** Called after every text edit (not after re-colouring), on the thread that made it. */
     var onModified: () -> Unit = {}
 
     init {
@@ -58,15 +60,16 @@ class ScriptEditor : JPanel(BorderLayout()) {
         scrollPane.verticalScrollBar.unitIncrement = 18
         add(scrollPane, BorderLayout.CENTER)
 
-        textPane.document.addUndoableEditListener { undoManager.addEdit(it.edit) }
+        textPane.document.addUndoableEditListener(undoListener)
         textPane.document.addDocumentListener(object : DocumentListener {
-            override fun insertUpdate(e: DocumentEvent) = onDocumentChanged()
-            override fun removeUpdate(e: DocumentEvent) = onDocumentChanged()
-            override fun changedUpdate(e: DocumentEvent) = onDocumentChanged()
+            // changedUpdate is fired by our own colouring; only real text edits count.
+            override fun insertUpdate(e: DocumentEvent) = onTextEdited()
+            override fun removeUpdate(e: DocumentEvent) = onTextEdited()
+            override fun changedUpdate(e: DocumentEvent) = Unit
         })
 
         bindKeys()
-        highlighter.applyTo(textPane.styledDocument)
+        highlight()
     }
 
     fun text(): String = textPane.text
@@ -75,7 +78,7 @@ class ScriptEditor : JPanel(BorderLayout()) {
         textPane.text = source
         undoManager.discardAllEdits()
         textPane.caretPosition = 0
-        highlighter.applyTo(textPane.styledDocument)
+        highlight()
     }
 
     fun focus() = textPane.requestFocusInWindow()
@@ -83,6 +86,9 @@ class ScriptEditor : JPanel(BorderLayout()) {
     fun undo() = if (undoManager.canUndo()) undoManager.undo() else Unit
 
     fun redo() = if (undoManager.canRedo()) undoManager.redo() else Unit
+
+    /** Exposed so tests can prove colouring never lands in the undo history. */
+    internal fun canUndo(): Boolean = undoManager.canUndo()
 
     fun cut() = textPane.actionMap.let { it.get(DefaultEditorKit.cutAction)?.actionPerformed(event()) }
 
@@ -92,9 +98,20 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     fun selectAll() = textPane.selectAll()
 
-    private fun onDocumentChanged() {
+    private fun onTextEdited() {
         onModified()
         highlightTimer.restart()
+    }
+
+    /** Colour the document without recording attribute edits in the undo history. */
+    private fun highlight() {
+        val document = textPane.document
+        document.removeUndoableEditListener(undoListener)
+        try {
+            highlighter.applyTo(textPane.styledDocument)
+        } finally {
+            document.addUndoableEditListener(undoListener)
+        }
     }
 
     private fun bindKeys() {
@@ -104,13 +121,14 @@ class ScriptEditor : JPanel(BorderLayout()) {
         textPane.actionMap.put("ktsidle.newline", object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) {
                 val indent = IndentationPolicy.indentAfterNewline(textPane.text, textPane.caretPosition)
-                replaceSelection("\n$indent")
+                textPane.replaceSelection("\n$indent")
             }
         })
 
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "ktsidle.indent")
         textPane.actionMap.put("ktsidle.indent", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = replaceSelection(IndentationPolicy.INDENT_UNIT)
+            override fun actionPerformed(e: ActionEvent) =
+                textPane.replaceSelection(IndentationPolicy.INDENT_UNIT)
         })
 
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.outdent")
@@ -137,10 +155,6 @@ class ScriptEditor : JPanel(BorderLayout()) {
         } catch (_: BadLocationException) {
             // Nothing to remove after all.
         }
-    }
-
-    private fun replaceSelection(text: String) {
-        textPane.replaceSelection(text)
     }
 
     private fun event() = ActionEvent(this, ActionEvent.ACTION_PERFORMED, "")

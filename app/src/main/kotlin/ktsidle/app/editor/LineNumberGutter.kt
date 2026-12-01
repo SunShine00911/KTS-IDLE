@@ -15,14 +15,14 @@ import javax.swing.text.BadLocationException
  * Positions come from the text view itself, so the numbers stay aligned
  * even if the font's line spacing differs from [java.awt.FontMetrics.height].
  */
-class LineNumberGutter(private val textArea: JTextPane) : JComponent() {
+class LineNumberGutter(private val textPane: JTextPane) : JComponent() {
 
     init {
         isOpaque = true
         background = java.awt.Color(0xF2F2F2)
         foreground = java.awt.Color(0x9A9A9A)
-        font = textArea.font.deriveFont(Font.PLAIN, textArea.font.size2D - 1f)
-        textArea.document.addDocumentListener(object : DocumentListener {
+        font = textPane.font.deriveFont(Font.PLAIN, textPane.font.size2D - 1f)
+        textPane.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent) = revalidate()
             override fun removeUpdate(e: DocumentEvent) = revalidate()
             override fun changedUpdate(e: DocumentEvent) = revalidate()
@@ -32,7 +32,7 @@ class LineNumberGutter(private val textArea: JTextPane) : JComponent() {
     override fun getPreferredSize(): Dimension {
         val digits = lineCount().toString().length
         val width = PADDING * 2 + getFontMetrics(font).charWidth('0') * digits
-        return Dimension(width, textArea.preferredSize.height)
+        return Dimension(width, textPane.preferredSize.height)
     }
 
     override fun paintComponent(g: Graphics) {
@@ -44,11 +44,11 @@ class LineNumberGutter(private val textArea: JTextPane) : JComponent() {
             g2.font = font
             val metrics = g2.fontMetrics
             val clip: Rectangle = g2.clipBounds
-            val root = textArea.document.defaultRootElement
+            val root = textPane.document.defaultRootElement
 
             for (line in 0 until root.elementCount) {
                 val offset = root.getElement(line).startOffset
-                val rectangle = textArea.modelToView2D(offset) ?: continue
+                val rectangle = textPane.modelToView2D(offset) ?: continue
                 val y = rectangle.y
                 if (y + rectangle.height < clip.y) continue
                 if (y > clip.y + clip.height) break
@@ -64,7 +64,7 @@ class LineNumberGutter(private val textArea: JTextPane) : JComponent() {
         }
     }
 
-    private fun lineCount(): Int = textArea.document.defaultRootElement.elementCount
+    private fun lineCount(): Int = textPane.document.defaultRootElement.elementCount
 
     private companion object {
         const val PADDING = 8

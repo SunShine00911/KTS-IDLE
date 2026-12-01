@@ -32,14 +32,14 @@ class RunController(
                 try {
                     deliver(session.executeScript(source))
                 } catch (exception: Exception) {
-                    console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
+                    reportFailure(exception)
                 } finally {
                     onRunningChanged(false)
                 }
             }
         } catch (exception: RuntimeException) {
             // The executor rejected the task (for example during shutdown).
-            console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
+            reportFailure(exception)
             onRunningChanged(false)
         }
     }
@@ -51,8 +51,13 @@ class RunController(
         if (result.stderr.isNotEmpty()) console.appendError(terminated(result.stderr))
         result.errors.forEach { console.appendDiagnostic(format(it) + "\n") }
         if (result.errors.isEmpty() && result.value != null) {
-            console.appendOutput("=> ${result.value}  (${result.valueType ?: "kotlin.Any"})\n")
+            val type = result.valueType?.let { "  ($it)" } ?: ""
+            console.appendOutput("=> ${result.value}$type\n")
         }
+    }
+
+    private fun reportFailure(exception: Exception) {
+        console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
     }
 
     private fun format(diagnostic: ktsidle.core.ScriptDiagnostic): String {

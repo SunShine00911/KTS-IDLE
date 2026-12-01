@@ -140,6 +140,16 @@ class RunControllerTest {
     }
 
     @Test
+    fun `value without a reported type is printed bare`() {
+        val session = FakeSession(ExecutionResult("", "", value = 42, valueType = null))
+        val console = RecordingConsole()
+
+        controller(session, console).run("6 * 7")
+
+        assertEquals("=> 42\n", console.text)
+    }
+
+    @Test
     fun `reports an unexpected failure as a diagnostic`() {
         val console = RecordingConsole()
 

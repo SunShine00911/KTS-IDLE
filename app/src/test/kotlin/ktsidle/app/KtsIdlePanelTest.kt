@@ -66,6 +66,20 @@ class KtsIdlePanelTest {
     }
 
     @Test
+    fun `unsaved marker clears when the text matches the file again`() {
+        val file = File(dir, "demo.kts")
+        file.writeText("println(1)")
+        val panel = KtsIdlePanel(FakeSession(), direct)
+        panel.loadScript(file)
+
+        panel.setScriptText("println(2)")
+        assertEquals("* demo.kts — KTS IDLE", panel.documentTitle())
+
+        panel.setScriptText("println(1)")
+        assertEquals("demo.kts — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
     fun `save as appends the kts extension`() {
         val panel = KtsIdlePanel(FakeSession(), direct)
         panel.setScriptText("val x = 1")
