@@ -3,6 +3,7 @@ package ktsidle.app
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -133,5 +134,41 @@ class ConsoleViewTest {
         onEdt { console.clickAt(console.text().indexOf("列 5")) }
 
         assertEquals(JumpTarget(null, 3, 5), jumped)
+    }
+
+    // ---- ticket 06: run blocks ---------------------------------------------
+
+    private fun appendRun(console: ConsoleView, name: String, output: String) {
+        console.appendNotice(RunBlocks.header(name))
+        console.appendOutput(output)
+        console.appendNotice(RunBlocks.done(java.time.Duration.ofMillis(10)))
+    }
+
+    @Test
+    fun `trimming drops whole old runs and keeps the newest ones intact`() {
+        val console = ConsoleView()
+        onEdt {
+            repeat(5) { appendRun(console, "demo.kts", "out$it\n") }
+            console.trimRuns(2)
+        }
+
+        val text = console.text()
+        assertFalse(text.contains("out3") && text.contains("out2"), "an old block survived: $text")
+        assertTrue(text.startsWith(RunBlocks.HEADER_PREFIX), "the console must start on a block boundary: $text")
+        assertTrue(text.contains("out4"), text)
+        assertTrue(text.trim().endsWith("——"), "the newest block must keep its footer: $text")
+        assertEquals(2, Regex("(?m)^" + Regex.escape(RunBlocks.HEADER_PREFIX)).findAll(text).count(), text)
+    }
+
+    @Test
+    fun `trimming below the limit changes nothing`() {
+        val console = ConsoleView()
+        onEdt {
+            appendRun(console, "demo.kts", "only\n")
+            console.trimRuns(5)
+        }
+
+        assertTrue(console.text().contains("only"))
+        assertTrue(console.text().startsWith(RunBlocks.HEADER_PREFIX))
     }
 }

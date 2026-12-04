@@ -38,6 +38,11 @@ class SessionControllerTest {
 
         val text: String get() = entries.joinToString("") { it.second }
 
+        /** Everything except the run separators, which are asserted separately. */
+        val output: String get() = entries.filterNot { it.first == "notice" }.joinToString("") { it.second }
+
+        val notices: String get() = entries.filter { it.first == "notice" }.joinToString("") { it.second }
+
         override fun appendOutput(text: String) {
             entries += "output" to text
         }
@@ -87,7 +92,7 @@ class SessionControllerTest {
         controller(session, console).runScript("println(\"hello\")")
 
         assertEquals(listOf("println(\"hello\")"), session.scripts)
-        assertEquals("hello\n", console.text)
+        assertEquals("hello\n", console.output)
     }
 
     @Test
@@ -99,7 +104,7 @@ class SessionControllerTest {
 
         assertEquals(listOf("1 + 1"), session.expressions)
         assertTrue(session.scripts.isEmpty())
-        assertEquals("=> 2  (kotlin.Int)\n", console.text)
+        assertEquals("=> 2  (kotlin.Int)\n", console.output)
     }
 
     @Test
@@ -109,7 +114,7 @@ class SessionControllerTest {
         val console = RecordingConsole()
         controller(session, console).runScript("print(\"hello\")")
 
-        assertEquals("hello\n", console.text)
+        assertEquals("hello\n", console.output)
     }
 
     @Test
@@ -119,7 +124,7 @@ class SessionControllerTest {
 
         controller(session, console).runScript("System.err.println(\"warn\")")
 
-        assertEquals(listOf("error" to "warn\n"), console.entries)
+        assertEquals(listOf("error" to "warn\n"), console.entries.filterNot { it.first == "notice" })
     }
 
     @Test
@@ -135,8 +140,8 @@ class SessionControllerTest {
 
         controller(session, console).runScript("foo")
 
-        assertEquals("行 3, 列 5: 未解析的引用: foo\n", console.text)
-        assertEquals("diagnostic", console.entries.single().first)
+        assertEquals("行 3, 列 5: 未解析的引用: foo\n", console.output)
+        assertEquals("diagnostic", console.entries.single { it.first != "notice" }.first)
     }
 
     @Test
@@ -148,7 +153,7 @@ class SessionControllerTest {
 
         controller(session, console).evaluate("x")
 
-        assertEquals("错误: 依赖解析失败：找不到 'a:b:1'\n", console.text)
+        assertEquals("错误: 依赖解析失败：找不到 'a:b:1'\n", console.output)
     }
 
     /**
@@ -167,7 +172,7 @@ class SessionControllerTest {
             .runScript("boom()")
 
         assertEquals(listOf(diagnostic), console.diagnostics)
-        assertTrue(console.text.contains("  at Line_0_main.boom (Line_0.main.kts:1)"), console.text)
+        assertTrue(console.output.contains("  at Line_0_main.boom (Line_0.main.kts:1)"), console.output)
     }
 
     @Test
@@ -183,7 +188,7 @@ class SessionControllerTest {
 
         assertEquals(
             "IllegalStateException: kaboom\n  at Line_0_main.boom (Line_0.main.kts:1)\n",
-            console.text
+            console.output
         )
     }
 
@@ -194,7 +199,7 @@ class SessionControllerTest {
 
         controller(session, console).evaluate("6 * 7")
 
-        assertEquals("=> 42\n", console.text)
+        assertEquals("=> 42\n", console.output)
     }
 
     @Test
@@ -266,8 +271,8 @@ class SessionControllerTest {
 
         controller.clearOutput()
 
-        assertEquals(listOf("clear" to ""), console.entries)
-        assertFalse(console.text.contains("hello"))
+        assertEquals("clear", console.entries.last().first)
+        assertFalse(console.text.contains("hello"), "the console still shows hello: ${console.text}")
     }
 
     // ---- ticket 02: Stop ----------------------------------------------------
@@ -382,6 +387,97 @@ class SessionControllerTest {
         session.emit(SessionEvent.StateChanged(SessionState.Restarting))
 
         assertEquals(listOf<SessionState>(SessionState.Restarting), seen)
+    }
+
+
+    // ---- ticket 06: run blocks in the console -------------------------------
+
+    private class SlowSession(private val millis: Long) : KtsSession {
+        override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+            Thread.sleep(millis)
+            return ExecutionResult("", "")
+        }
+
+        override fun evaluate(expression: String): ExecutionResult = error("unused")
+        override fun prepare(path: String, args: List<String>) = Unit
+        override fun reset() = Unit
+        override val state: SessionState = SessionState.Ready
+        override fun stop() = Unit
+        override fun restart() = Unit
+        override fun addListener(listener: (SessionEvent) -> Unit): AutoCloseable = AutoCloseable {}
+    }
+
+    @Test
+    fun `a run is bracketed by a header naming the document and a footer with its duration`() {
+        val console = RecordingConsole()
+
+        controller(FakeSession(scriptResult = ExecutionResult("hello\n", "")), console)
+            .runScript("println(\"hello\")", null, emptyList(), "demo.kts")
+
+        assertTrue("—— 运行 demo.kts" in console.notices, console.notices)
+        assertTrue(Regex("—— 完成  \\d+\\.\\d\\d s ——").containsMatchIn(console.notices), console.notices)
+    }
+
+    @Test
+    fun `a run with no output still shows both separator lines`() {
+        val console = RecordingConsole()
+
+        controller(FakeSession(scriptResult = ExecutionResult("", "")), console)
+            .runScript("val quiet = 1", null, emptyList(), "quiet.kts")
+
+        assertTrue("—— 运行 quiet.kts" in console.notices, "the header is what proves it ran")
+        assertTrue("—— 完成" in console.notices, console.notices)
+    }
+
+    @Test
+    fun `diagnostics turn the footer into an error count instead of a success`() {
+        val console = RecordingConsole()
+        val errors = listOf(
+            ScriptDiagnostic("未解析的引用: a", line = 1),
+            ScriptDiagnostic("未解析的引用: b", line = 2)
+        )
+
+        controller(FakeSession(scriptResult = ExecutionResult("", "", errors = errors)), console)
+            .runScript("a + b", null, emptyList(), "broken.kts")
+
+        assertTrue("—— 结束（2 个错误）" in console.notices, console.notices)
+        assertFalse("—— 完成" in console.notices, console.notices)
+    }
+
+    @Test
+    fun `the shell does not open a run block`() {
+        val console = RecordingConsole()
+
+        controller(FakeSession(), console).evaluate("1 + 1")
+
+        assertFalse("—— 运行" in console.notices, "a shell evaluation is not a script run: ${console.notices}")
+        assertFalse("—— 完成" in console.notices, console.notices)
+    }
+
+    @Test
+    fun `the reported duration measures the wall clock of the run`() {
+        val console = RecordingConsole()
+
+        controller(SlowSession(900), console).runScript("slow()", null, emptyList(), "slow.kts")
+
+        val match = Regex("—— 完成  (\\d+\\.\\d\\d) s ——").find(console.notices)
+        assertTrue(match != null, "no duration was reported: ${console.notices}")
+        val seconds = match!!.groupValues[1].toDouble()
+        assertTrue(seconds in 0.8..1.6, "reported $seconds s for a 0.9 s run")
+    }
+
+    @Test
+    fun `a stopped run gets no completion line`() {
+        val queued = ArrayDeque<Runnable>()
+        val console = RecordingConsole()
+        val controller = SessionController(FakeSession(), console, Executor { queued.addLast(it) })
+
+        controller.runScript("first", null, emptyList(), "demo.kts")
+        controller.stop()
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+
+        assertTrue("—— 运行 demo.kts" in console.notices, console.notices)
+        assertFalse("—— 完成" in console.notices, "a discarded run must not claim it finished")
     }
 
     private fun awaitIdle(controller: SessionController) {

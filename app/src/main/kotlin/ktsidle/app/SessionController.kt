@@ -6,6 +6,7 @@ import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionReplacedException
 import ktsidle.core.SessionState
+import java.time.Duration
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -21,6 +22,12 @@ interface ConsoleSink {
 
     /** Non-error status such as the reset marker. */
     fun appendNotice(text: String)
+
+    /**
+     * Drops the oldest run blocks, keeping the newest [keep] (ticket 06). Sinks that do not
+     * model blocks — a plain text recorder, a test double — may ignore it.
+     */
+    fun trimRuns(keep: Int) = Unit
 
     fun clear()
 }
@@ -57,6 +64,7 @@ class SessionController(
 ) {
 
     private val pending = AtomicInteger(0)
+    private val runsStarted = AtomicInteger(0)
     private val generation = AtomicLong(0)
 
     init {
@@ -86,8 +94,9 @@ class SessionController(
         source: String,
         path: String? = null,
         args: List<String> = emptyList(),
+        documentName: String = EditorTab.UNTITLED,
         onResult: (ExecutionResult) -> Unit = {}
-    ) = submit({ session.executeScript(source, path, args) }, onResult)
+    ) = submit({ session.executeScript(source, path, args) }, onResult, blockName = documentName)
 
     /**
      * Evaluates a shell fragment. [onResult] runs on the executor thread once the core has
@@ -130,23 +139,36 @@ class SessionController(
     private fun submit(
         work: () -> ExecutionResult?,
         onResult: (ExecutionResult) -> Unit = {},
-        incompleteIsSilent: Boolean = false
+        incompleteIsSilent: Boolean = false,
+        blockName: String? = null
     ) {
         if (pending.getAndIncrement() == 0) onRunningChanged(true)
         val queuedUnder = generation.get()
+        // Timed from submission, not from the moment the executor picks it up: the number the
+        // user cares about is "how long did pressing F5 cost me", queue included.
+        val startedAt = System.nanoTime()
+        if (blockName != null) {
+            console.appendNotice(RunBlocks.header(blockName))
+            runsStarted.incrementAndGet()
+            if (runsStarted.get() > RunBlocks.MAX_BLOCKS) console.trimRuns(RunBlocks.MAX_BLOCKS)
+        }
         try {
             executor.execute {
                 try {
                     if (generation.get() == queuedUnder) {
                         work()?.let {
                             deliver(it, queuedUnder, incompleteIsSilent)
+                            if (blockName != null) closeBlock(it, startedAt, queuedUnder)
                             onResult(it)
                         }
                     }
                 } catch (replaced: SessionReplacedException) {
                     // The user already knows: stop() wrote its own notice.
                 } catch (exception: Exception) {
-                    if (generation.get() == queuedUnder) reportFailure(exception)
+                    if (generation.get() == queuedUnder) {
+                        reportFailure(exception)
+                        console.appendNotice(RunBlocks.ended(elapsedSince(startedAt)))
+                    }
                 } finally {
                     finished()
                 }
@@ -154,9 +176,24 @@ class SessionController(
         } catch (exception: RuntimeException) {
             // The executor rejected the task (for example during shutdown).
             reportFailure(exception)
+            console.appendNotice(RunBlocks.ended(elapsedSince(startedAt)))
             finished()
         }
     }
+
+    /**
+     * Closes the run block (ticket 06). A stopped run gets no footer: the stop notice already
+     * says the results were discarded, and a duration next to it would read as if it finished.
+     */
+    private fun closeBlock(result: ExecutionResult, startedAt: Long, queuedUnder: Long) {
+        if (generation.get() != queuedUnder) return
+        val elapsed = elapsedSince(startedAt)
+        console.appendNotice(
+            if (result.errors.isEmpty()) RunBlocks.done(elapsed) else RunBlocks.failed(result.errors.size, elapsed)
+        )
+    }
+
+    private fun elapsedSince(startedAt: Long) = Duration.ofNanos(System.nanoTime() - startedAt)
 
     private fun finished() {
         if (pending.decrementAndGet() == 0) onRunningChanged(false)

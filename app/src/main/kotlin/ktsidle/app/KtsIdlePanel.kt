@@ -464,7 +464,7 @@ class KtsIdlePanel(
     fun runCurrentScript(args: List<String> = emptyList()) {
         val tab = currentTab()
         val target = documentForRun() ?: return
-        controller.runScript(tab.editor.text(), target.absolutePath, args) { result ->
+        controller.runScript(tab.editor.text(), target.absolutePath, args, tab.displayName) { result ->
             runOnEdt { tab.editor.showDiagnostics(result.errors) }
         }
     }
