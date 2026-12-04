@@ -90,6 +90,10 @@ class AcceptanceTest {
         // while the compile-only path silently executed the document.
         assertTrue(transcript.contains("Check compiled without running the document"), transcript)
         assertTrue(transcript.contains("Check left the session variables alone"), transcript)
+        // Ticket 11: S8's four entry points.
+        assertTrue(transcript.contains("the status bar tracked the caret"), transcript)
+        assertTrue(transcript.contains("Ctrl+wheel enlarged the text"), transcript)
+        assertTrue(transcript.contains("Help opened the Kotlin documentation"), transcript)
         assertFalse(transcript.contains("ACCEPTANCE FAILED"), transcript)
     }
 

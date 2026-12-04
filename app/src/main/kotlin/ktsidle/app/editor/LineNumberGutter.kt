@@ -29,6 +29,19 @@ class LineNumberGutter(private val textPane: JTextPane) : JComponent() {
         })
     }
 
+    /**
+     * Keeps the numbers one point smaller than the text (ticket 11's Ctrl+wheel).
+     *
+     * The gutter paints at whatever font it holds, and the y of each number comes from the
+     * text view — so a stale font would not misalign the labels, it would leave them visibly
+     * smaller than the lines they label, which looks like a rendering bug rather than a choice.
+     */
+    fun followFont(editorFont: Font) {
+        font = editorFont.deriveFont(Font.PLAIN, editorFont.size2D - 1f)
+        revalidate()
+        repaint()
+    }
+
     override fun getPreferredSize(): Dimension {
         val digits = lineCount().toString().length
         val width = PADDING * 2 + getFontMetrics(font).charWidth('0') * digits

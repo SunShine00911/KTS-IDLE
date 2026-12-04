@@ -7,6 +7,7 @@ import ktsidle.core.KtsSession
 import ktsidle.core.SessionState
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.KeyboardFocusManager
@@ -86,11 +87,22 @@ class KtsIdlePanel(
         foreground = Color(0x6B6B6B)
         border = BorderFactory.createEmptyBorder(4, 10, 4, 10)
     }
+    /**
+     * Cursor position (ticket 11). A separate label from [statusLabel] because the two say
+     * unrelated things: one is "what the session is doing", the other is "where you are in
+     * the document". Overloading the same label meant a run's status erased the position.
+     */
+    private val positionLabel = JLabel("Ln 1, Col 1").apply {
+        font = font.deriveFont(Font.PLAIN, 12f)
+        foreground = Color(0x6B6B6B)
+        border = BorderFactory.createEmptyBorder(4, 10, 4, 10)
+    }
     private val statusBar = JPanel(BorderLayout()).apply {
         background = Color(0xF7F7F7)
         border = BorderFactory.createMatteBorder(1, 0, 0, 0, Color(0xE0E0E0))
         preferredSize = Dimension(0, 26)
         add(statusLabel, BorderLayout.WEST)
+        add(positionLabel, BorderLayout.EAST)
     }
 
     private var replHadFocus = false
@@ -145,6 +157,8 @@ class KtsIdlePanel(
         tabs.addChangeListener {
             refreshTabTitles()
             notifyTitle()
+            // Each tab has its own caret, so the position shown must be the new tab's.
+            refreshCaret()
             // Switching to a tab is the moment the user could notice someone else's edit.
             tabOf(tabs.selectedComponent)?.let(::checkExternalChange)
             // The matches belonged to the tab that was open; search the new one.
@@ -181,6 +195,11 @@ class KtsIdlePanel(
     private fun addTab(): EditorTab {
         val tab = EditorTab()
         tab.editor.onModified = { tabEdited(tab) }
+        // Both callbacks read the *current* tab at fire time rather than capturing this one:
+        // a background document still emits caret events after the user switched away, and
+        // the status bar must describe what is on screen, not what emits the event.
+        tab.editor.onCaretMoved = { line, column -> if (tab === currentTab()) showCaret(line, column) }
+        tab.editor.onGoToLine = { goToLine() }
         documents += tab
         tabs.addTab(tab.tabTitle(), tab.editor)
         tabs.setToolTipTextAt(tabs.indexOfComponent(tab.editor), tab.tooltip())
@@ -205,6 +224,47 @@ class KtsIdlePanel(
     private fun select(tab: EditorTab) {
         val index = tabs.indexOfComponent(tab.editor)
         if (index >= 0) tabs.selectedIndex = index
+    }
+
+    // ---- status bar position and Help (ticket 11) ---------------------------
+
+    private fun showCaret(line: Int, column: Int) {
+        positionLabel.text = "Ln $line, Col $column"
+    }
+
+    /** Re-reads the caret of whichever tab is now in front. */
+    private fun refreshCaret() {
+        val tab = tabOf(tabs.selectedComponent) ?: return
+        showCaret(tab.editor.caretLine(), tab.editor.caretColumn())
+    }
+
+    /** Test seam: what the status bar currently says about the cursor. */
+    internal fun positionText(): String = positionLabel.text
+
+    /**
+     * How a browser is opened. Replacing it is how the tests prove both paths: the one where
+     * the URI is handed to the desktop, and the one where there is no desktop to hand it to.
+     * It throws instead of returning a boolean so a real failure and a stubbed one fail alike.
+     */
+    internal var openBrowser: (java.net.URI) -> Unit = { uri ->
+        if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            throw UnsupportedOperationException("当前系统没有可用的浏览器")
+        }
+        Desktop.getDesktop().browse(uri)
+    }
+
+    /**
+     * S8: Help → Kotlin Docs. Silence is the one outcome that is not allowed here — a menu
+     * item that does nothing reads as a broken build, so a failed launch says why and prints
+     * the address for the user to copy.
+     */
+    internal fun openKotlinDocs() {
+        try {
+            openBrowser(KOTLIN_DOCS)
+            statusLabel.text = "已在浏览器打开 Kotlin 文档"
+        } catch (failure: Exception) {
+            reportNotice("无法打开浏览器，请手动访问 $KOTLIN_DOCS（${failure.message ?: failure::class.simpleName}）")
+        }
     }
 
     /** Closes [tab], asking first when it holds unsaved edits. Returns false on cancel. */
@@ -934,12 +994,17 @@ class KtsIdlePanel(
             add(item(clearOutputAction))
         }
 
+        val helpMenu = JMenu("帮助").apply {
+            add(item(action("Kotlin 文档", null) { openKotlinDocs() }))
+        }
+
         return JMenuBar().apply {
             add(fileMenu)
             add(editMenu)
             add(formatMenu)
             add(viewMenu)
             add(runMenu)
+            add(helpMenu)
         }
     }
 
@@ -1013,6 +1078,9 @@ class KtsIdlePanel(
     private fun notifyTitle() = onTitleChanged(documentTitle())
 
     private companion object {
+        /** S8's Help target. Kotlin's own documentation, not a JetBrains product page. */
+        val KOTLIN_DOCS: java.net.URI = java.net.URI.create("https://kotlinlang.org/docs/home.html")
+
         fun defaultRunExecutor(): Executor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "kts-run").apply { isDaemon = true }
         }

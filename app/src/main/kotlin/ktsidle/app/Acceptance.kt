@@ -464,6 +464,53 @@ object Acceptance {
         awaitConsole("run after a check")?.let { console ->
             expectOutput("the document still runs after a check", console, "checked-seed")
         }
+
+        // 12. 状态栏与入口（S8，工单 11）
+        useScratch("val acceptanceOne = 1\nval acceptanceTwo = 2\nval acceptanceThree = 3\n")
+        onEdt { panel.editorView().placeCaret(3, 5) }
+        val position = onEdt { panel.positionText() }
+        if (position == "Ln 3, Col 5") {
+            out("acceptance: the status bar tracked the caret (Ln 3, Col 5)")
+        } else {
+            problem("the status bar says '$position' instead of 'Ln 3, Col 5'")
+        }
+
+        val fontSizeBefore = onEdt { panel.editorView().fontSize }
+        onEdt { panel.editorView().dispatchWheel(rotation = -1, control = true) }
+        val fontSizeAfter = onEdt { panel.editorView().fontSize }
+        if (fontSizeAfter > fontSizeBefore) {
+            out("acceptance: Ctrl+wheel enlarged the text to $fontSizeAfter pt")
+        } else {
+            problem("Ctrl+wheel left the font at $fontSizeBefore pt")
+        }
+
+        val missingItems = listOf("剪切", "复制", "粘贴", "转到行…")
+            .filterNot { label -> onEdt { panel.editorView().hasContextMenuItem(label) } }
+        if (missingItems.isEmpty()) {
+            out("acceptance: the editor context menu offers cut/copy/paste/go to line")
+        } else {
+            problem("the editor context menu is missing $missingItems")
+        }
+
+        panel.linePrompt = { "2" }
+        onEdt { panel.editorView().clickContextMenuItem("转到行…") }
+        val jumpedTo = onEdt { panel.editorView().selectionLine() }
+        if (jumpedTo == 2) {
+            out("acceptance: Go to Line in the context menu moved the editor")
+        } else {
+            problem("the context menu's Go to Line landed on line $jumpedTo")
+        }
+
+        // The browser seam is replaced on purpose: the acceptance must prove the menu is
+        // wired, not that this machine happens to have a default browser configured.
+        var openedDocs: java.net.URI? = null
+        panel.openBrowser = { openedDocs = it }
+        onEdt { panel.openKotlinDocs() }
+        if (openedDocs != null) {
+            out("acceptance: Help opened the Kotlin documentation")
+        } else {
+            problem("Help → Kotlin Docs did not hand a URI to the browser")
+        }
     }
 
     /** Waits until the session reports it can accept work again. */

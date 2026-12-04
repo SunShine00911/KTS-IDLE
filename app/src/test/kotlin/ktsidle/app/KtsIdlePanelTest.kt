@@ -334,6 +334,81 @@ class KtsIdlePanelTest {
         assertTrue("检查（只编译）" in labels, "the Run menu does not offer Check: $labels")
     }
 
+    // ---- ticket 11: status bar position, zoom and Help ----------------------
+
+    /** S8 asks for `Ln 12, Col 5`, both 1-based. */
+    @Test
+    fun `the status bar follows the caret`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        onEdt { panel.currentTab().editor.placeCaret(1, 1) }
+        assertEquals("Ln 1, Col 1", panel.positionText())
+
+        onEdt { panel.setScriptText("val a = 1\nval bb = 2\n") }
+        onEdt { panel.currentTab().editor.placeCaret(2, 5) }
+        assertEquals("Ln 2, Col 5", panel.positionText())
+    }
+
+    /** Each tab owns its caret, so the number has to belong to the tab in front. */
+    @Test
+    fun `switching tabs shows the position of the tab that came forward`() {
+        val panel = KtsIdlePanel(session(), direct)
+        onEdt { panel.setScriptText("val first = 1\nval second = 2\n") }
+        onEdt { panel.currentTab().editor.placeCaret(2, 4) }
+
+        onEdt { panel.newScript() }
+        onEdt { panel.setScriptText("val fresh = 1\n") }
+        onEdt { panel.currentTab().editor.placeCaret(1, 3) }
+        assertEquals("Ln 1, Col 3", panel.positionText())
+
+        onEdt { panel.selectTab(0) }
+
+        assertEquals("Ln 2, Col 4", panel.positionText(), "the first tab kept its own caret")
+    }
+
+    @Test
+    fun `help opens the kotlin documentation`() {
+        val panel = KtsIdlePanel(session(), direct)
+        var opened: java.net.URI? = null
+        panel.openBrowser = { opened = it }
+
+        onEdt { panel.openKotlinDocs() }
+
+        assertEquals(java.net.URI.create("https://kotlinlang.org/docs/home.html"), opened)
+    }
+
+    /**
+     * S8: "no browser" must produce a message, not a dead keystroke. The address is printed
+     * so the user can still get there by hand.
+     */
+    @Test
+    fun `a failed browser launch explains itself instead of going quiet`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val notices = mutableListOf<String>()
+        panel.reportNotice = { notices += it }
+        panel.openBrowser = { throw UnsupportedOperationException("当前系统没有可用的浏览器") }
+
+        onEdt { panel.openKotlinDocs() }
+
+        assertEquals(1, notices.size, notices.toString())
+        assertTrue("无法打开浏览器" in notices.single(), notices.single())
+        assertTrue("kotlinlang.org" in notices.single(), "the address must be shown: ${notices.single()}")
+    }
+
+    @Test
+    fun `the help menu exists and lists the kotlin docs entry`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        val helpMenu = (0 until panel.menuBar.menuCount)
+            .map { panel.menuBar.getMenu(it) }
+            .firstOrNull { it.text == "帮助" }
+        assertTrue(helpMenu != null, "there is no Help menu")
+        val labels = (0 until helpMenu!!.menuComponentCount)
+            .mapNotNull { helpMenu.getMenuComponent(it) as? javax.swing.JMenuItem }
+            .map { it.text }
+        assertTrue("Kotlin 文档" in labels, labels.toString())
+    }
+
     @Test
     fun `stopping tells the user the variables were discarded`() {
         val fake = session(stdout = "ok\n")

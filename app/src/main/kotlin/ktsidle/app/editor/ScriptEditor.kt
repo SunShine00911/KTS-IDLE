@@ -5,12 +5,16 @@ import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.event.ActionEvent
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import javax.swing.AbstractAction
 import javax.swing.BorderFactory
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
 import javax.swing.JTextPane
 import javax.swing.KeyStroke
@@ -79,6 +83,27 @@ class ScriptEditor : JPanel(BorderLayout()) {
     /** Called after every text edit (not after re-colouring), on the thread that made it. */
     var onModified: () -> Unit = {}
 
+    /** Called whenever the caret moves, with 1-based [line] and [column] (ticket 11). */
+    var onCaretMoved: (line: Int, column: Int) -> Unit = { _, _ -> }
+
+    /**
+     * Right-click "Go to Line". The editor owns the menu, the panel owns the dialog: a
+     * second copy of the prompt here would be one more thing to keep in sync.
+     */
+    var onGoToLine: () -> Unit = {}
+
+    private var fontSizeValue = DEFAULT_FONT_SIZE
+
+    /** Current point size; Ctrl+wheel changes it, the gutter follows (ticket 11). */
+    val fontSize: Int get() = fontSizeValue
+
+    /**
+     * Declared up here rather than next to [installContextMenu]: Kotlin runs property
+     * initialisers and `init` blocks in source order, so a field declared after the `init`
+     * block would still be null when that block calls into it.
+     */
+    private val contextMenu = JPopupMenu()
+
     init {
         highlightTimer.isRepeats = false
         scrollPane.setRowHeaderView(gutter)
@@ -93,6 +118,9 @@ class ScriptEditor : JPanel(BorderLayout()) {
             override fun changedUpdate(e: DocumentEvent) = Unit
         })
 
+        textPane.addCaretListener { onCaretMoved(caretLine(), caretColumn()) }
+        installContextMenu()
+        installZoom()
         bindKeys()
         // The revealed line is a hint, not a state: the moment the user goes back to editing
         // or moves the mouse over the text, it has served its purpose.
@@ -100,7 +128,16 @@ class ScriptEditor : JPanel(BorderLayout()) {
             override fun mouseMoved(e: MouseEvent) = clearTemporaryMark()
         })
         textPane.addMouseListener(object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) = clearTemporaryMark()
+            override fun mousePressed(e: MouseEvent) {
+                clearTemporaryMark()
+                if (e.isPopupTrigger) moveCaretTo(e)
+            }
+
+            // Windows reports the trigger on press, macOS/Linux on release; handling both is
+            // cheaper than remembering which platform this build runs on.
+            override fun mouseReleased(e: MouseEvent) {
+                if (e.isPopupTrigger) moveCaretTo(e)
+            }
         })
         highlight()
     }
@@ -341,6 +378,132 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     fun selectAll() = textPane.selectAll()
 
+    // ---- caret, zoom and the context menu (ticket 11) -----------------------
+
+    /** 1-based line the caret sits on. */
+    fun caretLine(): Int = lineOf(textPane.caretPosition)
+
+    /** 1-based column the caret sits at, counted from the start of its line. */
+    fun caretColumn(): Int = columnOf(textPane.caretPosition)
+
+    /**
+     * Puts the caret at a 1-based [line] / [column] without selecting anything.
+     *
+     * [goToLine] is the wrong tool for this: it reveals a line, which means selecting it, so
+     * the caret ends up at the end of the line rather than where the caller asked.
+     */
+    internal fun placeCaret(line: Int, column: Int) {
+        val document = textPane.document
+        val root = document.defaultRootElement
+        val index = (line - 1).coerceIn(0, root.elementCount - 1)
+        val element = root.getElement(index)
+        val start = element.startOffset
+        val end = contentEnd(document, element)
+        textPane.caretPosition = (start + column - 1).coerceIn(start, end)
+    }
+
+    private fun lineOf(offset: Int): Int {
+        val root = textPane.document.defaultRootElement
+        return root.getElementIndex(offset.coerceIn(0, textPane.document.length)) + 1
+    }
+
+    private fun columnOf(offset: Int): Int {
+        val root = textPane.document.defaultRootElement
+        val index = root.getElementIndex(offset.coerceIn(0, textPane.document.length))
+        return offset.coerceIn(0, textPane.document.length) - root.getElement(index).startOffset + 1
+    }
+
+    /**
+     * Grows or shrinks the text by [delta] points, clamped to a readable range.
+     *
+     * The gutter follows: its font is derived from the editor's, so leaving it behind would
+     * keep the numbers at the old size while the lines they label grew — and since the y of
+     * each number comes from the text view, the labels would stay aligned but look wrong.
+     *
+     * Returns the size actually applied, so the caller can tell a clamped no-op from a step.
+     */
+    fun adjustFontSize(delta: Int): Int {
+        val next = (fontSizeValue + delta).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
+        if (next == fontSizeValue) return fontSizeValue
+        fontSizeValue = next
+        textPane.font = Font(Font.MONOSPACED, Font.PLAIN, next)
+        gutter.followFont(textPane.font)
+        textPane.revalidate()
+        textPane.repaint()
+        return next
+    }
+
+    internal fun hasContextMenuItem(label: String): Boolean =
+        contextMenu.components.any { (it as? JMenuItem)?.text == label }
+
+    /** Fires a menu item as if clicked, so a test can prove the wiring without a Robot. */
+    internal fun clickContextMenuItem(label: String): Boolean {
+        val item = contextMenu.components.mapNotNull { it as? JMenuItem }.firstOrNull { it.text == label }
+            ?: return false
+        item.doClick()
+        return true
+    }
+
+    /**
+     * Delivers a wheel event to the pane exactly as the platform would, so the Ctrl check in
+     * [installZoom] is exercised rather than re-implemented by the test.
+     */
+    internal fun dispatchWheel(rotation: Int, control: Boolean) {
+        val modifiers = if (control) InputEvent.CTRL_DOWN_MASK else 0
+        textPane.dispatchEvent(
+            MouseWheelEvent(
+                textPane,
+                MouseEvent.MOUSE_WHEEL,
+                System.currentTimeMillis(),
+                modifiers,
+                0,
+                0,
+                0,
+                false,
+                MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                1,
+                rotation
+            )
+        )
+    }
+
+    /**
+     * Cut/Copy/Paste delegate to the text pane's own actions instead of re-implementing
+     * clipboard handling, and Go to Line goes through the panel. They are plain items with a
+     * listener rather than `JMenuItem(action)` because Swing's actions carry English names and
+     * mutating those would rename the menu everywhere they are reused.
+     */
+    private fun installContextMenu() {
+        fun forward(source: String, label: String) = JMenuItem(label).apply {
+            addActionListener { textPane.actionMap.get(source)?.actionPerformed(event()) }
+        }
+        contextMenu.add(forward(DefaultEditorKit.cutAction, "剪切"))
+        contextMenu.add(forward(DefaultEditorKit.copyAction, "复制"))
+        contextMenu.add(forward(DefaultEditorKit.pasteAction, "粘贴"))
+        contextMenu.addSeparator()
+        contextMenu.add(JMenuItem("转到行…").apply { addActionListener { onGoToLine() } })
+        textPane.componentPopupMenu = contextMenu
+    }
+
+    /**
+     * Ctrl+wheel zooms. Swing does not move the caret to a right-click by itself, so Paste
+     * from the context menu would otherwise insert at wherever the caret happened to be —
+     * the one thing users notice immediately about a hand-rolled menu.
+     */
+    private fun moveCaretTo(e: MouseEvent) {
+        val offset = textPane.viewToModel2D(e.point)
+        if (offset >= 0) textPane.caretPosition = offset
+    }
+
+    private fun installZoom() {
+        textPane.addMouseWheelListener { event ->
+            if (!event.isControlDown) return@addMouseWheelListener
+            // Consumed, or the wheel would also scroll and the text would jump while resizing.
+            event.consume()
+            adjustFontSize(if (event.wheelRotation < 0) 1 else -1)
+        }
+    }
+
     /** Argument for "Send to REPL": current selection, or the caret's line. */
     fun selectedOrLineText(): String = SelectionTarget.textAt(
         text = textPane.text,
@@ -500,5 +663,12 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     private companion object {
         const val HIGHLIGHT_DELAY_MS = 250
+
+        /** Matches the font chosen in the constructor, so the first Ctrl+wheel step is a step. */
+        const val DEFAULT_FONT_SIZE = 14
+
+        /** Small enough to fit a lot of code, large enough that a step is still readable. */
+        const val MIN_FONT_SIZE = 8
+        const val MAX_FONT_SIZE = 40
     }
 }

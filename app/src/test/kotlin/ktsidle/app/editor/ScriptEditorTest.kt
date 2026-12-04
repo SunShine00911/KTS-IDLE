@@ -119,4 +119,81 @@ class ScriptEditorTest {
 
         assertTrue(editor.errorRanges().isEmpty(), "a clean run must clear the old marks")
     }
+
+    // ---- ticket 11: caret position, zoom and the context menu ---------------
+
+    /** S8 says `Ln 12, Col 5`, so both numbers are 1-based — a 0-based column would be off by one. */
+    @Test
+    fun `caret position is one based for line and column`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1\nval bb = 2\n")
+
+        onEdt { editor.placeCaret(2, 5) }
+
+        assertEquals(2, editor.caretLine())
+        assertEquals(5, editor.caretColumn())
+    }
+
+    @Test
+    fun `the caret callback fires as the caret moves`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1\nval bb = 2\n")
+        val seen = mutableListOf<Pair<Int, Int>>()
+        editor.onCaretMoved = { line, column -> seen += line to column }
+
+        onEdt { editor.placeCaret(2, 3) }
+
+        assertTrue(seen.isNotEmpty(), "moving the caret must report a position")
+        assertEquals(2 to 3, seen.last())
+    }
+
+    @Test
+    fun `zooming changes the font and stops at the limits`() {
+        val editor = ScriptEditor()
+        val start = editor.fontSize
+
+        assertEquals(start + 2, editor.adjustFontSize(2))
+        assertEquals(start + 2, editor.fontSize)
+        assertEquals(start + 1, editor.adjustFontSize(-1))
+
+        // A clamp must not report a size it did not apply.
+        assertEquals(8, editor.adjustFontSize(-999))
+        assertEquals(40, editor.adjustFontSize(999))
+    }
+
+    @Test
+    fun `ctrl wheel zooms and a plain wheel does not`() {
+        val editor = ScriptEditor()
+        val start = editor.fontSize
+
+        onEdt {
+            editor.dispatchWheel(rotation = -1, control = false)
+        }
+        assertEquals(start, editor.fontSize, "a plain wheel must scroll, not zoom")
+
+        onEdt {
+            editor.dispatchWheel(rotation = -1, control = true)
+        }
+        assertEquals(start + 1, editor.fontSize, "Ctrl+wheel up must enlarge the text")
+    }
+
+    @Test
+    fun `the context menu offers cut copy paste and go to line`() {
+        val editor = ScriptEditor()
+
+        listOf("剪切", "复制", "粘贴", "转到行…").forEach {
+            assertTrue(editor.hasContextMenuItem(it), "the context menu has no '$it'")
+        }
+    }
+
+    @Test
+    fun `go to line from the context menu asks the panel`() {
+        val editor = ScriptEditor()
+        var asked = 0
+        editor.onGoToLine = { asked++ }
+
+        assertTrue(editor.clickContextMenuItem("转到行…"))
+
+        assertEquals(1, asked)
+    }
 }
