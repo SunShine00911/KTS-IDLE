@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     application
@@ -19,4 +21,9 @@ application {
 
 tasks.test {
     useJUnitPlatform()
+    // 49s measured on an idle machine, but AcceptanceTest carries a 180s per-step wait
+    // constant, so the task budget has to clear that with room to spare.
+    timeout.set(Duration.ofMinutes(6))
+    systemProperty("junit.jupiter.execution.timeout.default", "3m")
+    systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
 }
