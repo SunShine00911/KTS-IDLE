@@ -37,7 +37,7 @@ v2 要同时处理这两类，并留下一个能反复量的东西：**一份把
 | 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 11 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 步）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）；不承诺 cwd | S5 | ADR-0024 |
 | 6 | 错误与调试 | 编译错误有行列文本；运行异常只有消息，无类型、无帧、无跳转 | 已覆盖（S3 绿）：异常类型 + 过滤后的栈帧 + `file:line`/`行 L, 列 C` 点击跳转 + 编辑器逐行高亮（2026-12-04，`SessionContract` 3 条 + `DiagnosticTextTest` 7 条 + `ScriptEditorTest` 8 条 + `--acceptance` 7 步）；不跟 Debugger | S3 | ADR-0023（协议 v2 带 `frames`/`path`/`severity`） |
 | 7 | 文件工作流 | `writeText` 直写；无外部修改检测；无 Save Copy As | 已覆盖（S6 绿）：`(mtime,size)` 外部修改检测（切标签 + 窗口获焦）、临时文件 + 原子改名、失败弹窗不吞、Save Copy As 不改绑定、Recent Files 10 条（2026-12-05，`ScriptFilesTest` 7 条 + `RecentFilesTest` 5 条 + `KtsIdlePanelTest` 8 条） | S6 | — |
-| 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 部分覆盖：Ln/Col、Ctrl+滚轮字号、右键菜单、Help → Kotlin Docs；不跟主题/键位配置 | S8 | — |
+| 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 已覆盖（S8 绿）：独立位置标签 `Ln L, Col C`（随光标、随标签）、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单剪切/复制/粘贴/转到行、Help → Kotlin Docs（无浏览器时给地址而非静默）（2026-12-05，`ScriptEditorTest` 6 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 项）；不跟主题/键位配置 | S8 | — |
 
 维护方式：一行补完 → 判定改为「已覆盖（Sx 绿）」→ 在行尾追加测试名与日期。若某行改成「不跟」，必须写理由，不能默默降级。
 
@@ -152,8 +152,9 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 | [08 Run with Arguments](./issues/08-run-with-arguments.md) | S5 | 07 |
 | [09 单窗口多标签与未保存保护](./issues/09-multi-tab-and-unsaved-guard.md) | S7 | 07 |
 | [10 文件安全：外部修改、原子保存与最近文件](./issues/10-file-safety.md) | S6 | 09 |
+| [11 状态栏、缩放、右键菜单与 Help](./issues/11-status-bar-zoom-context-menu-help.md) | S8 | — |
 
-- 11（状态栏/缩放/右键/Help）不依赖任何未决项，随时可插。
+- 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。
 - 建议顺序：07 先合（08 与 09 都依赖它），09 之后 10；05、06 与 11 随时可动。
 - 术语用 `GLOSSARY.md`：本规格新增「执行进程」与「重启」，Reset 与 Restart 不再混用。
