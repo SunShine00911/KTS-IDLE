@@ -28,3 +28,6 @@
 - [0020 发送到 REPL 使用选区或当前行](./0020-send-to-repl-uses-selection-or-line.md)
 - [0021 启动包由 jlink 运行时与类路径启动器组成](./0021-jlink-runtime-with-classpath-launcher.md)
 - [0022 启动包内置示例，验收在全新解压目录的净化环境里跑真实界面](./0022-shipped-examples-and-sanitized-acceptance.md)
+- [0023 执行拓扑为长活执行进程 + loopback 协议](./0023-subprocess-execution-topology.md)
+- [0024 运行上下文绑定执行进程](./0024-run-context-bound-to-execution-process.md)
+- [0025 多文档为单窗口多标签](./0025-multi-tab-single-window.md)
