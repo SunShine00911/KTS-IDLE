@@ -57,7 +57,7 @@ class ProcessSessionLifecycleTest {
         assertNotNull(before)
 
         session.stop()
-        awaitState(SessionState.Ready, 10_000)
+        awaitState(SessionState.Ready)
 
         assertNotEquals(before, session.childPid, "stop must replace the execution process")
         assertTrue(
@@ -76,7 +76,7 @@ class ProcessSessionLifecycleTest {
         assertEquals(before, session.childPid, "reset must not replace the execution process")
 
         session.stop()
-        awaitState(SessionState.Ready, 10_000)
+        awaitState(SessionState.Ready)
 
         assertNotEquals(before, session.childPid, "stop must replace the execution process")
     }
@@ -103,7 +103,7 @@ class ProcessSessionLifecycleTest {
             outcome[0] is SessionReplacedException,
             "the interrupted request must be distinguishable from a failure, got ${outcome[0]}"
         )
-        awaitState(SessionState.Ready, 10_000)
+        awaitState(SessionState.Ready)
         assertEquals("42", session.evaluate("6 * 7").value)
     }
 
@@ -116,7 +116,7 @@ class ProcessSessionLifecycleTest {
 
         runCatching { session.runScript("Runtime.getRuntime().halt(1)") }
 
-        awaitState(SessionState.Ready, 12_000)
+        awaitState(SessionState.Ready)
         assertTrue(
             notices.any { "退出" in it && "code 1" in it },
             "expected a notice naming the exit code, got $notices"
@@ -154,7 +154,7 @@ class ProcessSessionLifecycleTest {
 
         repeat(2) {
             session.stop()
-            awaitState(SessionState.Ready, 12_000)
+            awaitState(SessionState.Ready)
             session.childPid?.let { pids += it }
         }
 
@@ -164,13 +164,37 @@ class ProcessSessionLifecycleTest {
         assertEquals(1, alive, "exactly one of $pids may still be alive")
     }
 
-    private fun awaitState(expected: SessionState, timeoutMs: Long): SessionState {
-        val deadline = System.currentTimeMillis() + timeoutMs
+    private fun awaitState(expected: SessionState, timeoutMs: Long = RESTART_BUDGET_MS): SessionState {
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (session.state == expected) return expected
             Thread.sleep(20)
         }
-        assertEquals(expected, session.state, "state did not settle within $timeoutMs ms")
+        // A child that never becomes Ready again is not slow, it is stuck: the lifecycle
+        // thread that rebuilds it only ever moves the state forward on its own. Saying so
+        // saves the next reader from wondering whether the box was merely busy.
+        assertEquals(
+            expected,
+            session.state,
+            "state did not settle within $timeoutMs ms (waited ${System.currentTimeMillis() - startedAt} ms); " +
+                "a state that never leaves ${SessionState.Restarting} means the rebuild stalled, " +
+                "not that the machine was slow"
+        )
         return expected
+    }
+
+    private companion object {
+        /**
+         * How long a stop / crash may take to produce a usable replacement.
+         *
+         * This is not a fraction-of-measured value on purpose. Rebuilding costs a JVM spawn
+         * plus the compiler warm-up, measured at ~4.0 s alone and observed past 10 s when the
+         * whole 90-case suite spawns children back to back — the first budget here (10 s) was
+         * a coin flip under that load and cost a full-suite rerun to explain. It is still far
+         * below [ProcessSession]'s own 60 s startup timeout and the 3 min per-case limit, so a
+         * genuine deadlock is reported by this message rather than by a JUnit timeout.
+         */
+        const val RESTART_BUDGET_MS = 30_000L
     }
 }
