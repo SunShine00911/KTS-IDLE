@@ -64,6 +64,9 @@ class AcceptanceTest {
         // The execution process, not the in-process double: the scenario stops a runaway
         // script, which is exactly the thing an in-process session cannot do (ADR-0023).
         val session = ktsidle.core.ProcessSession()
+        // The scenario edits documents, so it must not be able to write over the examples it
+        // opens: an earlier harness version did exactly that.
+        val shipped = options.script.readText() to options.dependencyScript.readText()
         val exitCode = try {
             Acceptance.run(session, options, out = { lines += it })
         } finally {
@@ -72,6 +75,12 @@ class AcceptanceTest {
 
         val transcript = lines.joinToString("\n")
         assertEquals(0, exitCode, transcript)
+        assertEquals(shipped.first, options.script.readText(), "the run overwrote ${options.script.name}")
+        assertEquals(
+            shipped.second,
+            options.dependencyScript.readText(),
+            "the run overwrote ${options.dependencyScript.name}"
+        )
         assertTrue(transcript.contains("ACCEPTANCE OK"), transcript)
         assertTrue(transcript.contains("REPL reused a script variable"), transcript)
         assertTrue(transcript.contains("reset dropped the variable"), transcript)

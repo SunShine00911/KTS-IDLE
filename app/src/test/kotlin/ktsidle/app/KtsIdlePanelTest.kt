@@ -708,4 +708,182 @@ class KtsIdlePanelTest {
         panel.setScriptText("2")
         assertTrue(panel.tabTitles().any { it.startsWith("* ") }, panel.tabTitles().toString())
     }
+
+    // ---- ticket 10: file safety --------------------------------------------
+
+    private fun panelWithStore(settings: Settings = MemorySettings()) =
+        KtsIdlePanel(session(), direct, RunArguments(settings), RecentFiles(settings))
+
+    @Test
+    fun `a file changed outside is offered for reload when its tab comes back`() {
+        val file = File(dir, "external.kts").apply { writeText("val v = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.newScript()
+        file.writeText("val v = 2 // edited elsewhere")
+        panel.externalChangePrompt = { ExternalChangeChoice.RELOAD }
+
+        panel.selectTab(0)
+
+        assertEquals("val v = 2 // edited elsewhere", panel.scriptText())
+        assertEquals("external.kts — KTS IDLE", panel.documentTitle(), "a reload is not an edit")
+    }
+
+    @Test
+    fun `keeping the buffer does not ask again for the same change`() {
+        val file = File(dir, "keep.kts").apply { writeText("val v = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.newScript()
+        file.writeText("val v = 2 // edited elsewhere")
+        var asked = 0
+        panel.externalChangePrompt = {
+            asked++
+            ExternalChangeChoice.KEEP
+        }
+
+        panel.selectTab(0)
+        assertEquals("val v = 1", panel.scriptText())
+
+        panel.selectTab(1)
+        panel.selectTab(0)
+
+        assertEquals(1, asked, "the same disk state must not be reported twice")
+    }
+
+    @Test
+    fun `saving over an externally changed file asks first`() {
+        val file = File(dir, "overwrite.kts").apply { writeText("val v = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val v = 1 // mine")
+        file.writeText("val v = 9 // theirs")
+        var asked = false
+        panel.overwritePrompt = { _, deleted ->
+            asked = true
+            assertFalse(deleted, "the file still exists")
+            OverwriteChoice.OVERWRITE
+        }
+
+        assertTrue(panel.saveScript())
+
+        assertTrue(asked, "a save that overwrites someone else's edit must ask")
+        assertEquals("val v = 1 // mine", file.readText())
+    }
+
+    @Test
+    fun `discarding the save leaves the other version on disk`() {
+        val file = File(dir, "discard.kts").apply { writeText("val v = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val v = 1 // mine")
+        file.writeText("val v = 9 // theirs")
+        panel.overwritePrompt = { _, _ -> OverwriteChoice.DISCARD }
+
+        assertFalse(panel.saveScript())
+
+        assertEquals("val v = 9 // theirs", file.readText())
+        assertTrue(panel.documentTitle().startsWith("* "), "the buffer is still unsaved")
+    }
+
+    @Test
+    fun `choosing save as keeps the original and rebinds the tab`() {
+        val file = File(dir, "kept-original.kts").apply { writeText("val v = 1") }
+        val elsewhere = File(dir, "copy-target.kts")
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val v = 1 // mine")
+        file.writeText("val v = 9 // theirs")
+        panel.overwritePrompt = { _, _ -> OverwriteChoice.SAVE_AS }
+        panel.chooseSaveTarget = { elsewhere }
+
+        assertFalse(panel.saveScript(), "the original save path was abandoned")
+
+        assertEquals("val v = 9 // theirs", file.readText())
+        assertEquals("val v = 1 // mine", elsewhere.readText())
+        assertEquals("copy-target.kts — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
+    fun `a deleted file offers save as instead of silently recreating it`() {
+        val file = File(dir, "vanished.kts").apply { writeText("val v = 1") }
+        val replacement = File(dir, "rescued.kts")
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val v = 1 // mine")
+        assertTrue(file.delete())
+        var sawDeleted = false
+        panel.overwritePrompt = { _, deleted ->
+            sawDeleted = deleted
+            OverwriteChoice.SAVE_AS
+        }
+        panel.chooseSaveTarget = { replacement }
+
+        panel.saveScript()
+
+        assertTrue(sawDeleted, "a missing file is a different question from a changed one")
+        assertEquals("val v = 1 // mine", replacement.readText())
+        assertFalse(file.exists(), "the deleted file must not come back")
+    }
+
+    @Test
+    fun `save copy as writes a copy and leaves the binding alone`() {
+        val original = File(dir, "bound.kts").apply { writeText("val a = 1") }
+        val copy = File(dir, "snapshot.kts")
+        val panel = panelWithStore()
+        panel.loadScript(original)
+        panel.setScriptText("val a = 2")
+        panel.chooseSaveTarget = { copy }
+
+        panel.saveCopyAs()
+
+        assertEquals("val a = 2", copy.readText())
+        assertEquals("val a = 1", original.readText(), "Save Copy As must not write the original")
+        assertEquals("* bound.kts — KTS IDLE", panel.documentTitle(), "the buffer still has unsaved edits")
+
+        panel.saveScript()
+        assertEquals("val a = 2", original.readText(), "a later save still goes to the bound file")
+    }
+
+    @Test
+    fun `recent files list the newest first and drop files that vanished`() {
+        val settings = MemorySettings()
+        val first = File(dir, "first.kts").apply { writeText("1") }
+        val second = File(dir, "second.kts").apply { writeText("2") }
+        val panel = panelWithStore(settings)
+
+        panel.loadScript(first)
+        panel.loadScript(second)
+
+        assertEquals(listOf("second.kts", "first.kts"), panel.recentItems().map { it.text })
+
+        assertTrue(first.delete())
+        var notice: String? = null
+        panel.reportNotice = { notice = it }
+        panel.recentItems().first { it.text == "first.kts" }.doClick()
+
+        assertTrue(notice != null && "不存在" in notice!!, "clicking a missing file must say so: $notice")
+        assertEquals(listOf("second.kts"), panel.recentItems().map { it.text })
+    }
+
+    @Test
+    fun `a failed save reports the reason instead of claiming success`() {
+        val file = File(dir, "readonly.kts").apply { writeText("old") }
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("new")
+        assertTrue(file.setWritable(false))
+        var reported: String? = null
+        panel.reportError = { reported = it }
+        try {
+            assertFalse(panel.saveScript())
+        } finally {
+            file.setWritable(true)
+        }
+
+        assertTrue(reported != null && "无法保存" in reported!!, "the user has to learn why: $reported")
+        assertTrue(panel.statusText().startsWith("保存失败"), panel.statusText())
+        assertEquals("old", file.readText())
+        assertEquals(listOf("readonly.kts"), dir.list()!!.filter { it.startsWith("readonly") }.sorted())
+    }
 }

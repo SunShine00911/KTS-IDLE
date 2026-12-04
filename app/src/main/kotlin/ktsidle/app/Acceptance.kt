@@ -112,21 +112,30 @@ object Acceptance {
         }
 
         /**
-         * ADR-0024 refuses to run an unsaved document, so the later steps write their source
-         * into one scratch file and keep reusing its path: the run context stays the same and
-         * the execution process is not respawned between steps.
+         * ADR-0024 refuses to run an unsaved document, so the later steps reuse one scratch
+         * file: the run context stays the same and the execution process is not respawned
+         * between steps.
          *
-         * Since ticket 09 `loadScript` selects the tab that already owns the path instead of
-         * reloading it (reloading would silently discard edits), so the buffer has to be
-         * updated explicitly. Without this the steps would keep running the first source.
+         * The source goes in through the editor and the save path, never by writing the file
+         * behind the panel's back. Two reasons: since ticket 09 `loadScript` selects the tab
+         * that already owns the path instead of reloading it, and since ticket 10 a file that
+         * changed under an open tab raises a modal dialog — which would freeze the event
+         * thread this harness drives.
          */
         val scratch = Files.createTempFile("ktsidle-acceptance", ".kts").toFile()
+        onEdt { panel.loadScript(scratch) }
 
         fun useScratch(source: String) {
-            scratch.writeText(source)
+            // Select the scratch tab before touching the buffer: `setScriptText` and
+            // `saveScript` work on whatever is current, and the current tab may well be one
+            // of the shipped examples — an earlier version of this harness saved straight
+            // over `examples/dependencies.kts`.
             onEdt { panel.loadScript(scratch) }
             if (onEdt { panel.scriptText() } != source) {
                 onEdt { panel.setScriptText(source) }
+            }
+            if (onEdt { panel.documentTitle().startsWith("* ") }) {
+                onEdt { panel.saveScript() }
             }
         }
 

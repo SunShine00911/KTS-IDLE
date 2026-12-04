@@ -35,6 +35,12 @@ import javax.swing.SwingUtilities
 /** What the user decided when asked about a tab with unsaved edits. */
 internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
 
+/** What to do when the file changed on disk while this tab held edits (ticket 10). */
+internal enum class OverwriteChoice { OVERWRITE, DISCARD, SAVE_AS }
+
+/** What to do when an idle tab's file changed on disk. */
+internal enum class ExternalChangeChoice { RELOAD, KEEP }
+
 /**
  * Main window content: tabbed editor on the left, console on the right, status bar at the
  * bottom (ADR-0015, ADR-0025). All execution goes through [KtsSession].
@@ -46,7 +52,8 @@ internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
 class KtsIdlePanel(
     private val session: KtsSession,
     executor: Executor = defaultRunExecutor(),
-    private val runArguments: RunArguments = RunArguments()
+    private val runArguments: RunArguments = RunArguments(),
+    private val recentFiles: RecentFiles = RecentFiles()
 ) : JPanel(BorderLayout()) {
 
     private val console = ConsoleView()
@@ -110,6 +117,12 @@ class KtsIdlePanel(
     val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
     val newTabAction: Action = action("新建标签", KeyStroke.getKeyStroke(KeyEvent.VK_T, menuShortcut)) { newScript() }
     val closeTabAction: Action = action("关闭标签", KeyStroke.getKeyStroke(KeyEvent.VK_W, menuShortcut)) { closeCurrentTab() }
+    val saveCopyAction: Action = action(
+        "保存副本…",
+        KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.ALT_DOWN_MASK)
+    ) { saveCopyAs() }
+
+    private val recentMenu = JMenu("最近打开")
 
     val menuBar: JMenuBar = buildMenuBar()
 
@@ -117,6 +130,8 @@ class KtsIdlePanel(
         tabs.addChangeListener {
             refreshTabTitles()
             notifyTitle()
+            // Switching to a tab is the moment the user could notice someone else's edit.
+            tabOf(tabs.selectedComponent)?.let(::checkExternalChange)
         }
 
         val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorArea(), console).apply {
@@ -137,6 +152,7 @@ class KtsIdlePanel(
         addTab()
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
+        refreshRecentMenu()
         minimumSize = Dimension(640, 420)
         showState(session.state)
         notifyTitle()
@@ -269,7 +285,11 @@ class KtsIdlePanel(
             return
         }
         val source = ScriptFiles.read(file)
-        val tab = addTab()
+        // The one empty untitled tab is a placeholder, not a document: opening a file into it
+        // is what the user expects, and it keeps the tab bar from growing a blank page.
+        val placeholder = documents.singleOrNull()
+            ?.takeIf { it.file == null && !it.isDirty && it.editor.text().isEmpty() }
+        val tab = placeholder ?: addTab()
         tab.file = file
         tab.savedText = source
         tab.lastKnown = ScriptFiles.stamp(file)
@@ -277,6 +297,8 @@ class KtsIdlePanel(
         select(tab)
         refreshTabTitles()
         notifyTitle()
+        recentFiles.remember(file)
+        refreshRecentMenu()
         // ADR-0024: warm the execution process for this document now, so the first F5 does
         // not also pay the compiler start-up.
         controller.prepare(file.absolutePath)
@@ -300,22 +322,139 @@ class KtsIdlePanel(
         return writeTo(tab, ScriptFiles.withKtsExtension(chosen))
     }
 
-    private fun writeTo(tab: EditorTab, target: File): Boolean = try {
-        ScriptFiles.write(target, tab.editor.text())
-        tab.file = target
-        tab.savedText = tab.editor.text()
-        tab.lastKnown = ScriptFiles.stamp(target)
+    private fun writeTo(tab: EditorTab, target: File): Boolean {
+        if (!confirmOverwrite(tab, target)) return false
+        return try {
+            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text())
+            tab.file = target
+            tab.savedText = tab.editor.text()
+            tab.lastKnown = ScriptFiles.stamp(target)
+            refreshTabTitles()
+            notifyTitle()
+            statusLabel.text = if (outcome.atomic) {
+                "已保存 ${target.name}"
+            } else {
+                "已保存 ${target.name}（文件系统不支持原子保存）"
+            }
+            recentFiles.remember(target)
+            refreshRecentMenu()
+            controller.prepare(target.absolutePath)
+            true
+        } catch (failure: Exception) {
+            // A failed save must be visible: silently keeping the dirty marker is how people
+            // lose a morning of work.
+            statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
+            reportError("无法保存 ${target.name}：${failure.message ?: "未知原因"}")
+            false
+        }
+    }
+
+    /**
+     * Before overwriting, checks whether someone else wrote the file since this tab read it.
+     * Only for the tab's own file: saving to a fresh path cannot destroy another version.
+     */
+    private fun confirmOverwrite(tab: EditorTab, target: File): Boolean {
+        if (tab.file?.absolutePath != target.absolutePath) return true
+        val known = tab.lastKnown ?: return true
+        val now = ScriptFiles.stamp(target)
+        if (now == known) return true
+        return when (overwritePrompt(tab, now == null)) {
+            OverwriteChoice.OVERWRITE -> true
+            OverwriteChoice.DISCARD -> false
+            OverwriteChoice.SAVE_AS -> {
+                // The save happened through the other path; this call must not write again.
+                saveDocumentAs(tab)
+                false
+            }
+        }
+    }
+
+    /** `Save Copy As`: writes the text elsewhere and leaves the tab bound to its own file. */
+    fun saveCopyAs() {
+        val tab = currentTab()
+        val chosen = chooseSaveTarget(tab.file) ?: return
+        val target = ScriptFiles.withKtsExtension(chosen)
+        try {
+            val outcome = ScriptFiles.writeCopy(target, tab.editor.text())
+            statusLabel.text = if (outcome.atomic) {
+                "已复制到 ${target.name}"
+            } else {
+                "已复制到 ${target.name}（文件系统不支持原子保存）"
+            }
+            recentFiles.remember(target)
+            refreshRecentMenu()
+        } catch (failure: Exception) {
+            statusLabel.text = "复制失败：${failure.message ?: "未知原因"}"
+            reportError("无法写入 ${target.name}：${failure.message ?: "未知原因"}")
+        }
+    }
+
+    // ---- external changes (ticket 10) ---------------------------------------
+
+    /** Called when the window regains focus: the file may have changed while we were away. */
+    fun checkExternalChanges() = checkExternalChange(currentTab())
+
+    private fun checkExternalChange(tab: EditorTab) {
+        if (tab !in documents) return
+        val file = tab.file ?: return
+        val known = tab.lastKnown ?: return
+        val now = ScriptFiles.stamp(file) ?: return
+        if (now == known) return
+        when (externalChangePrompt(tab)) {
+            ExternalChangeChoice.RELOAD -> reload(tab)
+            // The user's buffer wins. Remember the disk state so the question is asked once.
+            ExternalChangeChoice.KEEP -> tab.lastKnown = now
+        }
+    }
+
+    private fun reload(tab: EditorTab) {
+        val file = tab.file ?: return
+        // Reloading is destructive on its own terms, so a dirty buffer gets its own question
+        // instead of being folded into the three-way prompt above.
+        if (tab.isDirty && !confirmDiscardPrompt(tab)) return
+        val source = try {
+            ScriptFiles.read(file)
+        } catch (failure: Exception) {
+            reportError("无法重新加载 ${file.name}：${failure.message ?: "未知原因"}")
+            return
+        }
+        tab.editor.setText(source)
+        tab.savedText = source
+        tab.lastKnown = ScriptFiles.stamp(file)
         refreshTabTitles()
         notifyTitle()
-        statusLabel.text = "已保存 ${target.name}"
-        controller.prepare(target.absolutePath)
-        true
-    } catch (failure: Exception) {
-        // A failed save must be visible: silently keeping the dirty marker is how people
-        // lose a morning of work.
-        statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
-        false
+        statusLabel.text = "已重新加载 ${file.name}"
     }
+
+    // ---- recent files -------------------------------------------------------
+
+    private fun refreshRecentMenu() {
+        recentMenu.removeAll()
+        val files = recentFiles.list()
+        if (files.isEmpty()) {
+            recentMenu.add(JMenuItem("（暂无）").apply { isEnabled = false })
+            return
+        }
+        files.forEach { file ->
+            recentMenu.add(JMenuItem(action(file.name, null) { openRecent(file) }).apply {
+                toolTipText = file.absolutePath
+            })
+        }
+    }
+
+    private fun openRecent(file: File) {
+        if (!file.isFile) {
+            reportNotice("文件已不存在：${file.path}")
+            recentFiles.forget(file)
+            refreshRecentMenu()
+            return
+        }
+        loadScript(file)
+    }
+
+    /** Test seam: the entries the Recent Files menu currently shows. */
+    internal fun recentItems(): List<JMenuItem> =
+        (0 until recentMenu.menuComponentCount).mapNotNull { recentMenu.getMenuComponent(it) as? JMenuItem }
 
     /**
      * Runs the current tab and paints the diagnostics back onto it: the console says what
@@ -370,6 +509,67 @@ class KtsIdlePanel(
     /** Where "save as" points; null when the user cancels. */
     internal var chooseSaveTarget: (File?) -> File? = { current ->
         ScriptDialogs.chooseScriptToSave(this, current)
+    }
+
+    /** The file changed on disk while the tab was open. */
+    internal var externalChangePrompt: (EditorTab) -> ExternalChangeChoice = { tab ->
+        val reload = JOptionPane.showOptionDialog(
+            this,
+            "「${tab.displayName}」已在外部修改。要重新加载磁盘上的内容吗？",
+            "文件已在外部修改",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            arrayOf("重新加载", "保留当前内容"),
+            "重新加载"
+        )
+        if (reload == 0) ExternalChangeChoice.RELOAD else ExternalChangeChoice.KEEP
+    }
+
+    /** The tab is dirty and reloading would throw those edits away. */
+    internal var confirmDiscardPrompt: (EditorTab) -> Boolean = { tab ->
+        JOptionPane.showConfirmDialog(
+            this,
+            "「${tab.displayName}」有未保存的修改，重新加载会丢弃它们。继续吗？",
+            "KTS IDLE",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE
+        ) == JOptionPane.YES_OPTION
+    }
+
+    /** The file changed on disk and is about to be overwritten by this save. */
+    internal var overwritePrompt: (EditorTab, Boolean) -> OverwriteChoice = { tab, deleted ->
+        val message = if (deleted) {
+            "「${tab.displayName}」在磁盘上已不存在，是否另存为？"
+        } else {
+            "「${tab.displayName}」已在外部修改，保存会覆盖它。"
+        }
+        val options = if (deleted) arrayOf("另存为", "放弃") else arrayOf("覆盖", "放弃", "另存为")
+        val choice = JOptionPane.showOptionDialog(
+            this,
+            message,
+            "文件已在外部修改",
+            JOptionPane.YES_NO_CANCEL_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+            null,
+            options,
+            options[0]
+        )
+        when {
+            deleted -> if (choice == 0) OverwriteChoice.SAVE_AS else OverwriteChoice.DISCARD
+            choice == 0 -> OverwriteChoice.OVERWRITE
+            choice == 1 -> OverwriteChoice.DISCARD
+            else -> OverwriteChoice.SAVE_AS
+        }
+    }
+
+    /** Failure and notice dialogs, so a headless test never opens a window. */
+    internal var reportError: (String) -> Unit = { message ->
+        JOptionPane.showMessageDialog(this, message, "KTS IDLE", JOptionPane.ERROR_MESSAGE)
+    }
+
+    internal var reportNotice: (String) -> Unit = { message ->
+        JOptionPane.showMessageDialog(this, message, "KTS IDLE", JOptionPane.INFORMATION_MESSAGE)
     }
 
     private fun askCloseChoice(tab: EditorTab): CloseChoice {
@@ -479,6 +679,9 @@ class KtsIdlePanel(
             add(item(action("另存为…", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut or KeyEvent.SHIFT_DOWN_MASK)) {
                 saveDocumentAs(currentTab())
             }))
+            add(item(saveCopyAction))
+            addSeparator()
+            add(recentMenu)
             addSeparator()
             add(item(action("退出", KeyStroke.getKeyStroke(KeyEvent.VK_Q, shortcut)) { requestCloseThroughWindow() }))
         }
