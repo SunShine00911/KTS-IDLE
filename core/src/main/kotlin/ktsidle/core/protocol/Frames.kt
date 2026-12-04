@@ -23,12 +23,14 @@ import ktsidle.core.DiagnosticSeverity
  * Version 2 (ticket 04) added the document path on requests and the severity, path and
  * stack frames of a diagnostic on responses. Version 3 (ticket 07) moved the run context —
  * document path and command-line arguments — into the handshake, because `__FILE__` and
- * `args` are fixed when the execution process starts (ADR-0024).
+ * `args` are fixed when the execution process starts (ADR-0024). Version 4 (ticket 13)
+ * added [RequestKind.Check], which reuses the request layout of `ExecuteScript` and carries
+ * diagnostics in the same response field, so no frame gained a byte.
  *
  * Both ends ship in the same bundle, so the handshake version check turns any mismatch into
  * a startup error instead of a silent drift.
  */
-const val PROTOCOL_VERSION: Int = 3
+const val PROTOCOL_VERSION: Int = 4
 
 /** Refuse absurd frames before allocating: a corrupt length must not become an OOM. */
 const val MAX_FRAME_BYTES: Int = 64 * 1024 * 1024
@@ -36,7 +38,15 @@ const val MAX_FRAME_BYTES: Int = 64 * 1024 * 1024
 enum class RequestKind(val code: Byte) {
     ExecuteScript(1),
     Evaluate(2),
-    Reset(3);
+    Reset(3),
+
+    /**
+     * Compile the document and report diagnostics; run nothing (ticket 13). Layout is the
+     * same as [ExecuteScript] — source plus document path — because the child needs the path
+     * to name the file in a diagnostic. It is *not* a run context: the answer must not
+     * change `__FILE__`, `args` or the session.
+     */
+    Check(4);
 
     companion object {
         fun fromCode(code: Byte): RequestKind =
@@ -162,6 +172,9 @@ object Frames {
         writeFrame(out) { sink ->
             sink.writeByte(request.kind.code.toInt())
             sink.writeLong(request.requestId)
+            // Reset is the only kind that carries no payload. Everything else — including
+            // Check, which needs both the source and the document path — writes the same
+            // pair, so adding a kind means deciding whether it belongs in this list.
             if (request.kind != RequestKind.Reset) {
                 sink.writeString(request.source)
                 sink.writeString(request.path)
@@ -175,6 +188,7 @@ object Frames {
         val source = DataInputStream(payload)
         val kind = RequestKind.fromCode(source.readByte())
         val requestId = source.readLong()
+        // Mirrors writeRequest: Reset is the only kind without a source and path.
         if (kind == RequestKind.Reset) return EvalRequest(kind, requestId, null)
         val text = source.readString()
         val path = source.readString()

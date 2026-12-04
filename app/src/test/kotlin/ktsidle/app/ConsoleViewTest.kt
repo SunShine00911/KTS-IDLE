@@ -171,4 +171,38 @@ class ConsoleViewTest {
         assertTrue(console.text().contains("only"))
         assertTrue(console.text().startsWith(RunBlocks.HEADER_PREFIX))
     }
+
+    /**
+     * Ticket 13: a Check is a block too. If trimming did not recognise its header, checks
+     * would pile up forever in a long session while runs were being dropped around them.
+     */
+    @Test
+    fun `checks are blocks and are trimmed like runs`() {
+        val console = ConsoleView()
+        onEdt {
+            repeat(3) { console.appendNotice(RunBlocks.header(RunBlocks.Action.Check, "demo.kts")) }
+            console.trimRuns(1)
+        }
+
+        val text = console.text()
+        assertTrue(text.startsWith(RunBlocks.CHECK_PREFIX), "the console must start on a check boundary: $text")
+        assertEquals(1, RunBlocks.BLOCK_START.findAll(text).count(), text)
+    }
+
+    @Test
+    fun `a check block and a run block are counted together when trimming`() {
+        val console = ConsoleView()
+        onEdt {
+            appendRun(console, "demo.kts", "run1\n")
+            console.appendNotice(RunBlocks.header(RunBlocks.Action.Check, "demo.kts"))
+            console.appendNotice(RunBlocks.done(RunBlocks.Action.Check, java.time.Duration.ofMillis(10)))
+            appendRun(console, "demo.kts", "run2\n")
+            console.trimRuns(2)
+        }
+
+        val text = console.text()
+        assertTrue(text.startsWith(RunBlocks.CHECK_PREFIX), "the check should be the oldest survivor: $text")
+        assertTrue(text.contains("run2"), text)
+        assertFalse(text.contains("run1"), "the oldest block should be gone: $text")
+    }
 }

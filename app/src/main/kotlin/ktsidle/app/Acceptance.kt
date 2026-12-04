@@ -147,6 +147,15 @@ object Acceptance {
             }
         }
 
+        /** Ticket 13: the same path a user takes with Ctrl+F9. */
+        fun checkAction(label: String) {
+            onEdt {
+                panel.checkAction.actionPerformed(
+                    ActionEvent(panel, ActionEvent.ACTION_PERFORMED, label)
+                )
+            }
+        }
+
         // 1. 打开随包示例（与「文件 → 打开…」同一条路径）
         onEdt { panel.loadScript(options.script) }
         if (onEdt { panel.scriptText() } == options.script.readText()) {
@@ -404,6 +413,56 @@ object Acceptance {
             out("acceptance: saving stripped trailing whitespace from document and file")
         } else {
             problem("trailing whitespace survived the save: ${saved.replace("\n", "|")}")
+        }
+
+        // 11. Check（只编译，不执行）：S5 的最后一条断言（工单 13）
+        //
+        // The marker path is built inside the script from `java.io.tmpdir` instead of being
+        // interpolated: a Windows path literal would need escaping that this harness would
+        // then have to get right twice, and the test would silently check the wrong file.
+        val marker = File(System.getProperty("java.io.tmpdir"), "ktsidle-acceptance-side-effect.txt")
+        marker.delete()
+        try {
+            useScratch(
+                """
+                File(System.getProperty("java.io.tmpdir"), "ktsidle-acceptance-side-effect.txt").writeText("x")
+                val acceptanceTyped: Int = "s"
+                """.trimIndent()
+            )
+            checkAction("acceptance-check-side-effect")
+            awaitConsole("check a document with a side effect")?.let { console ->
+                expect("Check reported the type error", console, "—— 检查失败")
+                expect("the Check diagnostic carried a position", console, "行 2, 列")
+                if (marker.exists()) {
+                    problem("Check executed the document: ${marker.name} was written to disk")
+                } else {
+                    out("acceptance: Check compiled without running the document")
+                }
+            }
+        } finally {
+            marker.delete()
+        }
+
+        // Check 的另外两条约束：通过时必须说话，且不得动会话；之后 Run 照常（工单 13）
+        useScratch("""val acceptanceChecked = 7; println("checked-seed")""")
+        runAction("acceptance-check-seed")
+        awaitConsole("seed the session for the check")?.let {
+            expectOutput("seeded the session before the check", it, "checked-seed")
+        }
+
+        checkAction("acceptance-check-clean")
+        awaitConsole("check a compilable document")?.let { console ->
+            expect("a compilable document checks out", console, "—— 检查通过")
+        }
+
+        onEdt { panel.submitRepl("acceptanceChecked") }
+        awaitConsole("read the variable the check must not have dropped")?.let { console ->
+            expect("Check left the session variables alone", console, "=> 7")
+        }
+
+        runAction("acceptance-after-check")
+        awaitConsole("run after a check")?.let { console ->
+            expectOutput("the document still runs after a check", console, "checked-seed")
         }
     }
 

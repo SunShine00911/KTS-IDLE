@@ -106,6 +106,15 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
                     session.executeScript(request.source.orEmpty(), request.path, hello.args)
                 )
             RequestKind.Evaluate -> answer(request.requestId, session.evaluate(request.source.orEmpty()))
+            // Check writes no stdout and touches no state: only the diagnostics matter, and
+            // they ride back in the field the response already has for them (ticket 13).
+            RequestKind.Check -> {
+                val errors = session.check(request.source.orEmpty(), request.path ?: hello.path)
+                answer(
+                    request.requestId,
+                    ExecutionResult(stdout = "", stderr = "", errors = errors)
+                )
+            }
             RequestKind.Reset -> {
                 session.reset()
                 EvalResponse(

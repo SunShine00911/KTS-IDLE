@@ -269,6 +269,71 @@ class KtsIdlePanelTest {
         assertFalse(panel.stopAction.isEnabled)
     }
 
+    // ---- ticket 13: Check --------------------------------------------------
+
+    /**
+     * ADR-0024 applies to Check too: the compiler is asked about the document *on disk*, and
+     * a diagnostic has to point into the file the user is looking at. So the unsaved edit is
+     * written before the compile, and the compiled source is the saved text.
+     */
+    @Test
+    fun `checking saves the document first and compiles what is on disk`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        withFile(panel, "checked.kts")
+        panel.setScriptText("val checked = 1")
+
+        panel.checkCurrentScript()
+
+        val target = File(dir, "checked.kts")
+        assertEquals("val checked = 1", target.readText())
+        assertEquals(listOf("val checked = 1" to target.absolutePath), fake.checks)
+        assertTrue(fake.scripts.isEmpty(), "Check must not run the document: ${fake.scripts}")
+        assertEquals(0, fake.resets, "Check must not reset the session")
+    }
+
+    @Test
+    fun `a cancelled save cancels the check`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        panel.setScriptText("val never = 1")
+        panel.chooseSaveTarget = { null }
+
+        panel.checkCurrentScript()
+
+        assertTrue(fake.checks.isEmpty(), "a check whose document could not be saved must not compile anything")
+    }
+
+    @Test
+    fun `a check during a check is disabled while stop stays live`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        withFile(panel)
+
+        panel.checkCurrentScript()
+        drainEdt()
+
+        assertFalse(panel.checkAction.isEnabled, "a second check would compile a stale snapshot")
+        assertFalse(panel.runAction.isEnabled)
+        assertTrue(panel.stopAction.isEnabled, "Stop must not go grey because of a Check")
+    }
+
+    @Test
+    fun `check is reachable from the run menu and bound to ctrl f9`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        val accelerator = panel.checkAction.getValue(javax.swing.Action.ACCELERATOR_KEY)
+        assertTrue(accelerator.toString().contains("F9"), "expected Ctrl+F9, got $accelerator")
+
+        val runMenu = (0 until panel.menuBar.menuCount)
+            .map { panel.menuBar.getMenu(it) }
+            .first { it.text == "运行" }
+        val labels = (0 until runMenu.menuComponentCount)
+            .mapNotNull { runMenu.getMenuComponent(it) as? javax.swing.JMenuItem }
+            .map { it.text }
+        assertTrue("检查（只编译）" in labels, "the Run menu does not offer Check: $labels")
+    }
+
     @Test
     fun `stopping tells the user the variables were discarded`() {
         val fake = session(stdout = "ok\n")

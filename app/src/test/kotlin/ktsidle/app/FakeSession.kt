@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionState
 
@@ -13,6 +14,9 @@ internal class FakeSession(
 
     val scripts = mutableListOf<String>()
     val expressions = mutableListOf<String>()
+    /** Every Check request, as (source, path); ticket 13 must never turn one into a run. */
+    val checks = mutableListOf<Pair<String, String?>>()
+    var checkResult: List<ScriptDiagnostic> = emptyList()
     var lastPath: String? = null
     var lastArgs: List<String> = emptyList()
     var prepared: Pair<String, List<String>>? = null
@@ -28,6 +32,11 @@ internal class FakeSession(
         lastPath = path
         lastArgs = args
         return scriptResult
+    }
+
+    override fun check(source: String, path: String?): List<ScriptDiagnostic> {
+        checks += source to path
+        return checkResult
     }
 
     override fun prepare(path: String, args: List<String>) {

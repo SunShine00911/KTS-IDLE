@@ -25,6 +25,7 @@ class SessionControllerTest {
         override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult =
             throw IllegalStateException("boom")
         override fun evaluate(expression: String): ExecutionResult = throw IllegalStateException("boom")
+        override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = error("unused")
         override fun reset() = error("unused")
         override val state: SessionState = SessionState.Ready
@@ -294,6 +295,9 @@ class SessionControllerTest {
 
         override fun evaluate(expression: String): ExecutionResult = executeScript(expression)
 
+        /** Ticket 13: a Check must not be routed through the run path, so it stays unused here. */
+        override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
+
         override fun reset() {
             resets++
         }
@@ -399,6 +403,7 @@ class SessionControllerTest {
         }
 
         override fun evaluate(expression: String): ExecutionResult = error("unused")
+        override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = Unit
         override fun reset() = Unit
         override val state: SessionState = SessionState.Ready
@@ -484,5 +489,64 @@ class SessionControllerTest {
         val deadline = System.currentTimeMillis() + 5_000
         while (controller.isBusy && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertFalse(controller.isBusy, "the controller never became idle")
+    }
+
+    // ---- ticket 13: Check (compile only) ------------------------------------
+
+    @Test
+    fun `a check compiles the document and never runs it`() {
+        val session = FakeSession()
+        val console = RecordingConsole()
+
+        controller(session, console).check("val x: Int = 1", "/tmp/demo.kts", "demo.kts")
+
+        assertEquals(listOf("val x: Int = 1" to "/tmp/demo.kts"), session.checks)
+        assertTrue(session.scripts.isEmpty(), "a check must not be routed through executeScript: ${session.scripts}")
+        assertEquals(0, session.resets, "a check must not reset the session")
+        assertEquals(0, session.stops, "a check must not replace the execution process")
+    }
+
+    /**
+     * The footer is the only feedback a clean Check produces, since it writes no output. A
+     * Check that ended silently would look like the keystroke never arrived.
+     */
+    @Test
+    fun `a clean check says so in its own words`() {
+        val console = RecordingConsole()
+
+        controller(FakeSession(), console).check("val x = 1", "/tmp/demo.kts", "demo.kts")
+
+        assertTrue("—— 检查 demo.kts" in console.notices, console.notices)
+        assertTrue("—— 检查通过" in console.notices, console.notices)
+        assertFalse("—— 完成" in console.notices, "nothing ran, so nothing completed: ${console.notices}")
+        assertFalse("—— 运行" in console.notices, "a check is not a run: ${console.notices}")
+    }
+
+    @Test
+    fun `a failing check reports its diagnostics and counts them in the footer`() {
+        val session = FakeSession()
+        session.checkResult = listOf(
+            ScriptDiagnostic("类型不匹配: 需要 Int，得到 String", line = 1, column = 8),
+            ScriptDiagnostic("未解析的引用: y", line = 2)
+        )
+        val console = RecordingConsole()
+
+        controller(session, console).check("val x: Int = \"s\"", "/tmp/demo.kts", "demo.kts")
+
+        assertTrue("—— 检查失败（2 个错误）" in console.notices, console.notices)
+        assertTrue(console.text.contains("类型不匹配"), "the diagnostic never reached the console: ${console.text}")
+    }
+
+    @Test
+    fun `a check counts as busy so a run cannot start alongside it`() {
+        val console = RecordingConsole()
+        val queued = ArrayDeque<Runnable>()
+        val controller = SessionController(FakeSession(), console, Executor { queued.addLast(it) })
+
+        controller.check("val x = 1", "/tmp/demo.kts", "demo.kts")
+
+        assertTrue(controller.isBusy, "a queued check must keep the run actions disabled")
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertFalse(controller.isBusy)
     }
 }

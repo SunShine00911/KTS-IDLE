@@ -161,12 +161,15 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
      * Keeps the newest [keep] run blocks and removes everything before the oldest survivor
      * (ticket 06). Cutting by block boundary — never by character count — is what keeps a
      * stack trace from being sliced in half.
+     *
+     * Check blocks count here too (ticket 13): they are blocks, and one that trimming did
+     * not recognise would never be removed from a long session.
      */
     override fun trimRuns(keep: Int) {
         runOnEdt {
             val document = textPane.styledDocument
             val text = document.getText(0, document.length)
-            val starts = Regex("(?m)^" + Regex.escape(RunBlocks.HEADER_PREFIX)).findAll(text)
+            val starts = RunBlocks.BLOCK_START.findAll(text)
                 .map { it.range.first }
                 .toList()
             if (starts.size <= keep) return@runOnEdt

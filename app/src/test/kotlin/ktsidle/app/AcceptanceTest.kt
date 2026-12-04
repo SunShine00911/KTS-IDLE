@@ -86,6 +86,10 @@ class AcceptanceTest {
         assertTrue(transcript.contains("reset dropped the variable"), transcript)
         assertTrue(transcript.contains("the example still runs after reset"), transcript)
         assertTrue(transcript.contains("reused the cached artifact without rewriting it"), transcript)
+        // Ticket 13: the two things Check exists for. Without these the scenario could pass
+        // while the compile-only path silently executed the document.
+        assertTrue(transcript.contains("Check compiled without running the document"), transcript)
+        assertTrue(transcript.contains("Check left the session variables alone"), transcript)
         assertFalse(transcript.contains("ACCEPTANCE FAILED"), transcript)
     }
 

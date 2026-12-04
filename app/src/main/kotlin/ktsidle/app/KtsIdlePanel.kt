@@ -108,6 +108,14 @@ class KtsIdlePanel(
         "带参数运行…",
         KeyStroke.getKeyStroke(KeyEvent.VK_F5, menuShortcut)
     ) { runWithArguments() }
+    /**
+     * Ticket 13. `Ctrl+F9` is the compile-only binding every JetBrains IDE puts there, which
+     * is where a Kotlin user's hand already goes when they want "does this even build".
+     */
+    val checkAction: Action = action(
+        "检查（只编译）",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F9, menuShortcut)
+    ) { checkCurrentScript() }
     val stopAction: Action = action(
         "停止并重置会话",
         KeyStroke.getKeyStroke(KeyEvent.VK_F5, KeyEvent.SHIFT_DOWN_MASK)
@@ -495,14 +503,33 @@ class KtsIdlePanel(
     }
 
     /**
+     * Compiles the current document and paints the diagnostics on it (ticket 13).
+     *
+     * Same save-first rule as Run — a diagnostic has to point into the file the user is
+     * looking at, and cancelling the save cancels the action — but nothing else is shared
+     * with it: no context, no session reset, no variables lost. That is the promise the
+     * whole feature rests on, so this deliberately does not call [runCurrentScript].
+     */
+    fun checkCurrentScript() {
+        val tab = currentTab()
+        val target = documentForRun("检查") ?: return
+        controller.check(tab.editor.text(), target.absolutePath, tab.displayName) { errors ->
+            runOnEdt { tab.editor.showDiagnostics(errors) }
+        }
+    }
+
+    /**
      * A run needs a real file: `__FILE__` must point at it (ADR-0024), and a dirty document
      * has to reach disk first or the script would read its own stale contents. Cancelling
      * the save dialog therefore cancels the run.
+     *
+     * [actionLabel] only changes what the status bar says when there is nothing to save to;
+     * "请先保存后再检查" is the honest wording for a Check.
      */
-    private fun documentForRun(): File? {
+    private fun documentForRun(actionLabel: String = "运行"): File? {
         val tab = currentTab()
         if (tab.file == null && !saveDocumentAs(tab)) {
-            statusLabel.text = "请先保存后再运行"
+            statusLabel.text = "请先保存后再$actionLabel"
             return null
         }
         if (tab.isDirty && !saveDocument(tab)) return null
@@ -669,6 +696,7 @@ class KtsIdlePanel(
                 isFloatable = false
                 border = BorderFactory.createEmptyBorder(2, 4, 2, 4)
                 add(JButton(runAction).apply { isFocusable = false })
+                add(JButton(checkAction).apply { isFocusable = false })
                 add(JButton(stopAction).apply { isFocusable = false })
                 add(JButton(sendToReplAction).apply { isFocusable = false })
                 add(JButton(resetAction).apply { isFocusable = false })
@@ -896,6 +924,7 @@ class KtsIdlePanel(
         val runMenu = JMenu("运行").apply {
             add(item(runAction))
             add(item(runWithArgumentsAction))
+            add(item(checkAction))
             add(item(stopAction))
             add(item(restartAction))
             addSeparator()
@@ -941,6 +970,10 @@ class KtsIdlePanel(
         if (running) replHadFocus = replInput.hasFocus()
         runAction.isEnabled = !running
         runWithArgumentsAction.isEnabled = !running
+        // A Check during a Check would queue a second compile of a stale editor snapshot;
+        // Stop stays lit because it is the way out of a stuck compile, and a Check is not a
+        // run — the ticket's rule is that Stop must not go grey because of it.
+        checkAction.isEnabled = !running
         sendToReplAction.isEnabled = !running
         resetAction.isEnabled = !running
         stopAction.isEnabled = running

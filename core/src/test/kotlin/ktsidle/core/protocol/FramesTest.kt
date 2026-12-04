@@ -145,11 +145,30 @@ class FramesTest {
         val execute = EvalRequest(RequestKind.ExecuteScript, 1, "println(1)")
         val evaluate = EvalRequest(RequestKind.Evaluate, 2, "1 + 1")
         val reset = EvalRequest(RequestKind.Reset, 3, null)
+        // Ticket 13: Check reuses the ExecuteScript layout — a source and a document path.
+        val check = EvalRequest(RequestKind.Check, 4, "val x: Int = 1", path = "/tmp/a.kts")
 
-        listOf(execute, evaluate, reset).forEach { request ->
+        listOf(execute, evaluate, reset, check).forEach { request ->
             val bytes = encode { Frames.writeRequest(it, request) }
             assertEquals(request, Frames.readRequest(ByteArrayInputStream(bytes)))
         }
+    }
+
+    /**
+     * The version is what turns a stale child into a startup error instead of two processes
+     * misreading each other's frames. Ticket 13 added a request kind, so it must move.
+     */
+    @Test
+    fun `protocol version is the one the request kinds were defined against`() {
+        assertEquals(4, PROTOCOL_VERSION)
+    }
+
+    @Test
+    fun `every request kind has a distinct code`() {
+        val codes = RequestKind.entries.map { it.code }
+
+        assertEquals(codes.size, codes.toSet().size, "two kinds share a code: $codes")
+        RequestKind.entries.forEach { assertEquals(it, RequestKind.fromCode(it.code)) }
     }
 
     @Test

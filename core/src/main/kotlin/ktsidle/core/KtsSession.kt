@@ -43,6 +43,19 @@ interface KtsSession {
     fun evaluate(expression: String): ExecutionResult
 
     /**
+     * Compiles [source] as the document at [path] and returns what the compiler complained
+     * about — **without running a single line of it** (ticket 13). An empty list means the
+     * document compiles.
+     *
+     * Two things this deliberately is not: it is not a run (no side effects, no `stdout`),
+     * and it is not a reset. The session's variables, `__FILE__` and `args` all survive a
+     * Check untouched, because the document was compiled, not executed. [path] is used for
+     * nothing but naming the file in a diagnostic: unlike [executeScript] it does not build
+     * a run context, so a Check can never cause the context switch that discards a session.
+     */
+    fun check(source: String, path: String?): List<ScriptDiagnostic>
+
+    /**
      * Spawns (or warms) the execution process for [path] / [args] without running anything,
      * so the first Run does not pay the compiler warm-up. Safe to call repeatedly; the
      * in-process implementation has nothing to warm and does nothing.
@@ -144,6 +157,41 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
     }
 
     override fun evaluate(expression: String): ExecutionResult = runSnippet(expression, null, Scope.Shell)
+
+    /**
+     * Compiles only: [JvmReplCompiler.compile] is already a separate step from
+     * [JvmReplEvaluator.eval], so "check without running" is not a trick here — it is simply
+     * not calling the second half.
+     *
+     * The compile runs against a **throwaway** compiler state. The session's state is the
+     * REPL history: a line compiled into it becomes part of what later requests see. If a
+     * checked document were appended there, the next Run would meet a stale copy of the same
+     * declarations, so Check would have silently changed what Run means. The price is that a
+     * document referring to a REPL variable is reported as unresolved — which is the honest
+     * answer: the document is checked as the script it would be on its own, not as a
+     * continuation of somebody's scratch session.
+     */
+    @Synchronized
+    override fun check(source: String, path: String?): List<ScriptDiagnostic> {
+        val (preparedSource, injectedLines) = withDefaultRepository(source)
+        val invalidCoordinates = malformedCoordinates(preparedSource, injectedLines, path)
+        if (invalidCoordinates.isNotEmpty()) return invalidCoordinates
+
+        val compiler = engine.compiler
+        val isolated = compiler.createState(lock)
+        return try {
+            when (val compiled = compiler.compile(isolated, ReplCodeLine(0, 0, preparedSource))) {
+                is ReplCompileResult.Error ->
+                    parseDiagnostics(compiled.message, injectedLines, path, Scope.Document)
+                // An unfinished document is a broken document once it is a file on disk:
+                // there is no "next line" coming, so this must read as a failure.
+                is ReplCompileResult.Incomplete -> listOf(ScriptDiagnostic(compiled.message.stripped().second))
+                else -> emptyList()
+            }
+        } finally {
+            isolated.dispose()
+        }
+    }
 
     /** Nothing to warm: the compiler is already in this process. */
     override fun prepare(path: String, args: List<String>) = Unit

@@ -164,6 +164,17 @@ class ProcessSession(
     }
 
     /**
+     * Compiles in the child and executes nothing (ticket 13).
+     *
+     * [path] travels as the document name for diagnostics, **not** as a run context: passing
+     * `context = null` makes [ensureChild] accept whatever child is already running, instead
+     * of retiring it for a context change. That is what keeps the promise "Check does not
+     * reset the session" — a Check followed by Run uses the same `__FILE__` and `args`.
+     */
+    override fun check(source: String, path: String?): List<ScriptDiagnostic> =
+        request(RequestKind.Check, source, documentPath = path).errors
+
+    /**
      * Kill and replace the execution process. Returns as soon as the old process is gone:
      * the replacement (0.5 s spawn + ~3.8 s compiler warm-up) runs on a lifecycle thread and
      * reports through [addListener]. Blocking here would freeze the window for four seconds,

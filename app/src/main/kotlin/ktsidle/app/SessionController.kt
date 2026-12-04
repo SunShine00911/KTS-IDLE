@@ -99,6 +99,29 @@ class SessionController(
     ) = submit({ session.executeScript(source, path, args) }, onResult, blockName = documentName)
 
     /**
+     * Compiles the document and runs nothing (ticket 13).
+     *
+     * It shares the single background executor with runs, so a Check can never overlap one —
+     * and because the core compiles without executing, a document full of `File(..).write()`
+     * calls leaves the disk alone. The session is untouched too, which is why this does not
+     * go through [reset] or [stop]: there is nothing to clean up after reading a file.
+     *
+     * An empty list means the document compiles; the footer says so, because a Check that
+     * printed absolutely nothing would look like a key press that was lost.
+     */
+    fun check(
+        source: String,
+        path: String? = null,
+        documentName: String = EditorTab.UNTITLED,
+        onResult: (List<ScriptDiagnostic>) -> Unit = {}
+    ) = submit(
+        work = { ExecutionResult(stdout = "", stderr = "", errors = session.check(source, path)) },
+        onResult = { onResult(it.errors) },
+        blockName = documentName,
+        action = RunBlocks.Action.Check
+    )
+
+    /**
      * Evaluates a shell fragment. [onResult] runs on the executor thread once the core has
      * answered — the Shell uses it to learn whether the fragment was `incomplete` and must
      * therefore be continued rather than reported (ticket 03).
@@ -140,7 +163,8 @@ class SessionController(
         work: () -> ExecutionResult?,
         onResult: (ExecutionResult) -> Unit = {},
         incompleteIsSilent: Boolean = false,
-        blockName: String? = null
+        blockName: String? = null,
+        action: RunBlocks.Action = RunBlocks.Action.Run
     ) {
         if (pending.getAndIncrement() == 0) onRunningChanged(true)
         val queuedUnder = generation.get()
@@ -148,7 +172,7 @@ class SessionController(
         // user cares about is "how long did pressing F5 cost me", queue included.
         val startedAt = System.nanoTime()
         if (blockName != null) {
-            console.appendNotice(RunBlocks.header(blockName))
+            console.appendNotice(RunBlocks.header(action, blockName))
             runsStarted.incrementAndGet()
             if (runsStarted.get() > RunBlocks.MAX_BLOCKS) console.trimRuns(RunBlocks.MAX_BLOCKS)
         }
@@ -158,7 +182,7 @@ class SessionController(
                     if (generation.get() == queuedUnder) {
                         work()?.let {
                             deliver(it, queuedUnder, incompleteIsSilent)
-                            if (blockName != null) closeBlock(it, startedAt, queuedUnder)
+                            if (blockName != null) closeBlock(action, it, startedAt, queuedUnder)
                             onResult(it)
                         }
                     }
@@ -185,11 +209,17 @@ class SessionController(
      * Closes the run block (ticket 06). A stopped run gets no footer: the stop notice already
      * says the results were discarded, and a duration next to it would read as if it finished.
      */
-    private fun closeBlock(result: ExecutionResult, startedAt: Long, queuedUnder: Long) {
+    private fun closeBlock(
+        action: RunBlocks.Action,
+        result: ExecutionResult,
+        startedAt: Long,
+        queuedUnder: Long
+    ) {
         if (generation.get() != queuedUnder) return
         val elapsed = elapsedSince(startedAt)
         console.appendNotice(
-            if (result.errors.isEmpty()) RunBlocks.done(elapsed) else RunBlocks.failed(result.errors.size, elapsed)
+            if (result.errors.isEmpty()) RunBlocks.done(action, elapsed)
+            else RunBlocks.failed(action, result.errors.size, elapsed)
         )
     }
 

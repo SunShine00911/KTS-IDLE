@@ -2,6 +2,7 @@ package ktsidle.core
 
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -192,6 +193,82 @@ interface SessionContract {
         val result = session.evaluate("contractTemp")
 
         assertTrue(result.errors.isNotEmpty(), "variable should be gone after reset, got $result")
+    }
+
+    /**
+     * Ticket 13, the assertion the whole feature exists for: a document that writes a file
+     * must leave no file behind after a Check. The path is built inside the script from
+     * `java.io.tmpdir` rather than interpolated, because a Windows literal would eat the
+     * backslashes (`\\t` in `C:\\temp` is a tab) and the test would check the wrong file.
+     */
+    @Test
+    fun `contract - check reports a compile error without running anything`() {
+        val sideEffect = File(System.getProperty("java.io.tmpdir"), "ktsidle-check-side-effect.txt")
+        sideEffect.delete()
+        try {
+            val source = """
+                File(System.getProperty("java.io.tmpdir"), "ktsidle-check-side-effect.txt").writeText("x")
+                val contractBad: Int = "not an int"
+            """.trimIndent()
+
+            val errors = session.check(source, contractPath())
+
+            assertTrue(
+                errors.any { "type mismatch" in it.message.lowercase() },
+                "expected a type mismatch diagnostic, got $errors"
+            )
+            assertFalse(sideEffect.exists(), "Check ran the script: ${sideEffect.absolutePath} exists")
+        } finally {
+            sideEffect.delete()
+        }
+    }
+
+    /** Line numbers survive the injected `@file:Repository` line, just as they do for a run. */
+    @Test
+    fun `contract - check keeps the user line number and the document path`() {
+        val errors = session.check("val ok = 1\nval contractBad: Int = \"nope\"", contractPath())
+
+        val diagnostic = errors.firstOrNull { "type mismatch" in it.message.lowercase() }
+        assertNotNull(diagnostic, "expected a type mismatch diagnostic, got $errors")
+        assertEquals(2, diagnostic!!.line)
+        assertEquals(contractPath(), diagnostic.path)
+    }
+
+    /** A clean document says nothing at all: an empty list, not a success diagnostic. */
+    @Test
+    fun `contract - a sound document checks out with no diagnostics`() {
+        assertTrue(session.check("val contractFine = 1\nprintln(contractFine)", contractPath()).isEmpty())
+    }
+
+    /**
+     * Ticket 13's second constraint: Check is not a reset. Both a passing and a failing
+     * Check must leave the session's variables exactly where they were.
+     */
+    @Test
+    fun `contract - a check leaves the session alone`() {
+        session.runInContract("val contractSurvivor = 7")
+
+        assertTrue(session.check("val other = 1", contractPath()).isEmpty())
+        assertEquals("7", session.evaluate("contractSurvivor").value, "a passing check reset the session")
+
+        assertFalse(session.check("""val broken: Int = "nope"""", contractPath()).isEmpty())
+        assertEquals("7", session.evaluate("contractSurvivor").value, "a failing check reset the session")
+    }
+
+    /**
+     * The regression point for history pollution: the compiled document must not become a
+     * REPL line. If it did, this Run would meet a second copy of `contractOnce` and fail with
+     * a redefinition instead of printing 42.
+     */
+    @Test
+    fun `contract - checking a document does not change what running it means`() {
+        val source = "val contractOnce = 41\nprintln(contractOnce + 1)"
+
+        assertTrue(session.check(source, contractPath()).isEmpty())
+
+        val run = session.runInContract(source)
+        assertEquals("42", run.stdout.trim())
+        assertTrue(run.errors.isEmpty(), "the run after a check must succeed, got ${run.errors}")
     }
 
     @Test
