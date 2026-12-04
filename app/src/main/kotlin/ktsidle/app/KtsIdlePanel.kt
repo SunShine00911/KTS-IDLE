@@ -37,7 +37,8 @@ import javax.swing.SwingUtilities
  */
 class KtsIdlePanel(
     private val session: KtsSession,
-    executor: Executor = defaultRunExecutor()
+    executor: Executor = defaultRunExecutor(),
+    private val runArguments: RunArguments = RunArguments()
 ) : JPanel(BorderLayout()) {
 
     private val editor = ScriptEditor()
@@ -71,6 +72,15 @@ class KtsIdlePanel(
     var onTitleChanged: (String) -> Unit = {}
 
     val runAction: Action = action("运行脚本", KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
+    /**
+     * Ticket 08. `Ctrl+F5` rather than the ticket's `Shift+F5`: that binding is Stop and has
+     * been since ticket 02, and moving a shipped accelerator would break the one shortcut a
+     * user reaches for while a script is stuck.
+     */
+    val runWithArgumentsAction: Action = action(
+        "带参数运行…",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F5, menuShortcut)
+    ) { runWithArguments() }
     val stopAction: Action = action(
         "停止并重置会话",
         KeyStroke.getKeyStroke(KeyEvent.VK_F5, KeyEvent.SHIFT_DOWN_MASK)
@@ -201,6 +211,23 @@ class KtsIdlePanel(
         return target
     }
 
+    /**
+     * Runs the current document with arguments (ticket 08). Order matters: the document is
+     * saved first, so cancelling the save cancels the whole action instead of opening an
+     * argument dialog for a run that could not happen.
+     */
+    fun runWithArguments() {
+        documentForRun() ?: return
+        val text = argumentsPrompt(runArguments.last()) ?: return
+        runArguments.remember(text)
+        runCurrentScript(Arguments.parse(text))
+    }
+
+    /** Test seam: receives the remembered text, returns the raw input or null on cancel. */
+    internal var argumentsPrompt: (String) -> String? = { initial ->
+        ScriptDialogs.askRunArguments(this, initial)
+    }
+
     /** Kills the execution process; the variables go with it (ADR-0023). */
     fun stopRun() = controller.stop()
 
@@ -319,6 +346,7 @@ class KtsIdlePanel(
 
         val runMenu = JMenu("运行").apply {
             add(item(runAction))
+            add(item(runWithArgumentsAction))
             add(item(stopAction))
             add(item(restartAction))
             addSeparator()
@@ -363,6 +391,7 @@ class KtsIdlePanel(
     private fun setRunning(running: Boolean) {
         if (running) replHadFocus = replInput.hasFocus()
         runAction.isEnabled = !running
+        runWithArgumentsAction.isEnabled = !running
         sendToReplAction.isEnabled = !running
         resetAction.isEnabled = !running
         stopAction.isEnabled = running

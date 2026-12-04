@@ -442,4 +442,93 @@ class KtsIdlePanelTest {
 
         assertEquals(file.absolutePath, fake.lastPath)
     }
+
+    // ---- ticket 08: run with arguments --------------------------------------
+
+    private fun panelWithArgs(
+        fake: FakeSession = session(),
+        settings: Settings = MemorySettings()
+    ) = KtsIdlePanel(fake, direct, RunArguments(settings))
+
+    @Test
+    fun `run with arguments hands the parsed list to the session`() {
+        val fake = session()
+        val panel = panelWithArgs(fake)
+        withFile(panel)
+        panel.argumentsPrompt = { "\"a b\" c" }
+
+        panel.runWithArguments()
+
+        assertEquals(listOf("a b", "c"), fake.lastArgs, "quotes must protect the space, not reach the core")
+        assertEquals(listOf(panel.scriptText()), fake.scripts)
+    }
+
+    @Test
+    fun `the dialog opens with the last arguments and remembers what was typed`() {
+        val settings = MemorySettings()
+        var shown: String? = null
+
+        val first = panelWithArgs(settings = settings)
+        withFile(first)
+        first.argumentsPrompt = { initial ->
+            shown = initial
+            "a b"
+        }
+        first.runWithArguments()
+
+        assertEquals("", shown, "the first dialog has nothing to prefill")
+
+        val second = panelWithArgs(settings = settings)
+        withFile(second, name = "again.kts")
+        second.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        second.runWithArguments()
+
+        assertEquals("a b", shown, "the raw text comes back, quotes and all")
+    }
+
+    @Test
+    fun `cancelling the argument dialog runs nothing`() {
+        val fake = session()
+        val panel = panelWithArgs(fake)
+        withFile(panel)
+        panel.argumentsPrompt = { null }
+
+        panel.runWithArguments()
+
+        assertTrue(fake.scripts.isEmpty(), "cancel must not reach the core")
+    }
+
+    @Test
+    fun `the document reaches disk before the argument dialog opens`() {
+        // Otherwise the dialog could be answered for a document that never becomes runnable.
+        val file = File(dir, "dirty-args.kts").apply { writeText("val old = 0") }
+        val panel = panelWithArgs()
+        panel.loadScript(file)
+        panel.setScriptText("val fresh = 1")
+        var onDiskAtPrompt: String? = null
+
+        panel.argumentsPrompt = {
+            onDiskAtPrompt = file.readText()
+            ""
+        }
+        panel.runWithArguments()
+
+        assertEquals("val fresh = 1", onDiskAtPrompt)
+    }
+
+    @Test
+    fun `run with arguments is disabled while a run is in flight`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        withFile(panel)
+        queued.clear()
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertFalse(panel.runWithArgumentsAction.isEnabled)
+    }
 }

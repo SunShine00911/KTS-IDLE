@@ -301,6 +301,50 @@ object Acceptance {
                 }
             }
         }
+
+        // 9. Run with Arguments（S5）：参数只走握手，不进源码；改参数才重置（工单 08）
+        useScratch("""println(args.size); println(args.joinToString("|"))""")
+        var pendingArgs: String? = null
+        panel.argumentsPrompt = { pendingArgs }
+
+        // The child prints CRLF on Windows, so multi-line needles have to ignore the CR or
+        // they would never match.
+        fun expectOutput(label: String, console: String, needle: String) =
+            expect(label, console.replace("\r", ""), needle)
+
+        fun runWithArgs(text: String, label: String): String? {
+            pendingArgs = text
+            onEdt {
+                panel.runWithArgumentsAction.actionPerformed(
+                    ActionEvent(panel, ActionEvent.ACTION_PERFORMED, label)
+                )
+            }
+            return awaitConsole(label)
+        }
+
+        runWithArgs("a b", "args-two-words")?.let { console ->
+            expectOutput("two arguments reached the script", console, "2\na|b")
+        }
+
+        // Same arguments again: the process is the same process, so nothing is reset.
+        val beforeSame = awaitConsole("before the repeated run") ?: ""
+        runWithArgs("a b", "args-repeated")?.let { console ->
+            val delta = if (console.startsWith(beforeSame)) console.substring(beforeSame.length) else console
+            if ("会话已重置" in delta) {
+                problem("re-running with unchanged arguments reset the session")
+            } else {
+                out("acceptance: unchanged arguments reused the execution process")
+            }
+        }
+
+        runWithArgs("\"a b\" c", "args-quoted")?.let { console ->
+            expectOutput("a quoted argument kept its space", console, "2\na b|c")
+        }
+
+        runWithArgs("x", "args-changed")?.let { console ->
+            expect("changed arguments reset the session", console, "运行上下文已改变")
+            expectOutput("the new argument count reached the script", console, "1\nx")
+        }
     }
 
     /** Waits until the session reports it can accept work again. */
