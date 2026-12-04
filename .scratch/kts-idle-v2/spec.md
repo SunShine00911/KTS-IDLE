@@ -34,7 +34,7 @@ v2 要同时处理这两类，并留下一个能反复量的东西：**一份把
 | 2 | Shell 输入 | 底部单行 `JTextField`，历史只上/下翻，无续行 | 已覆盖（S1 绿）：多行与 `...` 续行、前缀历史、旧输入回填、8 行封顶（2026-12-04，`ReplInputTest` 13 条 + `--acceptance` 5 步） | S1 | — |
 | 3 | Shell 控制 | 只有 Reset；Reset 排在运行队列后，不能中断在跑的脚本 | 已覆盖（S2 绿）：Stop（杀+重建）、Restart、崩溃自愈（`ProcessSessionLifecycleTest` 8 条）、运行分隔线与耗时（`RunBlocks`，`SessionControllerTest` 6 条，2026-12-05）；孤儿进程回收待 12 | S2 | ADR-0023 |
 | 4 | 编辑效率 | 高亮、行号、回车缩进、Tab/Shift+Tab | 已覆盖（S4 绿）：非模态查找条（全部匹配高亮 + `1/2` 计数）、单次/全部替换（整体一次撤销）、区分大小写与整词、Ctrl+G 转到行、Ctrl+/ 整块注释、选区 Tab/Shift+Tab、保存去尾空格可关（2026-12-05，`SearchTest` 6 条 + `LineEditsTest` 9 条 + `KtsIdlePanelTest` 9 条 + `--acceptance` 4 步）；不跟 Find in Files、补全 | S4 | — |
-| 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 部分覆盖（S5 部分绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 11 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 步，2026-12-05）；**Check 仍未交付（工单 13 待开）**；不承诺 cwd | S5 | ADR-0024 |
+| 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 11 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 步）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）；不承诺 cwd | S5 | ADR-0024 |
 | 6 | 错误与调试 | 编译错误有行列文本；运行异常只有消息，无类型、无帧、无跳转 | 已覆盖（S3 绿）：异常类型 + 过滤后的栈帧 + `file:line`/`行 L, 列 C` 点击跳转 + 编辑器逐行高亮（2026-12-04，`SessionContract` 3 条 + `DiagnosticTextTest` 7 条 + `ScriptEditorTest` 8 条 + `--acceptance` 7 步）；不跟 Debugger | S3 | ADR-0023（协议 v2 带 `frames`/`path`/`severity`） |
 | 7 | 文件工作流 | `writeText` 直写；无外部修改检测；无 Save Copy As | 已覆盖（S6 绿）：`(mtime,size)` 外部修改检测（切标签 + 窗口获焦）、临时文件 + 原子改名、失败弹窗不吞、Save Copy As 不改绑定、Recent Files 10 条（2026-12-05，`ScriptFilesTest` 7 条 + `RecentFilesTest` 5 条 + `KtsIdlePanelTest` 8 条） | S6 | — |
 | 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 部分覆盖：Ln/Col、Ctrl+滚轮字号、右键菜单、Help → Kotlin Docs；不跟主题/键位配置 | S8 | — |
@@ -154,7 +154,7 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 | [10 文件安全：外部修改、原子保存与最近文件](./issues/10-file-safety.md) | S6 | 09 |
 
 - 11（状态栏/缩放/右键/Help）不依赖任何未决项，随时可插。
-- 13 是 S5 的空洞：Check 只编译不执行，但没有工单交付它，执行核心也没有「只编译」入口。它需要协议 v4，且 Kotlin 编译器能否「只编译不初始化」本身要先探针（见该工单 Notes）。
+- 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。
 - 建议顺序：07 先合（08 与 09 都依赖它），09 之后 10；05、06 与 11 随时可动。
 - 术语用 `GLOSSARY.md`：本规格新增「执行进程」与「重启」，Reset 与 Restart 不再混用。
 - 矩阵的每一行在合入时必须同时更新判定与测试名，否则视为未完成。
