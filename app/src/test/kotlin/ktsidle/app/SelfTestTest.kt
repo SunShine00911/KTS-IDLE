@@ -30,7 +30,7 @@ class SelfTestTest {
         val lines = mutableListOf<String>()
         val broken = FakeSession(
             scriptResult = ExecutionResult(
-                "", "", errors = listOf(ScriptDiagnostic("Unresolved reference: nope", 1, 7))
+                "", "", errors = listOf(ScriptDiagnostic("Unresolved reference: nope", line = 1, column = 7))
             )
         )
 

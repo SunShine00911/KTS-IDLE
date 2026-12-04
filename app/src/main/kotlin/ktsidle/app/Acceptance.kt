@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.core.DependencyCache
 import ktsidle.core.KtsSession
+import ktsidle.core.SessionState
 import java.awt.Robot
 import java.awt.event.ActionEvent
 import java.io.File
@@ -110,6 +111,18 @@ object Acceptance {
             return onEdt { panel.consoleText() }
         }
 
+        /**
+         * ADR-0024 refuses to run an unsaved document, so the later steps write their source
+         * into one scratch file and keep reusing its path: the run context stays the same and
+         * the execution process is not respawned between steps.
+         */
+        val scratch = Files.createTempFile("ktsidle-acceptance", ".kts").toFile()
+
+        fun useScratch(source: String) {
+            scratch.writeText(source)
+            onEdt { panel.loadScript(scratch) }
+        }
+
         fun runAction(label: String) {
             onEdt {
                 panel.runAction.actionPerformed(
@@ -184,6 +197,120 @@ object Acceptance {
         } else {
             problem("$coordinate was rewritten on the second run, so it was not served from the cache")
         }
+
+        // 6. 停止：死循环也停得下来，停完还能继续用（S2, ADR-0023）
+        useScratch("while (true) {}")
+        runAction("acceptance-endless")
+        Thread.sleep(2_000) // let the child enter the loop; it cannot answer any more
+        if (onEdt { panel.stopAction.isEnabled }) {
+            out("acceptance: Stop stayed clickable while the script was stuck")
+        } else {
+            problem("Stop was disabled while a script was in flight")
+        }
+
+        onEdt { panel.stopAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "acceptance-stop")) }
+        val readyAgain = awaitState(panel, 20_000)
+        if (readyAgain) out("acceptance: stopped and ready again") else problem("the session never became ready after Stop")
+
+        awaitConsole("after stop")?.let {
+            expect("Stop told the user the variables were discarded", it, "变量已清空")
+        }
+
+        useScratch("""println("runs after stop")""")
+        runAction("acceptance-after-stop")
+        awaitConsole("run after stop")?.let {
+            expect("the session still runs after a stop", it, "runs after stop")
+        }
+
+        // 7. Shell 多行（S1）：未写完的声明进入续行，补完后作为一次求值执行
+        onEdt { panel.replInputArea().setInput("fun acceptanceSquare(n: Int) =") }
+        onEdt { panel.replInputArea().pressEnter() }
+        awaitConsole("incomplete declaration")?.let { console ->
+            expect("the shell echoed the unfinished declaration", console, ">>> fun acceptanceSquare(n: Int) =")
+            if (onEdt { panel.replInputArea().promptText() } == "...") {
+                out("acceptance: the shell asked for more input instead of failing")
+            } else {
+                problem("the shell did not switch to the continuation prompt")
+            }
+        }
+
+        onEdt {
+            val input = panel.replInputArea()
+            input.setInput(input.inputText() + "\n    n * n")
+            input.pressEnter()
+        }
+        awaitConsole("completed declaration")?.let { console ->
+            expect("the continuation line was echoed", console, "...     n * n")
+            if (onEdt { panel.replInputArea().promptText() } == ">>>") {
+                out("acceptance: the shell is back to a fresh line")
+            } else {
+                problem("the shell stayed in continuation after a complete declaration")
+            }
+        }
+
+        onEdt { panel.submitRepl("acceptanceSquare(7)") }
+        awaitConsole("call the continued declaration")?.let { console ->
+            expect("the continued declaration is callable", console, "=> 49")
+        }
+
+        // 8. 错误跳到代码（S3）：异常给出类型与帧，点帧/点诊断回到编辑器
+        useScratch("""fun acceptanceBoom(): Int { throw IllegalStateException("kaboom") }; acceptanceBoom()""")
+        runAction("acceptance-runtime-error")
+        awaitConsole("runtime error")?.let { console ->
+            expect("the console named the exception type", console, "IllegalStateException: kaboom")
+            when {
+                "kotlin.script." in console -> problem("compiler frames leaked into the console")
+                "  at " in console -> out("acceptance: the console listed a filtered stack frame")
+                else -> problem("the console listed no stack frame")
+            }
+
+            val frame = console.indexOf(".main.kts:")
+            if (frame < 0) {
+                problem("the console has no file:line fragment to click")
+            } else {
+                onEdt { panel.consoleView().clickAt(frame) }
+                val line = onEdt { panel.editorView().selectionLine() }
+                if (line == 1) {
+                    out("acceptance: clicking the frame revealed the failing line")
+                } else {
+                    problem("clicking the frame revealed line $line instead of 1")
+                }
+            }
+        }
+
+        // 8b. 编译错误：编辑器高亮出错行，控制台的位置可点（S3）
+        useScratch("""val acceptanceBad: Int = "s"""")
+        runAction("acceptance-compile-error")
+        awaitConsole("compile error")?.let { console ->
+            expect("the console reported the compile error with a position", console, "行 1, 列")
+            if (onEdt { panel.editorView().errorRanges() }.isEmpty()) {
+                problem("the editor did not mark the failing line")
+            } else {
+                out("acceptance: the editor marked the failing line")
+            }
+
+            val position = console.indexOf("行 1, 列")
+            if (position < 0) {
+                problem("the compile diagnostic has no clickable position")
+            } else {
+                onEdt { panel.consoleView().clickAt(position) }
+                if (onEdt { panel.editorView().selectionLine() } == 1) {
+                    out("acceptance: clicking the diagnostic revealed its line")
+                } else {
+                    problem("clicking the compile diagnostic did not reveal line 1")
+                }
+            }
+        }
+    }
+
+    /** Waits until the session reports it can accept work again. */
+    private fun awaitState(panel: KtsIdlePanel, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (onEdt { panel.sessionState() } == SessionState.Ready) return true
+            Thread.sleep(25)
+        }
+        return false
     }
 
     /** Identity of a cached file: same path, same size, same modification time. */
@@ -202,6 +329,11 @@ object Acceptance {
         if (frame == null) return
         try {
             target.parentFile?.mkdirs()
+            // Robot captures whatever is on screen, so the window has to be on top of it.
+            onEdt {
+                frame.toFront()
+                frame.requestFocus()
+            }
             Thread.sleep(800) // give Swing time to paint the console before capturing
             val bounds = onEdt { frame.bounds }
             val image = Robot().createScreenCapture(bounds)

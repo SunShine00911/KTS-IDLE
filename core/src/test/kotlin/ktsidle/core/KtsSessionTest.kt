@@ -3,15 +3,24 @@ package ktsidle.core
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /** Tests at the agreed seam: the public session interface, never compiler internals (ADR-0011). */
 class KtsSessionTest {
 
     private val session: KtsSession = DefaultKtsSession()
 
+    /**
+     * ADR-0024: the core refuses to run a document with no path — an unsaved document has no
+     * `__FILE__`. Tests are documents without a window, so they hand every run a stable path.
+     */
+    private val scriptPath = File("build/tmp/ktsidle-test/main.kts").absolutePath
+
+    private fun KtsSession.runScript(source: String) = executeScript(source, scriptPath)
+
     @Test
     fun `script with println returns its output`() {
-        val result = session.executeScript("""println("hello from kts")""")
+        val result = session.runScript("""println("hello from kts")""")
 
         assertEquals("hello from kts", result.stdout.trim())
         assertEquals("", result.stderr.trim())
@@ -20,14 +29,14 @@ class KtsSessionTest {
 
     @Test
     fun `runtime exception is returned as diagnostic`() {
-        val result = session.executeScript("throw IllegalStateException(\"boom\")")
+        val result = session.runScript("throw IllegalStateException(\"boom\")")
 
         assertTrue(result.errors.any { "boom" in it.message }, "expected a diagnostic describing the failure")
     }
 
     @Test
     fun `compile error is returned as diagnostic`() {
-        val result = session.executeScript("""val x: Int = "not an int"""")
+        val result = session.runScript("""val x: Int = "not an int"""")
 
         assertTrue(result.errors.any { "type mismatch" in it.message.lowercase() }, "expected a type mismatch diagnostic")
     }
@@ -41,7 +50,7 @@ class KtsSessionTest {
             println(StringUtils.reverse("KTS-IDLE"))
         """.trimIndent()
 
-        val result = session.executeScript(source)
+        val result = session.runScript(source)
 
         assertEquals("ELDI-STK", result.stdout.trim())
         assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
@@ -51,7 +60,7 @@ class KtsSessionTest {
     fun `diagnostic line numbers map back to user source after repository injection`() {
         // One line is injected before user source; a compile error on user line 1 must
         // still report line 1, not line 2.
-        val result = session.executeScript("""val x: Int = "not an int"""")
+        val result = session.runScript("""val x: Int = "not an int"""")
 
         val diagnostic = result.errors.first { "type mismatch" in it.message.lowercase() }
         assertEquals(1, diagnostic.line, "compile error should point at user line 1")
@@ -68,7 +77,7 @@ class KtsSessionTest {
             val bad: Int = "wrong"
         """.trimIndent()
 
-        val result = session.executeScript(source)
+        val result = session.runScript(source)
 
         val diagnostic = result.errors.first { "type mismatch" in it.message.lowercase() }
         assertEquals(3, diagnostic.line, "user-declared repo means no injected line; error should be on line 3")
@@ -76,7 +85,7 @@ class KtsSessionTest {
 
     @Test
     fun `compile diagnostics drop the severity prefix`() {
-        val result = DefaultKtsSession().executeScript("missingName + 1")
+        val result = DefaultKtsSession().runScript("missingName + 1")
 
         assertTrue(result.errors.isNotEmpty(), "expected a diagnostic")
         assertTrue(result.errors.any { "Unresolved" in it.message }, "got ${result.errors}")
@@ -90,7 +99,7 @@ class KtsSessionTest {
     fun `evaluate returns the value and its type`() {
         val result = session.evaluate("2 + 3")
 
-        assertEquals(5, result.value)
+        assertEquals("5", result.value)
         assertEquals("kotlin.Int", result.valueType)
         assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
     }
@@ -100,28 +109,28 @@ class KtsSessionTest {
         val result = session.evaluate("""println("from repl"); 7""")
 
         assertEquals("from repl", result.stdout.trim())
-        assertEquals(7, result.value)
+        assertEquals("7", result.value)
     }
 
     @Test
     fun `script variables remain visible to later evaluations`() {
-        val script = session.executeScript("val answer = 42")
+        val script = session.runScript("val answer = 42")
         assertTrue(script.errors.isEmpty(), "script failed: ${script.errors}")
 
-        assertEquals(43, session.evaluate("answer + 1").value)
+        assertEquals("43", session.evaluate("answer + 1").value)
     }
 
     @Test
     fun `consecutive evaluations share session state`() {
         session.evaluate("val counter = 1")
 
-        assertEquals(2, session.evaluate("counter + 1").value)
-        assertEquals(3, session.evaluate("counter + 2").value)
+        assertEquals("2", session.evaluate("counter + 1").value)
+        assertEquals("3", session.evaluate("counter + 2").value)
     }
 
     @Test
     fun `reset clears variables but leaves dependencies usable again`() {
-        session.executeScript(
+        session.runScript(
             """
             @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
             import org.apache.commons.lang3.StringUtils
@@ -140,7 +149,7 @@ class KtsSessionTest {
 
         // Observable proof through the seam that the on-disk cache survived reset:
         // point at a nonexistent repository, so a fresh download cannot succeed.
-        val reloaded = session.executeScript(
+        val reloaded = session.runScript(
             """
             @file:Repository("file:///D:/kts-idle-does-not-exist")
             @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
@@ -154,7 +163,7 @@ class KtsSessionTest {
 
     @Test
     fun `top level import works in real kts script`() {
-        val result = session.executeScript(
+        val result = session.runScript(
             """
             import java.time.LocalDate
             println(LocalDate.of(2026, 12, 1).year)

@@ -1,0 +1,221 @@
+package ktsidle.core
+
+import java.io.File
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * The behaviour every [KtsSession] must show, regardless of where it runs (ADR-0023).
+ *
+ * Both implementations are expected to pass this set: the in-process one (kept as a test
+ * double) and the execution process. When they diverge, one of them is lying; when a
+ * Kotlin upgrade changes REPL behaviour, this is where it should surface first.
+ */
+interface SessionContract {
+
+    val session: KtsSession
+
+    /** One stable document for every run in this suite; `__FILE__` tests read it back. */
+    private fun contractPath(): String =
+        File(System.getProperty("java.io.tmpdir"), "ktsidle-contract.kts").absolutePath
+
+    private fun otherDocumentPath(): String =
+        File(System.getProperty("java.io.tmpdir"), "ktsidle-contract-other.kts").absolutePath
+
+    private fun KtsSession.runInContract(
+        source: String,
+        args: List<String> = emptyList()
+    ): ExecutionResult = executeScript(source, contractPath(), args)
+
+    @Test
+    fun `contract - script output is returned`() {
+        val result = session.runInContract("""println("hello from the contract")""")
+
+        assertEquals("hello from the contract", result.stdout.trim())
+        assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
+    }
+
+    @Test
+    fun `contract - runtime exception becomes a diagnostic`() {
+        val result = session.runInContract("""throw IllegalStateException("contract boom")""")
+
+        assertTrue(
+            result.errors.any { "contract boom" in it.message },
+            "expected a diagnostic describing the failure, got ${result.errors}"
+        )
+    }
+
+    @Test
+    fun `contract - compile error keeps the user line number`() {
+        val result = session.runInContract("""val x: Int = "not an int"""")
+
+        val diagnostic = result.errors.firstOrNull { "type mismatch" in it.message.lowercase() }
+        assertNotNull(diagnostic, "expected a type mismatch diagnostic, got ${result.errors}")
+        assertEquals(1, diagnostic!!.line)
+    }
+
+    /**
+     * Ticket 04: the console's first line is the exception type, and the frames underneath it
+     * must be the ones a user can act on. Compiler plumbing (`kotlin.script.*` and friends) is
+     * the core's problem, not the reader's, so it is dropped here rather than in the UI.
+     */
+    @Test
+    fun `contract - a runtime failure names its type and keeps only actionable frames`() {
+        val result = session.runInContract(
+            """fun contractKaboom(): Int { throw IllegalStateException("contract kaboom") }; contractKaboom()"""
+        )
+
+        val diagnostic = result.errors.single()
+        assertEquals("IllegalStateException: contract kaboom", diagnostic.message)
+        assertTrue(diagnostic.frames.any { it.isUserCode && it.line == 1 }, "no user frame: ${diagnostic.frames}")
+        assertTrue(
+            diagnostic.frames.none {
+                it.className.startsWith("kotlin.") ||
+                    it.className.startsWith("java.") ||
+                    it.className.startsWith("ktsidle.")
+            },
+            "internal frames leaked: ${diagnostic.frames}"
+        )
+    }
+
+    /** A failure thrown deep inside the JDK still has to point at the line that called it. */
+    @Test
+    fun `contract - a library failure still points at the calling line`() {
+        val result = session.runInContract("listOf(1).get(3)")
+
+        val diagnostic = result.errors.single()
+        assertTrue("IndexOutOfBoundsException" in diagnostic.message, diagnostic.message)
+        assertTrue(diagnostic.frames.any { it.isUserCode && it.line == 1 }, "no user frame: ${diagnostic.frames}")
+    }
+
+    /** Carried across the process boundary by the protocol (ADR-0023); the UI jumps by it. */
+    @Test
+    fun `contract - diagnostics remember which document ran`() {
+        val result = session.executeScript("""val x: Int = "nope"""", path = "/tmp/contract.kts")
+
+        assertEquals("/tmp/contract.kts", result.errors.first().path)
+    }
+
+    /**
+     * Ticket 07: `__FILE__` names the document that ran, not a placeholder. This is the
+     * regression point for S5 — relative-path reads depend on it.
+     */
+    @Test
+    fun `contract - file is the document that ran`() {
+        val result = session.runInContract("println(__FILE__)")
+
+        assertEquals(contractPath(), result.stdout.trim())
+    }
+
+    /** Ticket 07: arguments reach the script; the default is an empty array, not null. */
+    @Test
+    fun `contract - args reach the script`() {
+        val none = session.runInContract("println(args.size)")
+        assertEquals("0", none.stdout.trim())
+
+        val two = session.runInContract(
+            """println(args.size); println(args.joinToString("|"))""",
+            listOf("a", "b")
+        )
+        assertEquals(listOf("2", "a|b"), two.stdout.trim().lines())
+    }
+
+    /**
+     * Ticket 07: an unsaved document has no context. The core refuses instead of inventing
+     * a path — a made-up `__FILE__` silently points relative reads at the wrong directory.
+     */
+    @Test
+    fun `contract - running without a document is refused`() {
+        assertThrows(MissingRunContextException::class.java) {
+            session.executeScript("println(1)")
+        }
+    }
+
+    /** Ticket 07: a different document replaces the context, and the variables go with it. */
+    @Test
+    fun `contract - a different document resets the session`() {
+        session.runInContract("val contractCtx = 1")
+
+        session.executeScript("val otherDocument = 2", otherDocumentPath())
+
+        assertTrue(
+            session.evaluate("contractCtx").errors.isNotEmpty(),
+            "variables from the previous document must be gone"
+        )
+    }
+
+    /** The common path: same document, new source. Nothing may be reset. */
+    @Test
+    fun `contract - the same document keeps the session`() {
+        session.runInContract("val contractKeep = 1")
+        session.runInContract("val contractMore = 2")
+
+        assertEquals("3", session.evaluate("contractKeep + contractMore").value)
+    }
+
+    /** Different arguments are a different context too (ADR-0024). */
+    @Test
+    fun `contract - different arguments reset the session`() {
+        session.runInContract("val contractArgs = 1", listOf("first"))
+
+        session.runInContract("val next = 2", listOf("second"))
+
+        assertTrue(
+            session.evaluate("contractArgs").errors.isNotEmpty(),
+            "changing arguments must discard the session"
+        )
+    }
+
+    @Test
+    fun `contract - value and type are reported`() {
+        val result = session.evaluate("2 + 3")
+
+        assertEquals("5", result.value)
+        assertEquals("kotlin.Int", result.valueType)
+    }
+
+    @Test
+    fun `contract - state persists between requests`() {
+        session.runInContract("val contractAnswer = 42")
+
+        assertEquals("43", session.evaluate("contractAnswer + 1").value)
+    }
+
+    @Test
+    fun `contract - reset clears state`() {
+        session.runInContract("val contractTemp = 1")
+        session.reset()
+
+        val result = session.evaluate("contractTemp")
+
+        assertTrue(result.errors.isNotEmpty(), "variable should be gone after reset, got $result")
+    }
+
+    @Test
+    fun `contract - large output is not truncated`() {
+        val result = session.runInContract("""println("x".repeat(2 * 1024 * 1024))""")
+
+        assertEquals(2 * 1024 * 1024, result.stdout.trim().length)
+    }
+
+    /**
+     * Ticket 03 hangs on this: the Shell decides to continue a line purely from this flag.
+     * If the core ever reported an unfinished declaration as a compile error instead, the
+     * input would turn into `...` for something the compiler will never accept more of.
+     */
+    @Test
+    fun `contract - an unfinished declaration is incomplete, not broken`() {
+        val partial = session.evaluate("fun contractSquare(n: Int) =")
+
+        assertTrue(partial.incomplete, "expected incomplete, got $partial")
+        assertTrue(partial.errors.isEmpty() || partial.incomplete, "incomplete must not be reported as a failure")
+
+        val rest = session.evaluate("fun contractSquare(n: Int) =\n    n * n")
+
+        assertTrue(!rest.incomplete, "the completed declaration should compile, got $rest")
+        assertEquals("49", session.evaluate("contractSquare(7)").value)
+    }
+}

@@ -5,14 +5,23 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.nio.file.Files
 
 /** Ticket 03: @file:DependsOn resolution, cache reuse and failure diagnostics at the :core seam. */
 class DependencyResolutionTest {
 
+    /**
+     * ADR-0024: the core refuses to run a document with no path — an unsaved document has no
+     * `__FILE__`. These tests only need a stable one so every run shares an engine context.
+     */
+    private val scriptPath = File("build/tmp/ktsidle-test/dependency.kts").absolutePath
+
+    private fun KtsSession.runScript(source: String) = executeScript(source, scriptPath)
+
     @Test
     fun `valid coordinate lets the script use library types`() {
-        val result = DefaultKtsSession().executeScript(
+        val result = DefaultKtsSession().runScript(
             """
             @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
             import org.apache.commons.lang3.StringUtils
@@ -33,14 +42,14 @@ class DependencyResolutionTest {
             println(StringUtils.reverse("IDLE"))
         """.trimIndent()
 
-        val first = DefaultKtsSession().executeScript(source)
+        val first = DefaultKtsSession().runScript(source)
         assertTrue(first.errors.isEmpty(), "first resolution failed: ${first.errors}")
 
         val cachedJar = DependencyCache.local().artifact(coordinate)
         assertNotNull(cachedJar, "first resolution should populate the local cache")
         val downloadedAt = Files.getLastModifiedTime(cachedJar)
 
-        val second = DefaultKtsSession().executeScript(source)
+        val second = DefaultKtsSession().runScript(source)
 
         assertEquals("ELDI", second.stdout.trim())
         assertTrue(second.errors.isEmpty(), "cached dependency should still resolve, got ${second.errors}")
@@ -55,7 +64,7 @@ class DependencyResolutionTest {
     fun `reset keeps cached artifacts on disk`() {
         val coordinate = "org.apache.commons:commons-lang3:3.14.0"
         val session = DefaultKtsSession()
-        session.executeScript(
+        session.runScript(
             """
             @file:DependsOn("$coordinate")
             import org.apache.commons.lang3.StringUtils
@@ -70,7 +79,7 @@ class DependencyResolutionTest {
             DependencyCache.local().artifact(coordinate),
             "Reset must clear in-memory state without deleting the dependency cache"
         )
-        val afterReset = DefaultKtsSession().executeScript(
+        val afterReset = DefaultKtsSession().runScript(
             """
             @file:DependsOn("$coordinate")
             import org.apache.commons.lang3.StringUtils
@@ -83,7 +92,7 @@ class DependencyResolutionTest {
 
     @Test
     fun `malformed coordinate is reported with an actionable diagnostic`() {
-        val result = DefaultKtsSession().executeScript("""@file:DependsOn("no-colons")""")
+        val result = DefaultKtsSession().runScript("""@file:DependsOn("no-colons")""")
 
         assertTrue(
             result.errors.any { "no-colons" in it.message && "group:artifact:version" in it.message },
@@ -93,7 +102,7 @@ class DependencyResolutionTest {
 
     @Test
     fun `annotation text inside a string literal is not treated as a dependency`() {
-        val result = DefaultKtsSession().executeScript(
+        val result = DefaultKtsSession().runScript(
             """println("@file:DependsOn(\"no-colons\")")"""
         )
 
@@ -103,7 +112,7 @@ class DependencyResolutionTest {
 
     @Test
     fun `multi-line string literal containing annotation text is not validated`() {
-        val result = DefaultKtsSession().executeScript(
+        val result = DefaultKtsSession().runScript(
             """
             val text = ""${'"'}
             @file:DependsOn("no-colons")
@@ -122,7 +131,7 @@ class DependencyResolutionTest {
 
         assertNull(DependencyCache.local().artifact(traversal), "cache lookup must not escape its root")
 
-        val result = DefaultKtsSession().executeScript("""@file:DependsOn("$traversal")""")
+        val result = DefaultKtsSession().runScript("""@file:DependsOn("$traversal")""")
         assertTrue(
             result.errors.any { "group:artifact:version" in it.message },
             "path separators must be rejected as a malformed coordinate, got ${result.errors}"
@@ -138,7 +147,7 @@ class DependencyResolutionTest {
             "cache lookup must not silently drop a classifier segment"
         )
 
-        val result = DefaultKtsSession().executeScript("""@file:DependsOn("$classifierCoordinate")""")
+        val result = DefaultKtsSession().runScript("""@file:DependsOn("$classifierCoordinate")""")
         assertTrue(
             result.errors.any { "group:artifact:version" in it.message },
             "v1 only accepts group:artifact:version, got ${result.errors}"
@@ -147,7 +156,7 @@ class DependencyResolutionTest {
 
     @Test
     fun `unresolvable coordinate in an unreachable repository is reported without crashing`() {
-        val result = DefaultKtsSession().executeScript(
+        val result = DefaultKtsSession().runScript(
             """
             @file:Repository("file:///D:/kts-idle-missing-repo")
             @file:DependsOn("org.apache.commons:commons-math3:999.0.0")

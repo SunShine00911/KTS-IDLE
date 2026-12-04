@@ -2,11 +2,16 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.ScriptDiagnostic
+import ktsidle.core.ScriptFrame
+import ktsidle.core.SessionEvent
+import ktsidle.core.SessionState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.awt.event.ActionEvent
 import java.io.File
 import java.util.concurrent.Executor
 import javax.swing.SwingUtilities
@@ -27,6 +32,17 @@ class KtsIdlePanelTest {
     )
 
     private val direct = Executor { it.run() }
+
+    /**
+     * ADR-0024 refuses to run a document that has no file — pressing Run on an untitled
+     * document raises Save As, which blocks the event thread. Tests give the editor a file
+     * first, holding whatever text they have already typed.
+     */
+    private fun withFile(panel: KtsIdlePanel, name: String = "run.kts") {
+        val file = File(dir, name)
+        file.writeText(panel.scriptText())
+        onEdt { panel.loadScript(file) }
+    }
 
     private fun drainEdt() = SwingUtilities.invokeAndWait {}
 
@@ -89,6 +105,7 @@ class KtsIdlePanelTest {
         val fake = session(stdout = "ok\n")
         val panel = KtsIdlePanel(fake, direct)
         panel.setScriptText("println(\"ok\")")
+        withFile(panel)
 
         panel.runCurrentScript()
         drainEdt()
@@ -102,6 +119,7 @@ class KtsIdlePanelTest {
         val fake = session(stdout = "ok\n")
         val panel = KtsIdlePanel(fake, direct)
         panel.setScriptText("val greeting = \"hi\"")
+        withFile(panel)
         panel.runCurrentScript()
         drainEdt()
 
@@ -118,6 +136,7 @@ class KtsIdlePanelTest {
     fun `reset clears the shared session but keeps the console history`() {
         val fake = session(stdout = "ok\n")
         val panel = KtsIdlePanel(fake, direct)
+        withFile(panel)
         panel.runCurrentScript()
         drainEdt()
 
@@ -135,6 +154,8 @@ class KtsIdlePanelTest {
         val fake = session()
         val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) })
         panel.setScriptText("1")
+        withFile(panel)
+        queued.clear() // the warm-up queued by loadScript is not what this test is about
         panel.runCurrentScript()
 
         assertFalse(panel.submitRepl("2"))
@@ -147,6 +168,22 @@ class KtsIdlePanelTest {
         assertTrue(panel.submitRepl("2"))
         queued.removeFirst().run()
         assertEquals(listOf("2"), fake.expressions)
+    }
+
+    @Test
+    fun `running a dirty document writes it to disk first`() {
+        // ADR-0024: `__FILE__` and relative reads point at the file, so a run that used the
+        // editor buffer instead would execute something nobody else can see.
+        val file = File(dir, "dirty.kts").apply { writeText("val old = 0") }
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        panel.loadScript(file)
+        panel.setScriptText("val fresh = 1")
+
+        panel.runCurrentScript()
+
+        assertEquals("val fresh = 1", file.readText(), "the document must reach disk before it runs")
+        assertEquals(listOf("val fresh = 1"), fake.scripts)
     }
 
     @Test
@@ -176,5 +213,233 @@ class KtsIdlePanelTest {
         assertEquals("", panel.scriptText())
         assertEquals("未命名 — KTS IDLE", panel.documentTitle())
         assertTrue(panel.consoleText().contains("ok"))
+    }
+
+    // ---- ticket 02: Stop / Restart ------------------------------------------
+
+    @Test
+    fun `stop stays clickable while a run is in flight`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        withFile(panel)
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertTrue(panel.stopAction.isEnabled, "Stop must be the one control that stays live")
+        assertFalse(panel.runAction.isEnabled)
+        assertFalse(panel.resetAction.isEnabled)
+    }
+
+    @Test
+    fun `stop stays clickable while a queued run waits for a fresh process`() {
+        val queued = ArrayDeque<Runnable>()
+        val fake = session()
+        val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) })
+        val script = File(dir, "endless.kts").apply { writeText("while (true) {}") }
+        onEdt { panel.loadScript(script) }
+
+        panel.runCurrentScript()
+        // ADR-0024: a changed run context retires the child, so the queued script spends a
+        // while in Restarting. That window is exactly when a user wants to cancel.
+        fake.emit(SessionEvent.StateChanged(SessionState.Restarting))
+        drainEdt()
+
+        assertTrue(panel.stopAction.isEnabled, "a script queued behind a process rebuild can still be cancelled")
+    }
+
+    @Test
+    fun `a bare restart has nothing to cancel`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+
+        onEdt { panel.restartAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "restart")) }
+        fake.emit(SessionEvent.StateChanged(SessionState.Restarting))
+        drainEdt()
+
+        assertFalse(panel.stopAction.isEnabled, "a restart with nothing queued cannot be stopped")
+    }
+
+    @Test
+    fun `stop is disabled when nothing runs`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        drainEdt()
+
+        assertFalse(panel.stopAction.isEnabled)
+    }
+
+    @Test
+    fun `stopping tells the user the variables were discarded`() {
+        val fake = session(stdout = "ok\n")
+        val panel = KtsIdlePanel(fake, direct)
+        panel.setScriptText("1")
+        withFile(panel)
+        panel.runCurrentScript()
+
+        onEdt { panel.stopAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "stop")) }
+        drainEdt()
+
+        assertEquals(1, fake.stops)
+        assertTrue(panel.consoleText().contains("变量已清空"), panel.consoleText())
+    }
+
+    @Test
+    fun `restart is a separate entry point from reset`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+
+        onEdt { panel.restartAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "restart")) }
+
+        assertEquals(1, fake.stops)
+        assertEquals(0, fake.resets)
+    }
+
+    @Test
+    fun `status bar follows the session state`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+
+        fake.emit(SessionEvent.StateChanged(SessionState.Restarting))
+        drainEdt()
+        assertTrue("重启" in panel.statusText(), panel.statusText())
+
+        fake.emit(SessionEvent.StateChanged(SessionState.Unavailable("端口被占用")))
+        drainEdt()
+        assertTrue("端口被占用" in panel.statusText(), panel.statusText())
+
+        fake.emit(SessionEvent.StateChanged(SessionState.Ready))
+        drainEdt()
+        assertEquals("就绪", panel.statusText())
+    }
+
+    private fun onEdt(block: () -> Unit) {
+        if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeAndWait(block)
+    }
+
+    // ---- ticket 03: multiline shell -----------------------------------------
+
+    @Test
+    fun `an incomplete submission continues instead of failing`() {
+        val fake = FakeSession(evaluation = { text ->
+            if (text.trimEnd().endsWith("=")) ExecutionResult("", "", incomplete = true)
+            else ExecutionResult("", "", value = "42", valueType = "kotlin.Int")
+        })
+        val panel = KtsIdlePanel(fake, direct)
+        val input = panel.replInputArea()
+
+        input.setInput("fun f() =")
+        input.pressEnter()
+        drainEdt()
+
+        assertEquals("...", input.promptText())
+        assertEquals("fun f() =", input.inputText(), "the incomplete fragment must stay on the line")
+        assertFalse(panel.consoleText().contains("错误"), panel.consoleText())
+
+        input.setInput("fun f() =\n42")
+        input.pressEnter()
+        drainEdt()
+
+        assertEquals(">>>", input.promptText())
+        assertEquals("", input.inputText())
+        assertEquals(listOf("fun f() =", "fun f() =\n42"), fake.expressions)
+        assertTrue(panel.consoleText().contains("... 42"), panel.consoleText())
+        assertTrue(panel.consoleText().contains("=> 42"), panel.consoleText())
+    }
+
+    @Test
+    fun `a multi-line block is evaluated exactly once`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        val block = "val a = 1\nval b = 2\nprintln(a + b)"
+
+        panel.replInputArea().setInput(block)
+        panel.replInputArea().pressEnter()
+        drainEdt()
+
+        assertEquals(listOf(block), fake.expressions)
+    }
+
+    @Test
+    fun `clicking an earlier shell line loads it without running it`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        panel.submitRepl("1 + 1")
+        drainEdt()
+        val before = panel.consoleText()
+
+        onEdt { panel.consoleView().clickAt(before.indexOf("1 + 1")) }
+        drainEdt()
+
+        assertEquals("1 + 1", panel.replInputArea().inputText())
+        assertEquals(before, panel.consoleText(), "a click must not add output")
+        assertEquals(listOf("1 + 1"), fake.expressions, "a click must not evaluate again")
+    }
+
+    // ---- ticket 04: diagnostics, frames and jumps ---------------------------
+
+    private fun failing() = ScriptDiagnostic(
+        message = "IllegalStateException: kaboom",
+        line = 2,
+        frames = listOf(ScriptFrame("Line_0_main", "boom", "Line_0.main.kts", 2, isUserCode = true))
+    )
+
+    @Test
+    fun `a failing run paints its diagnostics onto the editor`() {
+        val panel = KtsIdlePanel(FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(failing()))), direct)
+        panel.setScriptText("val a = 1\nboom()\n")
+        withFile(panel)
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertTrue(panel.consoleText().contains("IllegalStateException: kaboom"), panel.consoleText())
+        assertTrue(panel.editorView().errorRanges().isNotEmpty(), "the failing line should be marked")
+    }
+
+    @Test
+    fun `clicking a console frame reveals that line in the editor`() {
+        val panel = KtsIdlePanel(FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(failing()))), direct)
+        panel.setScriptText("val a = 1\nboom()\n")
+        withFile(panel)
+        panel.runCurrentScript()
+        drainEdt()
+        val console = panel.consoleText()
+
+        onEdt { panel.consoleView().clickAt(console.indexOf("Line_0.main.kts:2")) }
+
+        assertEquals(2, panel.editorView().selectionLine())
+        assertEquals("boom()", panel.editorView().selectedText())
+        assertEquals(console, panel.consoleText(), "a jump must not print anything")
+    }
+
+    @Test
+    fun `a frame from another document is ignored instead of jumping to the wrong line`() {
+        val elsewhere = ScriptDiagnostic(
+            message = "boom",
+            frames = listOf(ScriptFrame("Line_2_main", "boom", "Line_2.main.kts", 7, isUserCode = true))
+        ).copy(path = File(dir, "other.kts").absolutePath)
+        val panel = KtsIdlePanel(FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(elsewhere))), direct)
+        panel.setScriptText("val a = 1\n")
+        withFile(panel)
+        panel.runCurrentScript()
+        drainEdt()
+
+        onEdt { panel.consoleView().clickAt(panel.consoleText().indexOf("Line_2.main.kts:7")) }
+
+        assertEquals(1, panel.editorView().selectionLine(), "the caret should stay where it was")
+    }
+
+    @Test
+    fun `running a saved script tells the core which document it was`() {
+        val file = File(dir, "demo.kts")
+        file.writeText("println(1)")
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        panel.loadScript(file)
+
+        panel.runCurrentScript()
+
+        assertEquals(file.absolutePath, fake.lastPath)
     }
 }

@@ -58,7 +58,14 @@ class AcceptanceTest {
             dependencyScript = File(examples, "dependencies.kts")
         )
 
-        val exitCode = Acceptance.run(ktsidle.core.DefaultKtsSession(), options, out = { lines += it })
+        // The execution process, not the in-process double: the scenario stops a runaway
+        // script, which is exactly the thing an in-process session cannot do (ADR-0023).
+        val session = ktsidle.core.ProcessSession()
+        val exitCode = try {
+            Acceptance.run(session, options, out = { lines += it })
+        } finally {
+            session.close()
+        }
 
         val transcript = lines.joinToString("\n")
         assertEquals(0, exitCode, transcript)

@@ -3,6 +3,7 @@ package ktsidle.app
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.repl.ReplInput
 import ktsidle.core.KtsSession
+import ktsidle.core.SessionState
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -41,9 +42,13 @@ class KtsIdlePanel(
 
     private val editor = ScriptEditor()
     private val console = ConsoleView()
-    private val controller = SessionController(session, console, executor) { running ->
-        runOnEdt { setRunning(running) }
-    }
+    private val controller = SessionController(
+        session,
+        console,
+        executor,
+        onRunningChanged = { running -> runOnEdt { setRunning(running) } },
+        onStateChanged = { state -> runOnEdt { showState(state) } }
+    )
     private val replInput = ReplInput().apply { onSubmit = { submitRepl(it) } }
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
     private val statusLabel = JLabel("就绪").apply {
@@ -66,6 +71,14 @@ class KtsIdlePanel(
     var onTitleChanged: (String) -> Unit = {}
 
     val runAction: Action = action("运行脚本", KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
+    val stopAction: Action = action(
+        "停止并重置会话",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F5, KeyEvent.SHIFT_DOWN_MASK)
+    ) { stopRun() }.apply { isEnabled = false }
+    val restartAction: Action = action(
+        "重启会话",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F5, KeyEvent.SHIFT_DOWN_MASK or menuShortcut)
+    ) { restartSession() }
     val resetAction: Action = action("重置会话", KeyStroke.getKeyStroke(KeyEvent.VK_R, menuShortcut)) { resetSession() }
     val sendToReplAction: Action = action(
         "发送到 REPL",
@@ -85,10 +98,18 @@ class KtsIdlePanel(
         }
 
         console.attachInput(replInput)
+        // Clicking an earlier `>>>` line loads it back for editing; it never runs on its own.
+        console.onInputLineClicked = { line ->
+            replInput.setInput(line)
+            replInput.focusInput()
+        }
+        // Clicking a `file:line` frame reveals that line in the editor (ticket 04).
+        console.onJumpRequested = ::revealInEditor
 
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         minimumSize = Dimension(640, 420)
+        showState(session.state)
         notifyTitle()
     }
 
@@ -119,6 +140,9 @@ class KtsIdlePanel(
         savedText = source
         currentFile = file
         notifyTitle()
+        // ADR-0024: warm the execution process for this document now, so the first F5 does
+        // not also pay the compiler start-up.
+        controller.prepare(file.absolutePath)
         editor.focus()
     }
 
@@ -139,21 +163,87 @@ class KtsIdlePanel(
         savedText = scriptText()
         notifyTitle()
         statusLabel.text = "已保存 ${target.name}"
+        controller.prepare(target.absolutePath)
     }
 
-    fun runCurrentScript() = controller.runScript(scriptText())
+    /**
+     * Runs the editor's text and paints the diagnostics back onto it: the console says what
+     * failed, the editor says where (ticket 04). The document path travels with the request so
+     * a future multi-tab window can route a click to the right tab (ticket 09).
+     */
+    fun runCurrentScript(args: List<String> = emptyList()) {
+        val target = documentForRun() ?: return
+        controller.runScript(scriptText(), target.absolutePath, args) { result ->
+            runOnEdt { editor.showDiagnostics(result.errors) }
+        }
+    }
 
     /**
-     * Sends a REPL line to the same session the editor runs in; echoes it first (ADR-0019).
+     * A run needs a real file: `__FILE__` must point at it (ADR-0024), and a dirty document
+     * has to reach disk first or the script would read its own stale contents. Cancelling
+     * the save dialog therefore cancels the run.
+     */
+    private fun documentForRun(): File? {
+        val existing = currentFile
+        if (existing == null && !saveScriptAs()) {
+            statusLabel.text = "请先保存后再运行"
+            return null
+        }
+        val target = currentFile ?: return null
+        if (isDirty()) {
+            val saved = runCatching { saveScript() }
+                .getOrElse { failure ->
+                    statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
+                    return null
+                }
+            if (!saved) return null
+        }
+        return target
+    }
+
+    /** Kills the execution process; the variables go with it (ADR-0023). */
+    fun stopRun() = controller.stop()
+
+    fun restartSession() = controller.restart()
+
+    fun statusText(): String = statusLabel.text
+
+    fun sessionState(): SessionState = session.state
+
+    /**
+     * Sends a REPL fragment to the same session the editor runs in; echoes it first (ADR-0019).
      * Returns false — without eating the text — when the core is still busy.
+     *
+     * The fragment is echoed before it is sent, and the input is only cleared once the core
+     * says it was complete: an unfinished `fun f() =` turns the prompt into `...` and keeps
+     * the text so the next line can continue it (ticket 03).
      */
     fun submitRepl(line: String): Boolean {
         if (controller.isBusy) return false
-        val command = line.trim()
-        if (command.isEmpty()) return false
-        console.appendInput(">>> $command\n")
-        controller.evaluate(command)
+        if (line.isBlank()) return false
+        console.appendInput(replInput.echoPrompt() + replInput.echoText(line) + "\n")
+        controller.evaluate(line) { result ->
+            runOnEdt { replInput.settle(line, incomplete = result.incomplete) }
+        }
         return true
+    }
+
+    /** Test seams: the shell input and the console, so UI wiring can be asserted. */
+    internal fun replInputArea(): ReplInput = replInput
+
+    internal fun consoleView(): ConsoleView = console
+
+    internal fun editorView(): ScriptEditor = editor
+
+    /**
+     * Reveals a console frame in the editor. A frame from another document is ignored for
+     * now: this window has exactly one document, and jumping to the wrong one would lie
+     * (ticket 09 brings the routing).
+     */
+    private fun revealInEditor(target: JumpTarget) {
+        val current = currentFile?.absolutePath
+        if (target.path != null && target.path != current) return
+        editor.reveal(target.line, target.column)
     }
 
     /** Sends the editor's selection (or the caret's line) to the same session. */
@@ -190,6 +280,7 @@ class KtsIdlePanel(
                 isFloatable = false
                 border = BorderFactory.createEmptyBorder(2, 4, 2, 4)
                 add(JButton(runAction).apply { isFocusable = false })
+                add(JButton(stopAction).apply { isFocusable = false })
                 add(JButton(sendToReplAction).apply { isFocusable = false })
                 add(JButton(resetAction).apply { isFocusable = false })
             },
@@ -228,6 +319,9 @@ class KtsIdlePanel(
 
         val runMenu = JMenu("运行").apply {
             add(item(runAction))
+            add(item(stopAction))
+            add(item(restartAction))
+            addSeparator()
             add(item(sendToReplAction))
             add(item(resetAction))
             addSeparator()
@@ -271,9 +365,28 @@ class KtsIdlePanel(
         runAction.isEnabled = !running
         sendToReplAction.isEnabled = !running
         resetAction.isEnabled = !running
+        stopAction.isEnabled = running
         replInput.setInputEnabled(!running)
         if (!running) restoreReplFocus()
-        statusLabel.text = if (running) "运行中…" else "就绪"
+    }
+
+    /**
+     * The status bar is a projection of [SessionState], not of "is a task queued": during a
+     * restart the queue is empty but the window must still say why nothing can run.
+     */
+    private fun showState(state: SessionState) {
+        statusLabel.text = when (state) {
+            SessionState.Starting -> "正在启动执行进程…"
+            SessionState.Ready -> "就绪"
+            SessionState.Busy -> "运行中…"
+            SessionState.Restarting -> "正在重启执行进程…"
+            is SessionState.Unavailable -> "执行进程不可用：${state.reason}"
+        }
+        // Stop must stay clickable whenever a submission is in flight — including the window
+        // where a context change has retired the child and the queued script is waiting for a
+        // fresh process to come up. The only case that disables it is a bare restart, which
+        // has nothing to cancel (ADR-0023).
+        stopAction.isEnabled = controller.isBusy || state == SessionState.Busy
     }
 
     /**

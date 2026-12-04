@@ -10,8 +10,8 @@ fun main(args: Array<String>) {
         return
     }
 
-    val source = File(args[0]).readText()
-    val result = DefaultKtsSession().executeScript(source)
+    val file = File(args[0])
+    val result = DefaultKtsSession().executeScript(file.readText(), file.absolutePath)
 
     print(result.stdout)
     if (result.stderr.isNotBlank()) System.err.print(result.stderr)

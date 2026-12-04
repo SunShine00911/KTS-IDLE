@@ -1,0 +1,154 @@
+package ktsidle.core.host
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetAddress
+import java.net.Socket
+import ktsidle.core.DefaultKtsSession
+import ktsidle.core.ExecutionResult
+import ktsidle.core.RunContext
+import ktsidle.core.protocol.EvalResponse
+import ktsidle.core.protocol.Frames
+import ktsidle.core.protocol.Hello
+import ktsidle.core.protocol.PROTOCOL_VERSION
+import ktsidle.core.protocol.RequestKind
+import ktsidle.core.protocol.ResponseStatus
+import ktsidle.core.protocol.WireDiagnostic
+import ktsidle.core.protocol.WireFrame
+import kotlin.system.exitProcess
+
+/**
+ * Entry point of the execution process (ADR-0023).
+ *
+ * The parent owns the listening socket; this process dials back and then serves requests
+ * until the parent closes the connection. Everything it needs on the wire is defined in
+ * `protocol/Frames.kt`; nothing here depends on Swing or on the application module, so the
+ * same class runs from the launch bundle and from the tests.
+ *
+ * The child never writes protocol bytes to stdio: a script can print to fd 1/2 freely.
+ */
+fun main(args: Array<String>) {
+    val port = option(args, "--port")?.toIntOrNull()
+    val token = option(args, "--token")
+    if (port == null || token == null) {
+        System.err.println("usage: ktsidle.core.host.HostMainKt --port <n> --token <token>")
+        exitProcess(2)
+    }
+
+    val socket = try {
+        Socket(InetAddress.getLoopbackAddress(), port)
+    } catch (failure: Exception) {
+        System.err.println("cannot reach the parent process on port $port: ${failure.message}")
+        exitProcess(4)
+    }
+
+    socket.use { connection ->
+        connection.tcpNoDelay = true
+        val input = DataInputStream(BufferedInputStream(connection.getInputStream()))
+        val output = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
+
+        val hello = try {
+            handshake(input, output, token)
+        } catch (failure: Exception) {
+            System.err.println("handshake failed: ${failure.message}")
+            exitProcess(3)
+        } ?: exitProcess(3)
+
+        serve(input, output, hello)
+    }
+    exitProcess(0)
+}
+
+/**
+ * Reads the run context and refuses to serve a build it cannot speak (ADR-0024).
+ * Returns null when the connection is unusable; the caller exits with code 3.
+ */
+private fun handshake(input: DataInputStream, output: DataOutputStream, token: String): Hello? {
+    val hello = Frames.readHello(input)
+    if (hello == null) {
+        System.err.println("handshake failed: the parent closed the connection")
+        return null
+    }
+    if (hello.token != token) {
+        System.err.println("token mismatch: another process is listening on this port")
+        return null
+    }
+    if (hello.version != PROTOCOL_VERSION) {
+        System.err.println("protocol mismatch: parent=${hello.version} child=$PROTOCOL_VERSION")
+        return null
+    }
+    Frames.writeHelloAck(output, PROTOCOL_VERSION)
+    return hello
+}
+
+private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello) {
+    // The engine is built once, for this process's context; requests only carry the path so
+    // diagnostics can name the document (ADR-0024).
+    val context = hello.path?.let { RunContext.of(it, hello.args) }
+    val session = DefaultKtsSession(context)
+    while (true) {
+        // null means the parent closed the connection: nobody is left to answer, so stop.
+        val request = try {
+            Frames.readRequest(input)
+        } catch (failure: Exception) {
+            System.err.println("protocol error, closing: ${failure.message}")
+            return
+        } ?: return
+
+        val response = when (request.kind) {
+            // `hello.args` is part of this process's context: passing it again keeps the
+            // request from looking like an argument change and rebuilding the engine.
+            RequestKind.ExecuteScript ->
+                answer(
+                    request.requestId,
+                    session.executeScript(request.source.orEmpty(), request.path, hello.args)
+                )
+            RequestKind.Evaluate -> answer(request.requestId, session.evaluate(request.source.orEmpty()))
+            RequestKind.Reset -> {
+                session.reset()
+                EvalResponse(
+                    requestId = request.requestId,
+                    status = ResponseStatus.Ok,
+                    stdout = "",
+                    stderr = "",
+                    value = null,
+                    valueType = null,
+                    diagnostics = emptyList()
+                )
+            }
+        }
+        Frames.writeResponse(output, response)
+    }
+}
+
+private fun answer(requestId: Long, result: ExecutionResult): EvalResponse = EvalResponse(
+    requestId = requestId,
+    status = when {
+        result.incomplete -> ResponseStatus.Incomplete
+        result.errors.isEmpty() -> ResponseStatus.Ok
+        else -> ResponseStatus.Error
+    },
+    stdout = result.stdout,
+    stderr = result.stderr,
+    value = result.value,
+    valueType = result.valueType,
+    diagnostics = result.errors.map { diagnostic ->
+        WireDiagnostic(
+            message = diagnostic.message,
+            severity = diagnostic.severity,
+            path = diagnostic.path,
+            line = diagnostic.line,
+            column = diagnostic.column,
+            frames = diagnostic.frames.map {
+                WireFrame(it.className, it.methodName, it.fileName, it.line, it.isUserCode)
+            }
+        )
+    }
+)
+
+private fun option(args: Array<String>, name: String): String? {
+    val index = args.indexOf(name)
+    return if (index >= 0 && index + 1 < args.size) args[index + 1] else null
+}

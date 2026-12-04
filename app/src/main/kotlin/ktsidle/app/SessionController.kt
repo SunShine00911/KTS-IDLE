@@ -3,8 +3,12 @@ package ktsidle.app
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
 import ktsidle.core.ScriptDiagnostic
+import ktsidle.core.SessionEvent
+import ktsidle.core.SessionReplacedException
+import ktsidle.core.SessionState
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** Where results are rendered. The UI supplies a Swing implementation; tests record. */
 interface ConsoleSink {
@@ -22,45 +26,127 @@ interface ConsoleSink {
 }
 
 /**
+ * A sink that can draw a diagnostic as more than one line: a headline plus indented frames,
+ * with the `file:line` fragments clickable (ticket 04). Plain sinks keep receiving text.
+ */
+interface StructuredConsoleSink : ConsoleSink {
+    fun appendDiagnostic(diagnostic: ScriptDiagnostic)
+}
+
+/**
  * The single owner of the interactive session (ADR-0005): script runs, REPL
  * evaluations and resets all go through here, serialized on one background thread
  * (ADR-0018) so the editor and the console can never interleave execution-core work.
  *
  * Callbacks and console writes may arrive on the executor thread; the UI adapts.
+ *
+ * ## Generation
+ *
+ * [stop] bumps [generation] before it kills anything. Every submission remembers the
+ * generation it was queued under and refuses to do anything once that number is stale:
+ * no execution, no output, no status. Without this, a script that was printing while the
+ * user pressed Stop would keep painting into a console that has just announced the state
+ * was discarded — the single most confusing thing a Stop button can do.
  */
 class SessionController(
     private val session: KtsSession,
     private val console: ConsoleSink,
     private val executor: Executor,
-    private val onRunningChanged: (Boolean) -> Unit = {}
+    private val onRunningChanged: (Boolean) -> Unit = {},
+    private val onStateChanged: (SessionState) -> Unit = {}
 ) {
 
     private val pending = AtomicInteger(0)
+    private val generation = AtomicLong(0)
+
+    init {
+        session.addListener { event ->
+            when (event) {
+                is SessionEvent.StateChanged -> onStateChanged(event.state)
+                is SessionEvent.Notice -> console.appendNotice("— ${event.message} —\n")
+            }
+        }
+    }
 
     /** True while any submission — running or queued — is still in flight. */
     val isBusy: Boolean get() = pending.get() > 0
 
-    fun runScript(source: String) = submit { session.executeScript(source) }
+    val sessionState: SessionState get() = session.state
 
-    fun evaluate(expression: String) = submit { session.evaluate(expression) }
+    /**
+     * Warms the execution process for [path] without touching the console (ADR-0024). It
+     * shares the single background executor with runs, so a run queued right after a save
+     * waits for the warm-up instead of racing it.
+     */
+    fun prepare(path: String) {
+        executor.execute { runCatching { session.prepare(path) } }
+    }
 
-    fun reset() = submit {
+    fun runScript(
+        source: String,
+        path: String? = null,
+        args: List<String> = emptyList(),
+        onResult: (ExecutionResult) -> Unit = {}
+    ) = submit({ session.executeScript(source, path, args) }, onResult)
+
+    /**
+     * Evaluates a shell fragment. [onResult] runs on the executor thread once the core has
+     * answered — the Shell uses it to learn whether the fragment was `incomplete` and must
+     * therefore be continued rather than reported (ticket 03).
+     *
+     * An incomplete fragment is not an error, so nothing is printed for it: the compiler's
+     * "expecting more input" diagnostic would just look like a failure to the user.
+     */
+    fun evaluate(expression: String, onResult: (ExecutionResult) -> Unit = {}) =
+        submit({ session.evaluate(expression) }, onResult, incompleteIsSilent = true)
+
+    fun reset() = submit({
         session.reset()
         console.appendNotice("— 会话已重置 —\n")
         null
+    })
+
+    /**
+     * Kills the execution process and discards everything queued behind it.
+     *
+     * Deliberately not routed through [executor]: that thread is blocked inside the request
+     * we are trying to stop, so queueing the kill behind it would wait for the script to
+     * finish — the one thing a Stop button must never do.
+     */
+    fun stop() {
+        generation.incrementAndGet()
+        console.appendNotice("— 已停止并重置会话，变量已清空 —\n")
+        session.stop()
+    }
+
+    fun restart() {
+        generation.incrementAndGet()
+        console.appendNotice("— 正在重启执行进程，变量已清空 —\n")
+        session.restart()
     }
 
     fun clearOutput() = console.clear()
 
-    private fun submit(work: () -> ExecutionResult?) {
-        // Busy means "queue is not empty", so a queued task does not unlock the UI early.
+    private fun submit(
+        work: () -> ExecutionResult?,
+        onResult: (ExecutionResult) -> Unit = {},
+        incompleteIsSilent: Boolean = false
+    ) {
         if (pending.getAndIncrement() == 0) onRunningChanged(true)
+        val queuedUnder = generation.get()
         try {
             executor.execute {
                 try {
-                    work()?.let(::deliver)
+                    if (generation.get() == queuedUnder) {
+                        work()?.let {
+                            deliver(it, queuedUnder, incompleteIsSilent)
+                            onResult(it)
+                        }
+                    }
+                } catch (replaced: SessionReplacedException) {
+                    // The user already knows: stop() wrote its own notice.
                 } catch (exception: Exception) {
-                    reportFailure(exception)
+                    if (generation.get() == queuedUnder) reportFailure(exception)
                 } finally {
                     finished()
                 }
@@ -76,24 +162,30 @@ class SessionController(
         if (pending.decrementAndGet() == 0) onRunningChanged(false)
     }
 
-    private fun deliver(result: ExecutionResult) {
+    private fun deliver(result: ExecutionResult, queuedUnder: Long, incompleteIsSilent: Boolean) {
+        // A stop may have landed while the result was in flight: the console has already said
+        // the state was discarded, so printing this would contradict it.
+        if (generation.get() != queuedUnder) return
+        // Incomplete input is a request for more, not a failure: keep the console quiet.
+        if (incompleteIsSilent && result.incomplete) return
         if (result.stdout.isNotEmpty()) console.appendOutput(terminated(result.stdout))
         if (result.stderr.isNotEmpty()) console.appendError(terminated(result.stderr))
-        result.errors.forEach { console.appendDiagnostic(format(it) + "\n") }
+        result.errors.forEach(::showDiagnostic)
         if (result.errors.isEmpty() && result.value != null) {
             val type = result.valueType?.let { "  ($it)" } ?: ""
             console.appendOutput("=> ${result.value}$type\n")
         }
     }
 
-    private fun reportFailure(exception: Exception) {
-        console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
+    /** The window can draw frames and links; a text-only sink gets the same words flattened. */
+    private fun showDiagnostic(diagnostic: ScriptDiagnostic) {
+        val structured = console as? StructuredConsoleSink
+        if (structured != null) structured.appendDiagnostic(diagnostic)
+        else console.appendDiagnostic(DiagnosticText.plainText(diagnostic))
     }
 
-    private fun format(diagnostic: ScriptDiagnostic): String {
-        val line = diagnostic.line ?: return "错误: ${diagnostic.message}"
-        val column = diagnostic.column?.let { ", 列 $it" } ?: ""
-        return "行 $line$column: ${diagnostic.message}"
+    private fun reportFailure(exception: Exception) {
+        console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
     }
 
     private fun terminated(text: String) = if (text.endsWith("\n")) text else "$text\n"

@@ -1,0 +1,505 @@
+package ktsidle.core
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import ktsidle.core.protocol.EvalRequest
+import ktsidle.core.protocol.EvalResponse
+import ktsidle.core.protocol.Frames
+import ktsidle.core.protocol.Hello
+import ktsidle.core.protocol.PROTOCOL_VERSION
+import ktsidle.core.protocol.RequestKind
+import ktsidle.core.protocol.ResponseStatus
+import kotlin.concurrent.withLock
+
+/**
+ * A [KtsSession] backed by a separate JVM (ADR-0023).
+ *
+ * One long-lived child serves every request; the parent owns the listening socket so the
+ * child never has to report its port through stdio, and a one-time token proves the peer
+ * is the process we started rather than anything else that grabbed the port.
+ *
+ * The child is started lazily and pre-warmed with a trivial evaluation: loading the script
+ * compiler takes seconds and belongs in the user's reading time, not in their first F5.
+ *
+ * ## Why the locking looks like this
+ *
+ * [stop] has to work *while* another thread is blocked reading a response, so it cannot
+ * take the lock that thread holds. The split is:
+ *
+ * - `requestLock` serialises "start if needed, then ask" — held across a blocking read.
+ * - `spawnLock` serialises starting a child, because two threads must not race two
+ *   `ServerSocket`s into existence.
+ * - `synchronized(child)` guards one write/read pair on the wire.
+ * - `stateLock` guards only the fields below and is never held while doing I/O.
+ *
+ * `stop()` takes `stateLock` for a few instructions, then closes the socket and destroys the
+ * process: that is what unblocks the reader. Lock order everywhere is
+ * `requestLock` → `spawnLock` → `child` → `stateLock`, and `stop()` never takes the first
+ * three, which is what keeps it from deadlocking behind a hung script.
+ */
+class ProcessSession(
+    private val javaExecutable: File = defaultJavaExecutable(),
+    private val classpath: String = System.getProperty("java.class.path"),
+    private val mainClass: String = "ktsidle.core.host.HostMainKt",
+    private val startupTimeoutMs: Long = 60_000,
+    private val requestTimeoutMs: Int = 300_000
+) : KtsSession, AutoCloseable {
+
+    private class Child(
+        val process: Process,
+        val socket: Socket,
+        val input: DataInputStream,
+        val output: DataOutputStream
+    ) {
+        /** Flipped under the state lock so exactly one path reports this death. */
+        var deathHandled = false
+
+        val pid: Long get() = process.pid()
+        val isAlive: Boolean get() = process.isAlive
+
+        /** Closing the socket unblocks a reader; killing the process stops a `while (true)`. */
+        fun kill() {
+            runCatching { socket.close() }
+            runCatching { if (process.isAlive) process.destroyForcibly() }
+        }
+    }
+
+    private val stateLock = Any()
+    private val spawnLock = ReentrantLock()
+    private val requestLock = ReentrantLock()
+    private val listeners = CopyOnWriteArrayList<(SessionEvent) -> Unit>()
+    private val requestIds = AtomicLong(0)
+    private val lifecycle: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "kts-session-lifecycle").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var child: Child? = null
+
+    @Volatile
+    private var generation = 0L
+
+    /**
+     * What the live child is bound to (ADR-0024). Kept across [stop] / [restart] / crash
+     * recovery: the replacement serves the same document until a run asks for another.
+     */
+    @Volatile
+    private var currentContext: RunContext? = null
+
+    @Volatile
+    private var currentState: SessionState = SessionState.Starting
+
+    @Volatile
+    private var startupMillisValue = -1L
+
+    @Volatile
+    private var recoveryFailures = 0
+
+    @Volatile
+    private var closed = false
+
+    override val state: SessionState get() = currentState
+
+    /** PID of the running child, or null when it is not started. Used by the tests and the UI. */
+    val childPid: Long? get() = child?.takeIf { it.isAlive }?.pid
+
+    /** Milliseconds spent waiting for the child to become usable, including the warm-up. */
+    val startupMillis: Long get() = startupMillisValue
+
+    /** Starts the child if it is not already running. Safe to call from any thread. */
+    fun start() {
+        try {
+            requestLock.withLock { ensureChild() }
+        } catch (replaced: SessionReplacedException) {
+            throw replaced
+        } catch (failure: Exception) {
+            setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
+            throw failure
+        }
+    }
+
+    /**
+     * Spawns the child for [path] / [args] without running anything, so the first Run finds
+     * a warm process with the right `__FILE__` (ADR-0024). Called from the UI thread's
+     * background executor, never from the EDT.
+     */
+    override fun prepare(path: String, args: List<String>) {
+        val requested = RunContext.of(path, args)
+        try {
+            requestLock.withLock { ensureChild(requested) }
+        } catch (replaced: SessionReplacedException) {
+            throw replaced
+        } catch (failure: Exception) {
+            setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
+            throw failure
+        }
+    }
+
+    override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+        val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
+        // Diagnostics keep the caller's spelling of the path: the UI matches it against the
+        // editor's own string, and a normalised form would silently fail to match.
+        return request(RequestKind.ExecuteScript, source, requested, path)
+    }
+
+    override fun evaluate(expression: String): ExecutionResult = request(RequestKind.Evaluate, expression)
+
+    override fun reset() {
+        request(RequestKind.Reset, null)
+    }
+
+    /**
+     * Kill and replace the execution process. Returns as soon as the old process is gone:
+     * the replacement (0.5 s spawn + ~3.8 s compiler warm-up) runs on a lifecycle thread and
+     * reports through [addListener]. Blocking here would freeze the window for four seconds,
+     * which is exactly what the state [SessionState.Restarting] exists to avoid.
+     */
+    override fun stop() = replace()
+
+    override fun restart() {
+        recoveryFailures = 0
+        replace()
+    }
+
+    override fun addListener(listener: (SessionEvent) -> Unit): AutoCloseable {
+        listeners += listener
+        return AutoCloseable { listeners -= listener }
+    }
+
+    override fun close() {
+        val doomed = synchronized(stateLock) {
+            if (closed) return
+            closed = true
+            generation++
+            val running = child
+            child = null
+            running?.deathHandled = true
+            running
+        }
+        lifecycle.shutdownNow()
+        doomed?.kill()
+    }
+
+    // ---- requests -----------------------------------------------------------
+
+    private fun request(
+        kind: RequestKind,
+        source: String?,
+        context: RunContext? = null,
+        documentPath: String? = context?.path?.toString()
+    ): ExecutionResult {
+        requestLock.withLock {
+            val target = try {
+                ensureChild(context)
+            } catch (replaced: SessionReplacedException) {
+                throw replaced
+            } catch (failure: Exception) {
+                setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
+                throw failure
+            }
+            val gen = synchronized(stateLock) { generation }
+            setState(SessionState.Busy)
+            val response = try {
+                exchange(target, EvalRequest(kind, requestIds.incrementAndGet(), source, documentPath))
+            } catch (failure: Exception) {
+                onExchangeFailure(target, gen, failure)
+            }
+            if (synchronized(stateLock) { generation } != gen) {
+                throw SessionReplacedException("请求 #${response.requestId} 已被停止操作作废")
+            }
+            setState(SessionState.Ready)
+            return response.toResult()
+        }
+    }
+
+    /** Turns a failed exchange into the right exception, and reports a dead child as such. */
+    private fun onExchangeFailure(target: Child, gen: Long, failure: Exception): Nothing {
+        if (synchronized(stateLock) { generation } != gen) {
+            throw SessionReplacedException("执行进程已被替换：${failure.message}")
+        }
+        if (!target.isAlive || failure is IOException) {
+            val code = exitCodeOf(target)
+            onChildExit(target, code)
+            throw SessionCrashedException("执行进程已退出（code $code）", failure)
+        }
+        setState(SessionState.Ready)
+        throw IllegalStateException("执行进程通信失败：${failure.message}", failure)
+    }
+
+    private fun exchange(target: Child, request: EvalRequest): EvalResponse = synchronized(target) {
+        Frames.writeRequest(target.output, request)
+        Frames.readResponse(target.input)
+            ?: throw EOFException("执行进程关闭了连接（请求 #${request.requestId}）")
+    }
+
+    private fun EvalResponse.toResult() = ExecutionResult(
+        stdout = stdout,
+        stderr = stderr,
+        errors = diagnostics.map { wire ->
+            ScriptDiagnostic(
+                message = wire.message,
+                severity = wire.severity,
+                path = wire.path,
+                line = wire.line,
+                column = wire.column,
+                frames = wire.frames.map {
+                    ScriptFrame(it.className, it.methodName, it.fileName, it.line, it.isUserCode)
+                }
+            )
+        },
+        value = value,
+        valueType = valueType,
+        incomplete = status == ResponseStatus.Incomplete
+    )
+
+    // ---- child lifecycle ----------------------------------------------------
+
+    private fun replace() {
+        val doomed = synchronized(stateLock) {
+            if (closed) return
+            generation++
+            val running = child
+            child = null
+            running?.deathHandled = true
+            running
+        }
+        setState(SessionState.Restarting)
+        doomed?.kill()
+        submitRecovery()
+    }
+
+    private fun ensureChild(requested: RunContext? = null): Child {
+        child?.takeIf { it.isAlive && matches(requested) }?.let { return it }
+        spawnLock.withLock {
+            child?.takeIf { it.isAlive && matches(requested) }?.let { return it }
+            if (closed) throw IllegalStateException("会话已关闭")
+            if (requested != null && !matches(requested)) retireChild()
+            openChild(initial = startupMillisValue < 0, context = requested ?: currentContext)
+            return child ?: throw IllegalStateException("执行进程尚未就绪")
+        }
+    }
+
+    /** True when the live child already serves [requested]; a null request accepts any. */
+    private fun matches(requested: RunContext?): Boolean {
+        if (requested == null) return true
+        val current = currentContext ?: return false
+        return current.sameAs(requested)
+    }
+
+    /**
+     * Detaches and kills the current child because the run context changed. Marking it as
+     * handled keeps `onExit` from reporting a crash and starting a recovery that would race
+     * the spawn we are about to do.
+     */
+    private fun retireChild() {
+        val doomed = synchronized(stateLock) {
+            val running = child
+            child = null
+            running?.deathHandled = true
+            running
+        }
+        doomed?.kill()
+    }
+
+    private fun openChild(initial: Boolean, context: RunContext?) {
+        val gen = synchronized(stateLock) { generation }
+        setState(if (initial) SessionState.Starting else SessionState.Restarting)
+        val startedAt = System.nanoTime()
+        val spawned = connect(context)
+        synchronized(stateLock) {
+            if (closed || generation != gen) {
+                spawned.deathHandled = true
+                spawned.kill()
+                throw SessionReplacedException("执行进程已被替换")
+            }
+            child = spawned
+        }
+        // Registered after the child is in the field, so a later stop() can reach it.
+        spawned.process.onExit().thenAccept { exited ->
+            onChildExit(spawned, runCatching { exited.exitValue() }.getOrDefault(-1))
+        }
+        try {
+            warmUp(spawned)
+        } catch (failure: Exception) {
+            val replaced = synchronized(stateLock) {
+                if (child === spawned) child = null
+                spawned.deathHandled = true
+                generation != gen || closed
+            }
+            spawned.kill()
+            if (replaced) throw SessionReplacedException("执行进程已被替换")
+            throw IllegalStateException("执行进程预热失败：${failure.message}", failure)
+        }
+        if (synchronized(stateLock) { generation } != gen) throw SessionReplacedException("执行进程已被替换")
+        // A context change is a reset the user must see: variables are gone (ADR-0024).
+        val previous = currentContext
+        if (previous != null && context != null && !previous.sameAs(context)) {
+            notify(SessionEvent.Notice("运行上下文已改变，会话已重置（文件：${context.displayName}）"))
+        }
+        currentContext = context
+        startupMillisValue = (System.nanoTime() - startedAt) / 1_000_000
+        recoveryFailures = 0
+        setState(SessionState.Ready)
+    }
+
+    /** Loads the compiler inside the child so the first real run is not the slow one. */
+    private fun warmUp(target: Child) {
+        exchange(target, EvalRequest(RequestKind.Evaluate, requestIds.incrementAndGet(), "1 + 1"))
+    }
+
+    /** One recovery attempt at a time; the executor is single-threaded, so they queue. */
+    private fun submitRecovery() {
+        runCatching { lifecycle.execute { recover() } }
+    }
+
+    private fun recover() {
+        if (closed) return
+        try {
+            requestLock.withLock {
+                if (child?.isAlive == true) return
+                openChild(initial = false, context = currentContext)
+            }
+            recoveryFailures = 0
+        } catch (replaced: SessionReplacedException) {
+            // A newer stop or restart owns the outcome; reporting here would fight it.
+        } catch (failure: Exception) {
+            recoveryFailures++
+            if (recoveryFailures >= MAX_RECOVERY_ATTEMPTS) {
+                val reason = failure.message ?: failure::class.simpleName ?: "未知原因"
+                setState(SessionState.Unavailable(reason))
+                notify(SessionEvent.Notice("执行进程无法恢复：$reason"))
+            } else {
+                submitRecovery()
+            }
+        }
+    }
+
+    /**
+     * Called from both the `onExit` handler and a failed read, whichever gets there first.
+     * The child is detached exactly once, so a crash recovers once even if both paths fire.
+     */
+    private fun onChildExit(target: Child, exitCode: Int) {
+        val owns = synchronized(stateLock) {
+            if (closed || child !== target || target.deathHandled) {
+                false
+            } else {
+                target.deathHandled = true
+                child = null
+                true
+            }
+        }
+        if (!owns) return
+        notify(SessionEvent.Notice("执行进程已退出（code $exitCode），会话已重置"))
+        setState(SessionState.Restarting)
+        submitRecovery()
+    }
+
+    private fun connect(context: RunContext?): Child {
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val token = UUID.randomUUID().toString()
+        var process: Process? = null
+        try {
+            server.soTimeout = startupTimeoutMs.toInt()
+            val started = ProcessBuilder(
+                javaExecutable.absolutePath,
+                "-Dfile.encoding=UTF-8",
+                "-cp",
+                classpath,
+                mainClass,
+                "--port",
+                server.localPort.toString(),
+                "--token",
+                token
+            ).apply {
+                // The child's stderr is diagnostics about the host itself, never user
+                // output, so it belongs in the parent's console for troubleshooting.
+                redirectErrorStream(false)
+            }.start()
+            process = started
+            drainChildError(started)
+
+            val connection = server.accept()
+            connection.tcpNoDelay = true
+            val sink = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
+            val source = DataInputStream(BufferedInputStream(connection.getInputStream()))
+
+            // Length-prefixed strings, not writeUTF: a path with non-ASCII segments can
+            // exceed the 64 KB modified-UTF limit.
+            Frames.writeHello(
+                sink,
+                Hello(token, PROTOCOL_VERSION, context?.path?.toString(), context?.args ?: emptyList())
+            )
+            val childVersion = Frames.readHelloAck(source)
+            check(childVersion == PROTOCOL_VERSION) {
+                "执行进程协议版本不匹配：期望 $PROTOCOL_VERSION，实际 $childVersion"
+            }
+            connection.soTimeout = requestTimeoutMs
+            return Child(started, connection, source, sink)
+        } catch (failure: Exception) {
+            runCatching { process?.destroyForcibly() }
+            throw IllegalStateException("无法启动执行进程：${failure.message}", failure)
+        } finally {
+            runCatching { server.close() }
+        }
+    }
+
+    private fun exitCodeOf(target: Child): Int {
+        runCatching { target.process.waitFor(2, TimeUnit.SECONDS) }
+        return runCatching { target.process.exitValue() }.getOrDefault(-1)
+    }
+
+    private fun setState(next: SessionState) {
+        val previous = synchronized(stateLock) {
+            val old = currentState
+            currentState = next
+            old
+        }
+        if (previous != next) notify(SessionEvent.StateChanged(next))
+    }
+
+    private fun notify(event: SessionEvent) {
+        listeners.forEach { listener ->
+            runCatching { listener(event) }.onFailure { failure ->
+                System.err.println("[session] listener failed: $failure")
+            }
+        }
+    }
+
+    private fun drainChildError(childProcess: Process) {
+        val thread = Thread({
+            runCatching {
+                childProcess.errorStream.bufferedReader().forEachLine { line ->
+                    if (line.isNotBlank()) System.err.println("[host] $line")
+                }
+            }
+        }, "kts-host-stderr")
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private companion object {
+        /** One automatic retry per crash; a second failure surfaces as [SessionState.Unavailable]. */
+        const val MAX_RECOVERY_ATTEMPTS = 2
+
+        fun defaultJavaExecutable(): File {
+            val home = System.getProperty("java.home")
+            val name = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "java.exe" else "java"
+            return File(File(home, "bin"), name)
+        }
+    }
+}

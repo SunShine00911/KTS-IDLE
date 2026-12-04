@@ -1,6 +1,7 @@
 package ktsidle.app.repl
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ReplInputTest {
@@ -14,13 +15,20 @@ class ReplInputTest {
     }
 
     @Test
-    fun `enter submits the current text and clears the field`() {
+    fun `enter submits and clears the field once the core settles`() {
         input.setInput("1 + 1")
 
         input.pressEnter()
 
         assertEquals(listOf("1 + 1"), submitted)
+        // The text stays visible until the core answers, so a slow first compile does not
+        // blank the line the user just typed.
+        assertEquals("1 + 1", input.inputText())
+
+        input.settle("1 + 1", incomplete = false)
+
         assertEquals("", input.inputText())
+        assertEquals(">>>", input.promptText())
     }
 
     @Test
@@ -33,11 +41,73 @@ class ReplInputTest {
     }
 
     @Test
+    fun `an incomplete fragment keeps its text and asks for more`() {
+        input.setInput("fun f() =")
+        input.pressEnter()
+
+        input.settle("fun f() =", incomplete = true)
+
+        assertEquals("fun f() =", input.inputText())
+        assertEquals("...", input.promptText())
+    }
+
+    @Test
+    fun `the next fragment is appended to the incomplete one`() {
+        input.setInput("fun f() =")
+        input.pressEnter()
+        input.settle("fun f() =", incomplete = true)
+
+        input.setInput("fun f() =\n42")
+        input.pressEnter()
+        input.settle("fun f() =\n42", incomplete = false)
+
+        assertEquals(listOf("fun f() =", "fun f() =\n42"), submitted)
+        assertEquals("", input.inputText())
+        assertEquals(">>>", input.promptText())
+    }
+
+    @Test
+    fun `an incomplete fragment is not recorded in the history`() {
+        input.setInput("fun f() =")
+        input.pressEnter()
+        input.settle("fun f() =", incomplete = true)
+        input.settle("fun f() =", incomplete = false)
+
+        input.historyUp()
+
+        assertEquals("fun f() =", input.inputText(), "nothing should have been recorded")
+    }
+
+    @Test
+    fun `shift+enter inserts a line break instead of submitting`() {
+        input.setInput("val a = 1")
+
+        input.pressShiftEnter()
+
+        assertEquals(emptyList<String>(), submitted)
+        assertEquals("val a = 1\n", input.inputText())
+    }
+
+    @Test
+    fun `the input grows with the text and stops at eight rows`() {
+        input.setInput("one")
+        assertEquals(1, input.visibleRows())
+
+        input.setInput("one\ntwo\nthree")
+        assertEquals(3, input.visibleRows())
+
+        input.setInput((1..12).joinToString("\n"))
+        assertEquals(8, input.visibleRows())
+    }
+
+    @Test
     fun `up and down walk the submission history`() {
         input.setInput("first")
         input.pressEnter()
+        input.settle("first", incomplete = false)
         input.setInput("second")
         input.pressEnter()
+        input.settle("second", incomplete = false)
 
         input.historyUp()
         assertEquals("second", input.inputText())
@@ -53,6 +123,7 @@ class ReplInputTest {
     fun `history up keeps an unsent draft`() {
         input.setInput("first")
         input.pressEnter()
+        input.settle("first", incomplete = false)
         input.setInput("half typed")
 
         input.historyUp()
@@ -60,6 +131,38 @@ class ReplInputTest {
 
         input.historyDown()
         assertEquals("half typed", input.inputText())
+    }
+
+    @Test
+    fun `the history is filtered by the prefix being typed`() {
+        listOf("println(1)", "val a = 1", "private val b = 2").forEach {
+            input.setInput(it)
+            input.pressEnter()
+            input.settle(it, incomplete = false)
+        }
+
+        input.setInput("pri")
+        input.historyUp()
+        assertEquals("private val b = 2", input.inputText())
+
+        input.historyDown()
+        assertEquals("pri", input.inputText())
+    }
+
+    @Test
+    fun `a multi-line buffer only browses history from its first line`() {
+        input.setInput("first")
+        input.pressEnter()
+        input.settle("first", incomplete = false)
+
+        input.setInput("aaa\nbbb")
+        input.historyUp()
+        assertEquals("aaa\nbbb", input.inputText(), "the buffer must survive a caret move")
+        assertTrue(input.caretPosition() < "aaa\n".length, "caret stayed on the last line")
+
+        input.setCaret(1)
+        input.historyUp()
+        assertEquals("first", input.inputText())
     }
 
     @Test
