@@ -14,7 +14,7 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 **v1 的 7 个工单全部完成**（执行核心、会话求值与 Reset、依赖解析与缓存、Swing 编辑器、REPL 控制台、内置 JRE 启动包、端到端验收），25 条 ADR 记录了不可逆取舍。
 
-**v2 的日常路径已补齐**：覆盖矩阵的八行里七行已判「已覆盖」，每行附可断言的测试名。只剩第 3 行的强杀孤儿进程（工单 12）——它长期挂在 `ready-for-human`，取舍写在工单 Notes 里：影响的是「用户从任务管理器强杀 GUI」这条小概率路径，代价是一个 native 依赖与一份打包产物。
+**v2 已收口**：覆盖矩阵的八行全部判「已覆盖」，每行附可断言的测试名；工单 01–13 全部 `done`，没有挂着未决项。最后补的是第 3 行的强杀孤儿进程（工单 12）：Windows Job Object 让内核在父进程被强杀时收掉执行进程，代价是一个 1.8 MB 的 JNA 依赖，拿不到时软失败、退回原来的两道防线。
 
 - 规格：`.scratch/kts-idle-v1/spec.md`；`.scratch/kts-idle-v2/spec.md`（含覆盖矩阵，每补一行就改判定，是活文档）
 - 工单：`.scratch/kts-idle-v1/issues/`、`.scratch/kts-idle-v2/issues/`
