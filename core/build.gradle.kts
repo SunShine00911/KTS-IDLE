@@ -14,6 +14,10 @@ dependencies {
     implementation(libs.kotlin.scripting.jvm.host)
     implementation(libs.kotlin.scripting.compiler.embeddable)
     implementation(libs.kotlin.main.kts)
+    // Windows-only Job Object binding (ticket 12). Loaded reflectively by JobObject, so a
+    // bundle that somehow lost the jar degrades to the two existing defenses instead of
+    // failing to start.
+    implementation(libs.jna)
 
     testImplementation(libs.junit.jupiter)
     // Supplies a junit-platform-launcher aligned with the engine version.

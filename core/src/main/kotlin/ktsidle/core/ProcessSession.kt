@@ -24,6 +24,7 @@ import ktsidle.core.protocol.Hello
 import ktsidle.core.protocol.PROTOCOL_VERSION
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
+import ktsidle.core.windows.ChildJob
 import kotlin.concurrent.withLock
 
 /**
@@ -442,6 +443,10 @@ class ProcessSession(
                 redirectErrorStream(false)
             }.start()
             process = started
+            // Ticket 12: bind it to the process-wide job *before* accepting the connection.
+            // accept() blocks, and that is exactly the window a force-killed parent leaves
+            // behind — assigning afterwards would protect only the children that got lucky.
+            ChildJob.assign(started)
             drainChildError(started)
 
             val connection = server.accept()
