@@ -886,4 +886,127 @@ class KtsIdlePanelTest {
         assertEquals("old", file.readText())
         assertEquals(listOf("readonly.kts"), dir.list()!!.filter { it.startsWith("readonly") }.sorted())
     }
+
+    // ---- ticket 05: find, replace, go to line, region edits ----------------
+
+    private fun panelWithText(text: String, name: String = "edit.kts"): KtsIdlePanel {
+        val panel = KtsIdlePanel(session(), direct)
+        val file = File(dir, name).apply { writeText(text) }
+        panel.loadScript(file)
+        return panel
+    }
+
+    @Test
+    fun `ctrl-f selects the first match and counts the rest`() {
+        val panel = panelWithText("foo bar\nfoo baz\n")
+        panel.showFind(replacing = false)
+
+        panel.findBarView().setQuery("foo")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "next"))
+
+        assertEquals("foo", panel.editorView().selectedText())
+        assertEquals(1, panel.editorView().selectionLine())
+        assertEquals("1/2", panel.findBarView().counterText())
+        assertEquals(2, panel.editorView().matchRanges().size, "every match should be highlighted")
+    }
+
+    @Test
+    fun `f3 walks forward and wraps`() {
+        val panel = panelWithText("foo\nfoo\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals(1, panel.editorView().selectionLine())
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals(2, panel.editorView().selectionLine())
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals(1, panel.editorView().selectionLine(), "after the last match the search wraps")
+    }
+
+    @Test
+    fun `replace all rewrites every match and undoes in one step`() {
+        val panel = panelWithText("foo bar\nfoo baz\n")
+        panel.showFind(replacing = true)
+        panel.findBarView().setQuery("foo")
+        panel.findBarView().setReplacement("qux")
+
+        panel.findBarView().let { bar -> bar.onReplaceAll() }
+
+        assertEquals("qux bar\nqux baz\n", panel.scriptText())
+        assertEquals("已替换 2 处", panel.statusText())
+
+        panel.editorView().undo()
+        assertEquals("foo bar\nfoo baz\n", panel.scriptText(), "one undo must take the whole replacement back")
+    }
+
+    @Test
+    fun `go to line accepts a line or a line and column`() {
+        val panel = panelWithText("one\ntwo\nthree\n")
+        panel.linePrompt = { "2:3" }
+
+        panel.goToLine()
+
+        assertEquals(2, panel.editorView().selectionLine())
+    }
+
+    @Test
+    fun `go to a line that does not exist reports instead of moving`() {
+        val panel = panelWithText("one\ntwo\n")
+        panel.linePrompt = { "9999" }
+        var notice: String? = null
+        panel.reportNotice = { notice = it }
+
+        panel.goToLine()
+
+        assertEquals(1, panel.editorView().selectionLine(), "the caret must stay where it was")
+        assertTrue(notice != null && "9999" in notice!!, "the user needs to hear about it: $notice")
+    }
+
+    @Test
+    fun `comment toggles the selected block and leaves blank lines alone`() {
+        val panel = panelWithText("a = 1\n\nb = 2\n")
+        panel.editorView().select(0 until panel.scriptText().length)
+
+        panel.commentAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "comment"))
+        assertEquals("// a = 1\n\n// b = 2\n", panel.scriptText())
+
+        panel.commentAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "comment"))
+        assertEquals("a = 1\n\nb = 2\n", panel.scriptText())
+    }
+
+    @Test
+    fun `tab indents every line of the selection`() {
+        val panel = panelWithText("a\n\nb\n")
+        panel.editorView().select(0 until panel.scriptText().length)
+
+        panel.indentAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "indent"))
+        assertEquals("    a\n\n    b\n", panel.scriptText())
+
+        panel.outdentAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "outdent"))
+        assertEquals("a\n\nb\n", panel.scriptText())
+    }
+
+    @Test
+    fun `saving strips trailing whitespace from the document and can be undone`() {
+        val panel = panelWithText("a = 1   \n")
+        val file = panel.currentTab().file!!
+
+        panel.saveScript()
+
+        assertEquals("a = 1\n", file.readText())
+        panel.editorView().undo()
+        assertEquals("a = 1   \n", panel.scriptText(), "the cleanup must be an edit, not a write-time trick")
+    }
+
+    @Test
+    fun `with the switch off saving keeps trailing whitespace`() {
+        val panel = panelWithText("a = 1   \n")
+        val file = panel.currentTab().file!!
+        panel.trimOnSave = false
+
+        panel.saveScript()
+
+        assertEquals("a = 1   \n", file.readText())
+    }
 }

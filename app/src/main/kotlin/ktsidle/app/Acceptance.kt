@@ -361,6 +361,50 @@ object Acceptance {
             expect("changed arguments reset the session", console, "运行上下文已改变")
             expectOutput("the new argument count reached the script", console, "1\nx")
         }
+
+        // 10. 查找、替换与区域操作（S4，工单 05）
+        useScratch("val alpha = 1\nval beta = 2\nval alpha2 = 3\n")
+
+        onEdt { panel.showFind(replacing = false) }
+        onEdt { panel.findBarView().setQuery("alpha") }
+        onEdt { panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "find")) }
+        val found = onEdt { panel.editorView().selectedText() }
+        if (found == "alpha") {
+            out("acceptance: Find selected the first match")
+        } else {
+            problem("Find selected '$found' instead of 'alpha'")
+        }
+
+        onEdt { panel.showFind(replacing = true) }
+        onEdt { panel.findBarView().setQuery("alpha") }
+        onEdt { panel.findBarView().setReplacement("gamma") }
+        onEdt { panel.findBarView().let { bar -> bar.onReplaceAll() } }
+        val replaced = onEdt { panel.scriptText() }
+        if (replaced.contains("gamma") && !replaced.contains("alpha")) {
+            out("acceptance: Replace All rewrote every match")
+        } else {
+            problem("Replace All left the text as: ${replaced.replace("\n", "|")}")
+        }
+        onEdt { panel.hideFind() }
+
+        onEdt { panel.editorView().select(0 until panel.scriptText().length) }
+        onEdt { panel.commentAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "comment")) }
+        val commented = onEdt { panel.scriptText() }
+        if (commented.startsWith("// ")) {
+            out("acceptance: Ctrl+/ commented the selected block")
+        } else {
+            problem("the block was not commented: ${commented.replace("\n", "|")}")
+        }
+        onEdt { panel.commentAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "comment")) }
+
+        onEdt { panel.setScriptText("val spaced = 1   \n") }
+        onEdt { panel.saveScript() }
+        val saved = onEdt { panel.scriptText() }
+        if (saved == "val spaced = 1\n" && scratch.readText() == saved) {
+            out("acceptance: saving stripped trailing whitespace from document and file")
+        } else {
+            problem("trailing whitespace survived the save: ${saved.replace("\n", "|")}")
+        }
     }
 
     /** Waits until the session reports it can accept work again. */

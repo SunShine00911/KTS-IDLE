@@ -1,6 +1,7 @@
 package ktsidle.app
 
 import ktsidle.app.editor.ScriptEditor
+import ktsidle.app.editor.Search
 import ktsidle.app.repl.ReplInput
 import ktsidle.core.KtsSession
 import ktsidle.core.SessionState
@@ -65,7 +66,13 @@ class KtsIdlePanel(
         onStateChanged = { state -> runOnEdt { showState(state) } }
     )
     private val replInput = ReplInput().apply { onSubmit = { submitRepl(it) } }
+    private val findBar = FindBar().apply { isVisible = false }
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+
+    /** Matches of the current query in the current tab, and which one the caret sits on. */
+    private var findMatches: List<IntRange> = emptyList()
+    private var findIndex = -1
+    private var findText = ""
 
     private val documents = mutableListOf<EditorTab>()
     private val tabs = JTabbedPane().apply {
@@ -132,6 +139,8 @@ class KtsIdlePanel(
             notifyTitle()
             // Switching to a tab is the moment the user could notice someone else's edit.
             tabOf(tabs.selectedComponent)?.let(::checkExternalChange)
+            // The matches belonged to the tab that was open; search the new one.
+            if (findBar.isVisible) refreshMatches()
         }
 
         val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorArea(), console).apply {
@@ -153,6 +162,7 @@ class KtsIdlePanel(
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         refreshRecentMenu()
+        wireFindBar()
         minimumSize = Dimension(640, 420)
         showState(session.state)
         notifyTitle()
@@ -325,6 +335,9 @@ class KtsIdlePanel(
     private fun writeTo(tab: EditorTab, target: File): Boolean {
         if (!confirmOverwrite(tab, target)) return false
         return try {
+            // Strip before writing, not while writing: the document has to change so one
+            // Ctrl+Z can put the spaces back (ticket 05).
+            if (trimOnSave) tab.editor.trimTrailingWhitespace()
             val outcome = ScriptFiles.writeAtomically(target, tab.editor.text())
             tab.file = target
             tab.savedText = tab.editor.text()
@@ -662,7 +675,159 @@ class KtsIdlePanel(
             },
             BorderLayout.NORTH
         )
-        add(tabs, BorderLayout.CENTER)
+        add(
+            JPanel(BorderLayout()).apply {
+                add(findBar, BorderLayout.NORTH)
+                add(tabs, BorderLayout.CENTER)
+            },
+            BorderLayout.CENTER
+        )
+    }
+
+    // ---- find, replace, go to line (ticket 05) --------------------------------
+
+    private fun wireFindBar() {
+        findBar.onQueryChanged = { refreshMatches() }
+        findBar.onNext = { findNext(forward = true) }
+        findBar.onPrevious = { findNext(forward = false) }
+        findBar.onSelectAll = { selectAllMatches() }
+        findBar.onReplace = { replaceCurrentMatch() }
+        findBar.onReplaceAll = { replaceAllMatches() }
+        findBar.onClose = { hideFind() }
+    }
+
+    val findAction: Action = action("查找…", KeyStroke.getKeyStroke(KeyEvent.VK_F, menuShortcut)) {
+        showFind(replacing = false)
+    }
+    val replaceAction: Action = action("替换…", KeyStroke.getKeyStroke(KeyEvent.VK_H, menuShortcut)) {
+        showFind(replacing = true)
+    }
+    val findNextAction: Action = action("查找下一个", KeyStroke.getKeyStroke(KeyEvent.VK_F3, 0)) {
+        findNext(forward = true)
+    }
+    val findPreviousAction: Action = action(
+        "查找上一个",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F3, KeyEvent.SHIFT_DOWN_MASK)
+    ) { findNext(forward = false) }
+    val goToLineAction: Action = action("转到行…", KeyStroke.getKeyStroke(KeyEvent.VK_G, menuShortcut)) {
+        goToLine()
+    }
+    val commentAction: Action = action("注释/取消注释", KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, menuShortcut)) {
+        currentTab().editor.toggleComment()
+    }
+    val indentAction: Action = action("缩进选区", null) { currentTab().editor.indentSelection() }
+    val outdentAction: Action = action("反缩进选区", null) { currentTab().editor.outdentSelection() }
+
+    /** Trailing whitespace is stripped on save by default; the menu can turn it off. */
+    internal var trimOnSave: Boolean = true
+
+    fun showFind(replacing: Boolean) {
+        findBar.isVisible = true
+        findBar.showReplacing(replacing)
+        findBar.focusQuery()
+        refreshMatches()
+    }
+
+    fun hideFind() {
+        findBar.isVisible = false
+        findMatches = emptyList()
+        findIndex = -1
+        currentTab().editor.showMatches(emptyList())
+        currentTab().editor.focus()
+    }
+
+    internal fun findBarView(): FindBar = findBar
+
+    /** Recomputes matches from the current tab; the bar shows `current/total`. */
+    private fun refreshMatches() {
+        val editor = currentTab().editor
+        findText = findBar.query()
+        findMatches = if (findText.isEmpty()) emptyList() else editor.findMatches(findText, findBar.options())
+        findIndex = -1
+        editor.showMatches(findMatches)
+        updateFindCounter()
+    }
+
+    /** Ranges go stale as soon as the text changes, so F3 re-runs the search when needed. */
+    private fun ensureMatches() {
+        if (findMatches.isEmpty() || findText != findBar.query() || currentTab().editor.text() != findSourceText) {
+            refreshMatches()
+            findSourceText = currentTab().editor.text()
+        }
+    }
+
+    private var findSourceText = ""
+
+    private fun updateFindCounter() {
+        findBar.setCounter(
+            when {
+                findBar.query().isEmpty() -> ""
+                findMatches.isEmpty() -> "0/0"
+                else -> "${(findIndex + 1).coerceAtLeast(0)}/${findMatches.size}"
+            }
+        )
+    }
+
+    private fun findNext(forward: Boolean) {
+        if (!findBar.isVisible) showFind(replacing = false)
+        ensureMatches()
+        if (findMatches.isEmpty()) return
+        findIndex = if (findIndex !in findMatches.indices) {
+            if (forward) Search.indexAfter(findMatches, currentTab().editor.caretOffset()) else findMatches.lastIndex
+        } else {
+            Search.nextIndex(findMatches, findIndex, forward)
+        }
+        currentTab().editor.select(findMatches[findIndex])
+        updateFindCounter()
+    }
+
+    private fun selectAllMatches() {
+        ensureMatches()
+        currentTab().editor.showMatches(findMatches)
+        statusLabel.text = if (findMatches.isEmpty()) "没有匹配" else "共 ${findMatches.size} 处匹配"
+        updateFindCounter()
+    }
+
+    private fun replaceCurrentMatch() {
+        ensureMatches()
+        if (findIndex !in findMatches.indices) {
+            findNext(forward = true)
+            return
+        }
+        currentTab().editor.replace(findMatches[findIndex], findBar.replacement())
+        refreshMatches()
+        findNext(forward = true)
+    }
+
+    private fun replaceAllMatches() {
+        ensureMatches()
+        if (findMatches.isEmpty()) {
+            statusLabel.text = "没有匹配"
+            return
+        }
+        val count = currentTab().editor.replaceAll(findMatches, findBar.replacement())
+        statusLabel.text = "已替换 $count 处"
+        refreshMatches()
+    }
+
+    /** `Ctrl+G` accepts `42` or `42:5`; a line that does not exist is reported, not clamped. */
+    fun goToLine() {
+        val input = linePrompt("") ?: return
+        val (lineText, columnText) = input.trim().split(":", limit = 2).let { it[0] to it.getOrNull(1) }
+        val line = lineText.trim().toIntOrNull()
+        val column = columnText?.trim()?.toIntOrNull()
+        if (line == null || (columnText != null && column == null)) {
+            reportNotice("请输入行号，或「行:列」")
+            return
+        }
+        val editor = currentTab().editor
+        if (!editor.goToLine(line, column)) {
+            reportNotice("没有第 $line 行（共 ${editor.lineCount()} 行）")
+        }
+    }
+
+    internal var linePrompt: (String) -> String? = { initial ->
+        JOptionPane.showInputDialog(this, "行号（或 行:列）", initial)
     }
 
     private fun buildMenuBar(): JMenuBar {
@@ -694,6 +859,22 @@ class KtsIdlePanel(
             add(item(action("复制", KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { currentTab().editor.copy() }))
             add(item(action("粘贴", KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { currentTab().editor.paste() }))
             add(item(action("全选", KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) { currentTab().editor.selectAll() }))
+            addSeparator()
+            add(item(findAction))
+            add(item(findNextAction))
+            add(item(findPreviousAction))
+            add(item(replaceAction))
+            add(item(goToLineAction))
+        }
+
+        val formatMenu = JMenu("格式").apply {
+            add(item(commentAction))
+            add(item(indentAction))
+            add(item(outdentAction))
+            addSeparator()
+            add(javax.swing.JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
+                addActionListener { trimOnSave = isSelected }
+            })
         }
 
         val viewMenu = JMenu("标签").apply {
@@ -727,6 +908,7 @@ class KtsIdlePanel(
         return JMenuBar().apply {
             add(fileMenu)
             add(editMenu)
+            add(formatMenu)
             add(viewMenu)
             add(runMenu)
         }

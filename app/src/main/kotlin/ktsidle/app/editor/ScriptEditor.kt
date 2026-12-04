@@ -22,6 +22,7 @@ import javax.swing.text.BadLocationException
 import javax.swing.text.DefaultEditorKit
 import javax.swing.text.DefaultHighlighter
 import javax.swing.text.Element
+import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
 import ktsidle.core.ScriptDiagnostic
 
@@ -60,6 +61,10 @@ class ScriptEditor : JPanel(BorderLayout()) {
     /** Background of a line a diagnostic points at, and of the line revealed by a click. */
     private val errorPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xE5, 0xE9))
     private val revealPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xCD, 0xD2))
+
+    /** Every match of the current search (ticket 05); separate from error marks. */
+    private val matchPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xF2, 0xB0))
+    private val matchMarks = mutableListOf<Mark>()
 
     /**
      * Highlighter marks, never document edits: the undo history stays untouched. The range is
@@ -185,6 +190,146 @@ class ScriptEditor : JPanel(BorderLayout()) {
         }
     }
 
+    // ---- search and region editing (ticket 05) -----------------------------
+
+    fun lineCount(): Int = textPane.document.defaultRootElement.elementCount
+
+    fun caretOffset(): Int = textPane.caretPosition
+
+    /** Reveals 1-based [line] and reports whether it exists; the find bar relies on both. */
+    fun goToLine(line: Int, column: Int? = null): Boolean {
+        if (line < 1 || line > lineCount()) return false
+        reveal(line, column)
+        return true
+    }
+
+    fun findMatches(query: String, options: Search.Options): List<IntRange> =
+        Search.findAll(text(), query, options)
+
+    /** Paints every match; marks live in the highlighter, never in the document. */
+    fun showMatches(ranges: List<IntRange>) {
+        clearMatchMarks()
+        ranges.forEach { range ->
+            val tag = textPane.highlighter.addHighlight(range.first, range.last + 1, matchPainter)
+            matchMarks += Mark(tag, range.first until range.last + 1)
+        }
+    }
+
+    fun select(range: IntRange) {
+        textPane.select(range.first, range.last + 1)
+        scrollIntoView(range.first, range.last + 1)
+    }
+
+    fun replace(range: IntRange, replacement: String) {
+        val document = textPane.document
+        try {
+            document.remove(range.first, range.last + 1 - range.first)
+            document.insertString(range.first, replacement, null)
+        } catch (outside: BadLocationException) {
+            throw IllegalStateException("match $range is outside the document", outside)
+        }
+    }
+
+    /**
+     * Replaces every match in one step (ticket 05). Doing it as N separate edits would make
+     * `Ctrl+Z` walk back N times, which is not what undoing "replace all" means.
+     */
+    fun replaceAll(ranges: List<IntRange>, replacement: String, label: String = "全部替换"): Int {
+        if (ranges.isEmpty()) return 0
+        var updated = text()
+        ranges.sortedByDescending { it.first }.forEach { range ->
+            updated = updated.replaceRange(range.first, range.last + 1, replacement)
+        }
+        applyTextEdit(updated, label)
+        return ranges.size
+    }
+
+    fun toggleComment(): Boolean = applyLineEdit("注释") { start, end ->
+        LineEdits.toggleComment(text(), start, end)
+    }
+
+    fun indentSelection(): Boolean = applyLineEdit("缩进") { start, end ->
+        LineEdits.indent(text(), start, end)
+    }
+
+    fun outdentSelection(): Boolean = applyLineEdit("反缩进") { start, end ->
+        LineEdits.outdent(text(), start, end)
+    }
+
+    /**
+     * Applies a line-scoped edit and puts the selection back on the same lines.
+     *
+     * Replacing the whole text collapses the selection to the caret, which would make a
+     * second `Ctrl+/` act on one line instead of the block the user still sees highlighted.
+     */
+    private fun applyLineEdit(label: String, edit: (Int, Int) -> String): Boolean {
+        val start = textPane.selectionStart
+        val end = textPane.selectionEnd
+        val root = textPane.document.defaultRootElement
+        val firstLine = root.getElementIndex(start)
+        val lastLine = root.getElementIndex(if (end > start) end - 1 else start)
+        if (!applyTextEdit(edit(start, end), label)) return false
+        val lines = textPane.document.defaultRootElement
+        val from = lines.getElement(firstLine.coerceIn(0, lines.elementCount - 1)).startOffset
+        val to = lines.getElement(lastLine.coerceIn(0, lines.elementCount - 1)).endOffset
+        textPane.select(from, to)
+        return true
+    }
+
+    /** Cleans trailing whitespace on the document itself, so undo can put it back. */
+    fun trimTrailingWhitespace(): Boolean =
+        applyTextEdit(LineEdits.trimTrailingWhitespace(text()), "去除行尾空白")
+
+    private fun applyTextEdit(newText: String, label: String): Boolean {
+        if (newText == text()) return false
+        replaceWholeText(newText, label)
+        return true
+    }
+
+    private fun replaceWholeText(newText: String, label: String) {
+        val before = text()
+        replaceSilently(newText)
+        undoManager.addEdit(WholeTextEdit(before, newText, label))
+        clearTemporaryMark()
+        highlight()
+    }
+
+    /** Replaces the document without recording edits at all. */
+    private fun replaceSilently(newText: String) {
+        val document = textPane.document
+        val caret = textPane.caretPosition.coerceAtMost(newText.length)
+        document.removeUndoableEditListener(undoListener)
+        try {
+            document.remove(0, document.length)
+            document.insertString(0, newText, null)
+        } catch (outside: BadLocationException) {
+            // The document was already empty: nothing to replace.
+        } finally {
+            document.addUndoableEditListener(undoListener)
+        }
+        textPane.caretPosition = caret
+    }
+
+    private inner class WholeTextEdit(
+        private val before: String,
+        private val after: String,
+        private val label: String
+    ) : AbstractUndoableEdit() {
+        override fun getPresentationName(): String = label
+
+        override fun undo() {
+            super.undo()
+            replaceSilently(before)
+            highlight()
+        }
+
+        override fun redo() {
+            super.redo()
+            replaceSilently(after)
+            highlight()
+        }
+    }
+
     /** Exposed so tests can prove colouring never lands in the undo history. */
     internal fun canUndo(): Boolean = undoManager.canUndo()
 
@@ -234,13 +379,19 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "ktsidle.indent")
         textPane.actionMap.put("ktsidle.indent", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) =
-                textPane.replaceSelection(IndentationPolicy.INDENT_UNIT)
+            override fun actionPerformed(e: ActionEvent) {
+                // A selection indents every line it touches; a bare caret inserts spaces.
+                if (textPane.selectionStart != textPane.selectionEnd) indentSelection()
+                else textPane.replaceSelection(IndentationPolicy.INDENT_UNIT)
+            }
         })
 
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.outdent")
         textPane.actionMap.put("ktsidle.outdent", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = outdentCurrentLine()
+            override fun actionPerformed(e: ActionEvent) {
+                if (textPane.selectionStart != textPane.selectionEnd) outdentSelection()
+                else outdentCurrentLine()
+            }
         })
     }
 
@@ -319,6 +470,11 @@ class ScriptEditor : JPanel(BorderLayout()) {
         errorMarks.clear()
     }
 
+    private fun clearMatchMarks() {
+        matchMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
+        matchMarks.clear()
+    }
+
     private fun scrollIntoView(start: Int, end: Int) {
         val rect = runCatching { textPane.modelToView2D(end) }.getOrNull()
             ?: runCatching { textPane.modelToView2D(start) }.getOrNull()
@@ -328,6 +484,9 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     /** Test seam: the document ranges currently carrying an error background. */
     internal fun errorRanges(): List<IntRange> = errorMarks.map { it.range }
+
+    /** Test seam: the ranges currently highlighted as search matches. */
+    internal fun matchRanges(): List<IntRange> = matchMarks.map { it.range }
 
     /** Test seam: the document range of the temporary reveal mark, if any. */
     internal fun revealRange(): IntRange? = revealMark?.range
