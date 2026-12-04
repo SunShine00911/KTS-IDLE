@@ -1,4 +1,4 @@
-# 11: Check（只编译，不执行）
+# 13: Check（只编译，不执行）
 
 **What to build:** `Run > Check`（`Ctrl+F9`）只把当前文档编译一遍，报告语法/类型错误，**不执行任何用户代码**。这是 S5 的最后一个未覆盖断言：脚本里含 `File("side-effect.txt").writeText("x")`，Check 之后该文件不能出现。
 
