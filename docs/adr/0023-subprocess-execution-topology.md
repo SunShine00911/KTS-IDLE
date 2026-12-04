@@ -36,3 +36,9 @@ status: accepted
 - **验收门槛**：ADR-0012 的闭环场景在子进程实现上全绿；另加一条——`while (true) {}` 运行期间界面可交互，Stop 后 2 秒内回到可运行状态。
 
 > 2026-12-04 附注（ADR-0024）：上面「不在本 ADR 范围内」那条里的括号是错的——`__FILE__` / `args` **不能**靠前置注入解决（探针实测：`Platform declaration clash` 与 `IncompatibleClassChangeError`），只能作为 spawn 参数。同一条附注也修正了预热时机：由「窗口可见后」改为「文档绑定磁盘后」，否则首次 Run 的上下文必然与预热进程不符。长活进程、loopback TCP、Stop = 杀 + 重建三条结论不变。
+
+> 2026-12-05 附注（工单 12）：上面「Windows 上再补 Job Object」已经落地。采用的是 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `AssignProcessToJobObject`，走 JNA 5.14.0（JDK 21 的 `java.lang.foreign` 仍是 preview，要用它就得给启动脚本加 `--enable-preview`，比重一个依赖更难解释）。句柄由操作系统在父进程死亡时关闭，因此不需要任何清理代码——这正是「强杀也要生效」的前提。拿不到 job 时软失败，退回原来的两道防线。
+>
+> 记两个会反复咬人的细节：`SIZE_T` / `ULONG_PTR` **不能**用 JNA 的 `NativeLong`（Win64 的 C `long` 仍是 4 字节），以及内核校验的 `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` 是 **144** 字节——比现代文档多出 `IO_COUNTERS` 之后那 4 个遗留的 `SIZE_T`，按文档算成 112 会被 `ERROR_BAD_LENGTH` 顶回来。实现里干脆按偏移写 `Memory`，并让测试钉住这两个数字。
+>
+> 平台边界没有变：macOS 没有等价机制（`PDEATHSIG` 是 Linux 的），那边强杀父进程仍可能留孤儿。
