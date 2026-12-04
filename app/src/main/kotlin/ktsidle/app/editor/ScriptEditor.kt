@@ -169,6 +169,22 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     fun redo() = if (undoManager.canRedo()) undoManager.redo() else Unit
 
+    /**
+     * Inserts at the caret as a real document edit, so it lands in the undo history.
+     *
+     * A seam for tests that need "the user typed something" without a keyboard: [setText]
+     * deliberately discards the history, which makes it useless for undo assertions.
+     */
+    internal fun type(text: String) {
+        val document = textPane.document
+        try {
+            document.insertString(textPane.caretPosition, text, null)
+            textPane.caretPosition += text.length
+        } catch (outside: BadLocationException) {
+            throw IllegalStateException("caret ${textPane.caretPosition} is outside the document", outside)
+        }
+    }
+
     /** Exposed so tests can prove colouring never lands in the undo history. */
     internal fun canUndo(): Boolean = undoManager.canUndo()
 

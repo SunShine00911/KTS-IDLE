@@ -531,4 +531,181 @@ class KtsIdlePanelTest {
 
         assertFalse(panel.runWithArgumentsAction.isEnabled)
     }
+
+    // ---- ticket 09: several documents in one window -------------------------
+
+    @Test
+    fun `a new tab starts empty and leaves the first one alone`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val a = 1")
+
+        panel.newScript()
+
+        assertEquals(2, panel.tabCount())
+        assertEquals("", panel.scriptText())
+        assertEquals("未命名 — KTS IDLE", panel.documentTitle())
+
+        panel.selectTab(0)
+        assertEquals("val a = 1", panel.scriptText(), "the first document must survive a new tab")
+    }
+
+    @Test
+    fun `each tab keeps its own undo history`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        panel.editorView().type("alpha")
+        panel.newScript()
+        panel.editorView().type("beta")
+
+        assertEquals("beta", panel.scriptText())
+
+        panel.selectTab(0)
+        assertEquals("alpha", panel.scriptText())
+        panel.editorView().undo()
+        assertEquals("", panel.scriptText(), "undo in the first tab reverts the first tab's edit")
+
+        panel.selectTab(1)
+        assertEquals("beta", panel.scriptText(), "the second tab's history is its own")
+    }
+
+    @Test
+    fun `closing a dirty tab asks first and cancel keeps everything`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("dirty")
+        panel.confirmClosePrompt = { CloseChoice.CANCEL }
+
+        assertFalse(panel.closeCurrentTab())
+        assertEquals(1, panel.tabCount())
+        assertEquals("dirty", panel.scriptText())
+    }
+
+    @Test
+    fun `discarding closes the tab and only the last close creates a fresh one`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("dirty")
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+
+        assertTrue(panel.closeCurrentTab())
+        assertEquals(1, panel.tabCount(), "the window never ends up with zero documents")
+        assertEquals("", panel.scriptText())
+        assertEquals("未命名 — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
+    fun `a cancelled save dialog keeps the tab open and still dirty`() {
+        // Ticket 09: "保存 → 在文件选择器里取消" must not close a tab that was never saved.
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("dirty")
+        panel.confirmClosePrompt = { CloseChoice.SAVE }
+        panel.chooseSaveTarget = { null }
+
+        assertFalse(panel.closeCurrentTab())
+        assertEquals(1, panel.tabCount())
+        assertTrue(panel.documentTitle().startsWith("* "), panel.documentTitle())
+    }
+
+    @Test
+    fun `saving on close writes the file and clears the marker`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val kept = 1")
+        val target = File(dir, "kept.kts")
+        panel.confirmClosePrompt = { CloseChoice.SAVE }
+        panel.chooseSaveTarget = { target }
+
+        assertTrue(panel.closeCurrentTab())
+
+        assertEquals("val kept = 1", File(dir, "kept.kts").readText())
+        assertEquals(1, panel.tabCount(), "closing the only tab leaves an empty one behind")
+        assertEquals("未命名 — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
+    fun `opening three files keeps all three tabs`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val files = (1..3).map { index ->
+            File(dir, "doc$index.kts").apply { writeText("val v$index = $index") }
+        }
+
+        files.forEach { panel.loadScript(it) }
+
+        val titles = panel.tabTitles()
+        files.forEach { file ->
+            assertTrue(file.name in titles, "$titles is missing ${file.name}")
+        }
+    }
+
+    @Test
+    fun `opening the same file twice selects the tab instead of duplicating it`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val file = File(dir, "once.kts").apply { writeText("val once = 1") }
+
+        panel.loadScript(file)
+        panel.newScript()
+        val withBlank = panel.tabCount()
+        panel.loadScript(file)
+
+        assertEquals(withBlank, panel.tabCount(), "a second open must reuse the tab, not add one")
+        assertEquals("once.kts — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
+    fun `closing the window asks about every dirty tab and stops on cancel`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val asked = mutableListOf<String>()
+        panel.setScriptText("first")
+        panel.newScript()
+        panel.setScriptText("second")
+        panel.confirmClosePrompt = { tab ->
+            asked += tab.editor.text()
+            CloseChoice.CANCEL
+        }
+
+        assertFalse(panel.confirmCloseAll())
+        assertEquals(2, panel.tabCount(), "a cancel must leave every tab in place")
+        assertEquals(listOf("second"), asked, "the last tab is asked about first")
+
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+        assertTrue(panel.confirmCloseAll())
+    }
+
+    @Test
+    fun `a diagnostic from another tab switches to the tab that owns the file`() {
+        val owner = File(dir, "owner.kts").apply { writeText("val owner = 1\n") }
+        val other = File(dir, "other-tab.kts").apply { writeText("val other = 2\n") }
+        val elsewhere = ScriptDiagnostic(
+            message = "boom",
+            line = 1,
+            frames = listOf(ScriptFrame("Line_0_main", "boom", "owner.kts", 1, isUserCode = true))
+        ).copy(path = owner.absolutePath)
+        val panel = KtsIdlePanel(
+            FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(elsewhere))),
+            direct
+        )
+
+        panel.loadScript(other)
+        panel.loadScript(owner)
+        panel.loadScript(other) // `other` stays selected while its run reports a fault in `owner`
+        panel.runCurrentScript()
+        drainEdt()
+
+        onEdt { panel.consoleView().clickAt(panel.consoleText().indexOf("owner.kts:1")) }
+
+        assertEquals("owner.kts — KTS IDLE", panel.documentTitle(), "the click must select the owner tab")
+        assertEquals(1, panel.editorView().selectionLine())
+    }
+
+    @Test
+    fun `tab titles truncate long names and mark unsaved edits`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val long = File(dir, "a-very-long-script-name-for-the-tab-bar.kts").apply { writeText("1") }
+
+        panel.loadScript(long)
+        val title = panel.tabTitles().first { it.contains("very-long") }
+
+        assertTrue(title.length <= 20, "'$title' is longer than a tab should be")
+        assertTrue(title.endsWith("…"), "'$title' should be truncated, not silently cut")
+
+        panel.setScriptText("2")
+        assertTrue(panel.tabTitles().any { it.startsWith("* ") }, panel.tabTitles().toString())
+    }
 }

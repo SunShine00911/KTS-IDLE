@@ -115,12 +115,19 @@ object Acceptance {
          * ADR-0024 refuses to run an unsaved document, so the later steps write their source
          * into one scratch file and keep reusing its path: the run context stays the same and
          * the execution process is not respawned between steps.
+         *
+         * Since ticket 09 `loadScript` selects the tab that already owns the path instead of
+         * reloading it (reloading would silently discard edits), so the buffer has to be
+         * updated explicitly. Without this the steps would keep running the first source.
          */
         val scratch = Files.createTempFile("ktsidle-acceptance", ".kts").toFile()
 
         fun useScratch(source: String) {
             scratch.writeText(source)
             onEdt { panel.loadScript(scratch) }
+            if (onEdt { panel.scriptText() } != source) {
+                onEdt { panel.setScriptText(source) }
+            }
         }
 
         fun runAction(label: String) {

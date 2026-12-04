@@ -27,13 +27,21 @@ import javax.swing.JMenuItem
 import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JSplitPane
+import javax.swing.JTabbedPane
 import javax.swing.JToolBar
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 
+/** What the user decided when asked about a tab with unsaved edits. */
+internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
+
 /**
- * Main window content for v1: script editor on the left, console on the right,
- * status bar at the bottom (ADR-0015). All execution goes through [KtsSession].
+ * Main window content: tabbed editor on the left, console on the right, status bar at the
+ * bottom (ADR-0015, ADR-0025). All execution goes through [KtsSession].
+ *
+ * Several documents share one window and one execution process. The process is not per tab
+ * (ADR-0023/0024): switching tabs runs nothing, and a run whose document differs from the
+ * process's context rebuilds it — that is the core's decision, not the panel's.
  */
 class KtsIdlePanel(
     private val session: KtsSession,
@@ -41,7 +49,6 @@ class KtsIdlePanel(
     private val runArguments: RunArguments = RunArguments()
 ) : JPanel(BorderLayout()) {
 
-    private val editor = ScriptEditor()
     private val console = ConsoleView()
     private val controller = SessionController(
         session,
@@ -52,6 +59,14 @@ class KtsIdlePanel(
     )
     private val replInput = ReplInput().apply { onSubmit = { submitRepl(it) } }
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+
+    private val documents = mutableListOf<EditorTab>()
+    private val tabs = JTabbedPane().apply {
+        // Ctrl+Tab is the tab switch; leaving it to focus traversal would make the same
+        // keystroke do something different depending on which component has focus.
+        focusTraversalKeysEnabled = false
+    }
+
     private val statusLabel = JLabel("就绪").apply {
         font = font.deriveFont(Font.PLAIN, 12f)
         foreground = Color(0x6B6B6B)
@@ -64,8 +79,6 @@ class KtsIdlePanel(
         add(statusLabel, BorderLayout.WEST)
     }
 
-    private var currentFile: File? = null
-    private var savedText = ""
     private var replHadFocus = false
 
     /** Notified whenever the window title would change. */
@@ -95,13 +108,18 @@ class KtsIdlePanel(
         KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuShortcut)
     ) { sendSelectionToRepl() }
     val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
+    val newTabAction: Action = action("新建标签", KeyStroke.getKeyStroke(KeyEvent.VK_T, menuShortcut)) { newScript() }
+    val closeTabAction: Action = action("关闭标签", KeyStroke.getKeyStroke(KeyEvent.VK_W, menuShortcut)) { closeCurrentTab() }
 
     val menuBar: JMenuBar = buildMenuBar()
 
     init {
-        editor.onModified = { notifyTitle() }
+        tabs.addChangeListener {
+            refreshTabTitles()
+            notifyTitle()
+        }
 
-        val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorWithToolbar(), console).apply {
+        val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorArea(), console).apply {
             resizeWeight = 0.62
             dividerSize = 6
             border = BorderFactory.createEmptyBorder()
@@ -113,9 +131,10 @@ class KtsIdlePanel(
             replInput.setInput(line)
             replInput.focusInput()
         }
-        // Clicking a `file:line` frame reveals that line in the editor (ticket 04).
+        // Clicking a `file:line` frame reveals that line in whichever tab owns the file.
         console.onJumpRequested = ::revealInEditor
 
+        addTab()
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         minimumSize = Dimension(640, 420)
@@ -123,92 +142,192 @@ class KtsIdlePanel(
         notifyTitle()
     }
 
+    // ---- tabs ---------------------------------------------------------------
+
+    private fun addTab(): EditorTab {
+        val tab = EditorTab()
+        tab.editor.onModified = { tabEdited(tab) }
+        documents += tab
+        tabs.addTab(tab.tabTitle(), tab.editor)
+        tabs.setToolTipTextAt(tabs.indexOfComponent(tab.editor), tab.tooltip())
+        return tab
+    }
+
+    internal fun tabCount(): Int = documents.size
+
+    internal fun tabTitles(): List<String> = documents.map { it.tabTitle() }
+
+    internal fun currentTab(): EditorTab = tabOf(tabs.selectedComponent) ?: documents.first()
+
+    private fun tabOf(component: java.awt.Component?): EditorTab? =
+        documents.firstOrNull { it.editor === component }
+
+    internal fun selectTab(index: Int) {
+        if (index !in documents.indices) return
+        tabs.selectedComponent = documents[index].editor
+        documents[index].editor.focus()
+    }
+
+    private fun select(tab: EditorTab) {
+        val index = tabs.indexOfComponent(tab.editor)
+        if (index >= 0) tabs.selectedIndex = index
+    }
+
+    /** Closes [tab], asking first when it holds unsaved edits. Returns false on cancel. */
+    internal fun closeTab(tab: EditorTab): Boolean {
+        if (tab.isDirty) {
+            when (confirmClosePrompt(tab)) {
+                CloseChoice.CANCEL -> return false
+                CloseChoice.SAVE -> {
+                    select(tab)
+                    // A cancelled save dialog means "do not close", not "close anyway".
+                    if (!saveDocument(tab)) return false
+                }
+                CloseChoice.DISCARD -> Unit
+            }
+        }
+        val index = tabs.indexOfComponent(tab.editor)
+        if (index >= 0) tabs.remove(index)
+        documents.remove(tab)
+        // Closing the last tab is not quitting: the window stays usable.
+        if (documents.isEmpty()) addTab()
+        refreshTabTitles()
+        notifyTitle()
+        currentTab().editor.focus()
+        return true
+    }
+
+    fun closeCurrentTab(): Boolean = closeTab(currentTab())
+
+    /**
+     * Asks about every dirty tab before the window closes, last tab first: a user who
+     * cancels halfway should not discover that the earlier tabs were already closed.
+     */
+    fun confirmCloseAll(): Boolean {
+        for (tab in documents.toList().asReversed()) {
+            if (!tab.isDirty) continue
+            when (confirmClosePrompt(tab)) {
+                CloseChoice.CANCEL -> return false
+                CloseChoice.DISCARD -> Unit
+                CloseChoice.SAVE -> {
+                    select(tab)
+                    if (!saveDocument(tab)) return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun tabEdited(tab: EditorTab) {
+        val index = tabs.indexOfComponent(tab.editor)
+        if (index >= 0) tabs.setTitleAt(index, tab.tabTitle())
+        if (tab === currentTab()) notifyTitle()
+    }
+
+    private fun refreshTabTitles() {
+        documents.forEachIndexed { index, tab ->
+            val at = tabs.indexOfComponent(tab.editor)
+            if (at >= 0) {
+                tabs.setTitleAt(at, tab.tabTitle())
+                tabs.setToolTipTextAt(at, tab.tooltip())
+            }
+        }
+    }
+
     // ---- document state -----------------------------------------------------
 
-    fun scriptText(): String = editor.text()
+    fun scriptText(): String = currentTab().editor.text()
 
-    fun setScriptText(source: String) = editor.setText(source)
+    fun setScriptText(source: String) = currentTab().editor.setText(source)
 
     /** True while a run, evaluation or reset is still in flight (used by the bundle acceptance). */
     val isBusy: Boolean get() = controller.isBusy
 
-    fun documentTitle(): String = ScriptFiles.title(currentFile, isDirty())
+    fun documentTitle(): String {
+        val tab = currentTab()
+        return ScriptFiles.title(tab.file, tab.isDirty)
+    }
 
     fun consoleText(): String = console.text()
 
+    /** A new tab rather than a cleared one: nothing the user typed is thrown away. */
     fun newScript() {
-        editor.setText("")
-        savedText = ""
-        currentFile = null
+        select(addTab())
         notifyTitle()
-        editor.focus()
+        currentTab().editor.focus()
     }
 
+    /**
+     * Opens [file] in its own tab, or selects the tab that already has it. Reading the same
+     * file twice must not produce two buffers that can drift apart.
+     */
     fun loadScript(file: File) {
+        val open = documents.firstOrNull { it.file?.absolutePath == file.absolutePath }
+        if (open != null) {
+            select(open)
+            open.editor.focus()
+            return
+        }
         val source = ScriptFiles.read(file)
-        editor.setText(source)
-        savedText = source
-        currentFile = file
+        val tab = addTab()
+        tab.file = file
+        tab.savedText = source
+        tab.lastKnown = ScriptFiles.stamp(file)
+        tab.editor.setText(source)
+        select(tab)
+        refreshTabTitles()
         notifyTitle()
         // ADR-0024: warm the execution process for this document now, so the first F5 does
         // not also pay the compiler start-up.
         controller.prepare(file.absolutePath)
-        editor.focus()
+        tab.editor.focus()
     }
 
-    /** Saves to the current file, asking for a name when there is none yet. */
-    fun saveScript(): Boolean {
-        val file = currentFile ?: return saveScriptAs()
-        ScriptFiles.write(file, scriptText())
-        savedText = scriptText()
-        notifyTitle()
-        statusLabel.text = "已保存 ${file.name}"
-        return true
-    }
+    /** Saves the current tab, asking for a name when there is none yet. */
+    fun saveScript(): Boolean = saveDocument(currentTab())
 
     fun saveScriptTo(file: File) {
-        val target = ScriptFiles.withKtsExtension(file)
-        ScriptFiles.write(target, scriptText())
-        currentFile = target
-        savedText = scriptText()
+        writeTo(currentTab(), ScriptFiles.withKtsExtension(file))
+    }
+
+    private fun saveDocument(tab: EditorTab): Boolean {
+        val file = tab.file ?: return saveDocumentAs(tab)
+        return writeTo(tab, file)
+    }
+
+    private fun saveDocumentAs(tab: EditorTab): Boolean {
+        val chosen = chooseSaveTarget(tab.file) ?: return false
+        return writeTo(tab, ScriptFiles.withKtsExtension(chosen))
+    }
+
+    private fun writeTo(tab: EditorTab, target: File): Boolean = try {
+        ScriptFiles.write(target, tab.editor.text())
+        tab.file = target
+        tab.savedText = tab.editor.text()
+        tab.lastKnown = ScriptFiles.stamp(target)
+        refreshTabTitles()
         notifyTitle()
         statusLabel.text = "已保存 ${target.name}"
         controller.prepare(target.absolutePath)
+        true
+    } catch (failure: Exception) {
+        // A failed save must be visible: silently keeping the dirty marker is how people
+        // lose a morning of work.
+        statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
+        false
     }
 
     /**
-     * Runs the editor's text and paints the diagnostics back onto it: the console says what
-     * failed, the editor says where (ticket 04). The document path travels with the request so
-     * a future multi-tab window can route a click to the right tab (ticket 09).
+     * Runs the current tab and paints the diagnostics back onto it: the console says what
+     * failed, the editor says where (ticket 04). The tab is captured before the run so a
+     * result cannot land in a different document the user switched to meanwhile.
      */
     fun runCurrentScript(args: List<String> = emptyList()) {
+        val tab = currentTab()
         val target = documentForRun() ?: return
-        controller.runScript(scriptText(), target.absolutePath, args) { result ->
-            runOnEdt { editor.showDiagnostics(result.errors) }
+        controller.runScript(tab.editor.text(), target.absolutePath, args) { result ->
+            runOnEdt { tab.editor.showDiagnostics(result.errors) }
         }
-    }
-
-    /**
-     * A run needs a real file: `__FILE__` must point at it (ADR-0024), and a dirty document
-     * has to reach disk first or the script would read its own stale contents. Cancelling
-     * the save dialog therefore cancels the run.
-     */
-    private fun documentForRun(): File? {
-        val existing = currentFile
-        if (existing == null && !saveScriptAs()) {
-            statusLabel.text = "请先保存后再运行"
-            return null
-        }
-        val target = currentFile ?: return null
-        if (isDirty()) {
-            val saved = runCatching { saveScript() }
-                .getOrElse { failure ->
-                    statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
-                    return null
-                }
-            if (!saved) return null
-        }
-        return target
     }
 
     /**
@@ -223,9 +342,52 @@ class KtsIdlePanel(
         runCurrentScript(Arguments.parse(text))
     }
 
-    /** Test seam: receives the remembered text, returns the raw input or null on cancel. */
+    /**
+     * A run needs a real file: `__FILE__` must point at it (ADR-0024), and a dirty document
+     * has to reach disk first or the script would read its own stale contents. Cancelling
+     * the save dialog therefore cancels the run.
+     */
+    private fun documentForRun(): File? {
+        val tab = currentTab()
+        if (tab.file == null && !saveDocumentAs(tab)) {
+            statusLabel.text = "请先保存后再运行"
+            return null
+        }
+        if (tab.isDirty && !saveDocument(tab)) return null
+        return tab.file
+    }
+
+    // ---- test seams for modal dialogs ---------------------------------------
+
+    /** Returns the raw argument text, or null when the user cancels. */
     internal var argumentsPrompt: (String) -> String? = { initial ->
         ScriptDialogs.askRunArguments(this, initial)
+    }
+
+    /** Which choice the user made about an unsaved tab. */
+    internal var confirmClosePrompt: (EditorTab) -> CloseChoice = { tab -> askCloseChoice(tab) }
+
+    /** Where "save as" points; null when the user cancels. */
+    internal var chooseSaveTarget: (File?) -> File? = { current ->
+        ScriptDialogs.chooseScriptToSave(this, current)
+    }
+
+    private fun askCloseChoice(tab: EditorTab): CloseChoice {
+        val choice = JOptionPane.showOptionDialog(
+            this,
+            "「${tab.displayName}」有未保存的修改，是否保存？",
+            "KTS IDLE",
+            JOptionPane.YES_NO_CANCEL_OPTION,
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            arrayOf("保存", "不保存", "取消"),
+            "保存"
+        )
+        return when (choice) {
+            0 -> CloseChoice.SAVE
+            1 -> CloseChoice.DISCARD
+            else -> CloseChoice.CANCEL
+        }
     }
 
     /** Kills the execution process; the variables go with it (ADR-0023). */
@@ -260,48 +422,35 @@ class KtsIdlePanel(
 
     internal fun consoleView(): ConsoleView = console
 
-    internal fun editorView(): ScriptEditor = editor
+    internal fun editorView(): ScriptEditor = currentTab().editor
 
     /**
-     * Reveals a console frame in the editor. A frame from another document is ignored for
-     * now: this window has exactly one document, and jumping to the wrong one would lie
-     * (ticket 09 brings the routing).
+     * Reveals a console frame in the tab that owns the file (ticket 09). A file that is no
+     * longer open is not an error: the console line stays clickable and does nothing.
      */
     private fun revealInEditor(target: JumpTarget) {
-        val current = currentFile?.absolutePath
-        if (target.path != null && target.path != current) return
-        editor.reveal(target.line, target.column)
+        val path = target.path
+        if (path == null) {
+            currentTab().editor.reveal(target.line, target.column)
+            return
+        }
+        val owner = documents.firstOrNull { it.file?.absolutePath == path } ?: return
+        select(owner)
+        owner.editor.reveal(target.line, target.column)
     }
 
     /** Sends the editor's selection (or the caret's line) to the same session. */
     fun sendSelectionToRepl() {
-        submitRepl(editor.selectedOrLineText())
+        submitRepl(currentTab().editor.selectedOrLineText())
     }
 
     fun resetSession() = controller.reset()
 
-    /** Returns false when the user decides to stay (cancel, or a cancelled save dialog). */
-    fun confirmDiscard(): Boolean {
-        if (!isDirty()) return true
-        val choice = JOptionPane.showConfirmDialog(
-            this,
-            "当前脚本尚未保存，是否保存？",
-            "KTS IDLE",
-            JOptionPane.YES_NO_CANCEL_OPTION,
-            JOptionPane.QUESTION_MESSAGE
-        )
-        return when (choice) {
-            JOptionPane.YES_OPTION -> saveScript()
-            JOptionPane.NO_OPTION -> true
-            else -> false
-        }
-    }
-
-    fun focusEditor() = editor.focus()
+    fun focusEditor() = currentTab().editor.focus()
 
     // ---- layout -------------------------------------------------------------
 
-    private fun editorWithToolbar(): JPanel = JPanel(BorderLayout()).apply {
+    private fun editorArea(): JPanel = JPanel(BorderLayout()).apply {
         add(
             JToolBar().apply {
                 isFloatable = false
@@ -313,35 +462,51 @@ class KtsIdlePanel(
             },
             BorderLayout.NORTH
         )
-        add(editor, BorderLayout.CENTER)
+        add(tabs, BorderLayout.CENTER)
     }
 
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
         val fileMenu = JMenu("文件").apply {
-            add(item(action("新建", KeyStroke.getKeyStroke(KeyEvent.VK_N, shortcut)) {
-                if (confirmDiscard()) newScript()
-            }))
+            add(item(newTabAction))
+            add(item(closeTabAction))
+            addSeparator()
             add(item(action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, shortcut)) {
-                if (confirmDiscard()) ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel)?.let(::loadScript)
+                ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel)?.let(::loadScript)
             }))
             add(item(action("保存", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut)) { saveScript() }))
             add(item(action("另存为…", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut or KeyEvent.SHIFT_DOWN_MASK)) {
-                saveScriptAs()
+                saveDocumentAs(currentTab())
             }))
             addSeparator()
             add(item(action("退出", KeyStroke.getKeyStroke(KeyEvent.VK_Q, shortcut)) { requestCloseThroughWindow() }))
         }
 
         val editMenu = JMenu("编辑").apply {
-            add(item(action("撤销", KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { editor.undo() }))
-            add(item(action("重做", KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { editor.redo() }))
+            add(item(action("撤销", KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { currentTab().editor.undo() }))
+            add(item(action("重做", KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { currentTab().editor.redo() }))
             addSeparator()
-            add(item(action("剪切", KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { editor.cut() }))
-            add(item(action("复制", KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { editor.copy() }))
-            add(item(action("粘贴", KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { editor.paste() }))
-            add(item(action("全选", KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) { editor.selectAll() }))
+            add(item(action("剪切", KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { currentTab().editor.cut() }))
+            add(item(action("复制", KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { currentTab().editor.copy() }))
+            add(item(action("粘贴", KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { currentTab().editor.paste() }))
+            add(item(action("全选", KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) { currentTab().editor.selectAll() }))
+        }
+
+        val viewMenu = JMenu("标签").apply {
+            add(item(action("下一个标签", KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.CTRL_DOWN_MASK)) {
+                cycleTab(1)
+            }))
+            add(item(action(
+                "上一个标签",
+                KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK)
+            ) { cycleTab(-1) }))
+            addSeparator()
+            for (slot in 1..9) {
+                add(item(action("标签 $slot", KeyStroke.getKeyStroke(KeyEvent.VK_1 + slot - 1, KeyEvent.CTRL_DOWN_MASK)) {
+                    selectTab(slot - 1)
+                }))
+            }
         }
 
         val runMenu = JMenu("运行").apply {
@@ -359,8 +524,16 @@ class KtsIdlePanel(
         return JMenuBar().apply {
             add(fileMenu)
             add(editMenu)
+            add(viewMenu)
             add(runMenu)
         }
+    }
+
+    private fun cycleTab(step: Int) {
+        if (documents.size < 2) return
+        val from = tabs.selectedIndex
+        val next = Math.floorMod(from + step, documents.size)
+        selectTab(next)
     }
 
     private fun item(action: Action) = JMenuItem(action)
@@ -374,19 +547,10 @@ class KtsIdlePanel(
             override fun actionPerformed(e: ActionEvent) = body()
         }
 
-    private fun saveScriptAs(): Boolean {
-        val target = ScriptDialogs.chooseScriptToSave(this, currentFile) ?: return false
-        saveScriptTo(target)
-        return true
-    }
-
     private fun requestCloseThroughWindow() {
         val window = SwingUtilities.getWindowAncestor(this) as? JFrame ?: return
         window.dispatchEvent(java.awt.event.WindowEvent(window, java.awt.event.WindowEvent.WINDOW_CLOSING))
     }
-
-    /** Dirty means "text differs from what is on disk", so undo back to the saved text clears it. */
-    private fun isDirty(): Boolean = scriptText() != savedText
 
     private fun setRunning(running: Boolean) {
         if (running) replHadFocus = replInput.hasFocus()

@@ -7,7 +7,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class AcceptanceTest {
 
@@ -48,6 +50,7 @@ class AcceptanceTest {
     }
 
     @Test
+    @Timeout(value = 8, unit = TimeUnit.MINUTES)
     fun `the acceptance scenario runs on the shipped examples through the real core`() {
         val examples = examplesDirectory()
         assumeTrue(examples != null, "examples/ not found from ${System.getProperty("user.dir")}")

@@ -24,6 +24,9 @@ tasks.test {
     // 49s measured on an idle machine, but AcceptanceTest carries a 180s per-step wait
     // constant, so the task budget has to clear that with room to spare.
     timeout.set(Duration.ofMinutes(6))
-    systemProperty("junit.jupiter.execution.timeout.default", "3m")
+    // The acceptance scenario drives five scripts end to end and carries its own 180s
+    // per-step wait, so a 3m cap would kill a slow-but-working run before it could explain
+    // itself. Ordinary cases finish in well under a second.
+    systemProperty("junit.jupiter.execution.timeout.default", "5m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
 }
