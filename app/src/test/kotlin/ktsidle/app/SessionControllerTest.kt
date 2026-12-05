@@ -23,8 +23,8 @@ class SessionControllerTest {
 
     private class ThrowingSession : KtsSession {
         override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult =
-            throw IllegalStateException("boom")
-        override fun evaluate(expression: String): ExecutionResult = throw IllegalStateException("boom")
+            error("boom")
+        override fun evaluate(expression: String): ExecutionResult = error("boom")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = error("unused")
         override fun reset() = error("unused")

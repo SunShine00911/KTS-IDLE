@@ -69,9 +69,10 @@ class FramesTest {
             )
         )
 
-        val decoded = Frames.readResponse(
-            ByteArrayInputStream(encode { Frames.writeResponse(it, response(status = ResponseStatus.Error, diagnostics = listOf(diagnostic))) })
-        )!!.diagnostics.single()
+        val bytes = encode {
+            Frames.writeResponse(it, response(status = ResponseStatus.Error, diagnostics = listOf(diagnostic)))
+        }
+        val decoded = Frames.readResponse(ByteArrayInputStream(bytes))!!.diagnostics.single()
 
         assertEquals(diagnostic, decoded)
         assertEquals(DiagnosticSeverity.Warning, decoded.severity, "the severity code must not collapse to the default")

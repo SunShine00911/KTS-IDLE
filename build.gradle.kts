@@ -3,6 +3,8 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
+    // ADR-0028: static analysis is a single gate, applied to every Kotlin module below.
+    alias(libs.plugins.detekt) apply false
 }
 
 allprojects {
@@ -10,7 +12,7 @@ allprojects {
     version = "0.1.0-SNAPSHOT"
 }
 
-// ADR-0009: the baseline is JDK 21. Gradle runs on the locally available JDK 22,
+// ADR-0009: the baseline is JDK 21. Gradle may run on a newer JDK than the bytecode target,
 // so pin both Java and Kotlin bytecode to 21 instead of relying on the launcher JVM.
 // Configured once here so every JVM module stays consistent.
 subprojects {
@@ -24,9 +26,31 @@ subprojects {
         extensions.configure<KotlinJvmProjectExtension> {
             compilerOptions {
                 jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+                // ADR-0028: detekt cannot see a redundant `!!` without type resolution
+                // (`UnnecessaryNotNullOperator` silently passes `"x"!!` under PSI-only
+                // analysis). The compiler already reports it, so the warning is promoted
+                // to an error instead of being left in scrollback. Baseline is zero
+                // warnings, verified with --rerun-tasks.
+                allWarningsAsErrors.set(true)
             }
         }
     }
+}
+
+// ADR-0028: detekt is the static-analysis gate (the compiler's own warnings, promoted to
+// errors above, cover what needs type resolution). It runs on the whole module (main and
+// test), not just production sources: the four redundant `!!` this baseline found were in
+// tests, and a test that cannot pass without a needless assertion is worth flagging too.
+subprojects {
+    apply(plugin = "io.gitlab.arturbosch.detekt")
+    configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
+        buildUponDefaultConfig = true
+        config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+        // No baseline: `maxIssues: 0` in the config is the point (ADR-0028).
+        baseline = null
+    }
+    // No `detekt-formatting` on purpose: its ktlint rules demand one argument per line,
+    // which fights this repo's compact call style. See ADR-0028 for the measurement.
 }
 
 // ADR-0021: the launch bundle is reproducible, so archives must not embed timestamps.

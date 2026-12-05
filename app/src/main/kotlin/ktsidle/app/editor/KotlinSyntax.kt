@@ -157,12 +157,12 @@ object KotlinSyntax {
         when {
             text[i] == '0' && i + 1 < n && (text[i + 1] == 'x' || text[i + 1] == 'X') -> {
                 i += 2
-                while (i < n && (text[i].isDigit() || text[i] in 'a'..'f' || text[i] in 'A'..'F' || text[i] == '_')) i++
+                while (i < n && (text[i].isHexDigit() || text[i] == '_')) i++
             }
 
             text[i] == '0' && i + 1 < n && (text[i + 1] == 'b' || text[i + 1] == 'B') -> {
                 i += 2
-                while (i < n && (text[i] == '0' || text[i] == '1' || text[i] == '_')) i++
+                while (i < n && (text[i].isBinaryDigit() || text[i] == '_')) i++
             }
 
             else -> {
@@ -190,6 +190,12 @@ object KotlinSyntax {
     private fun isIdentifierStart(c: Char) = c.isLetter() || c == '_'
 
     private fun isIdentifierPart(c: Char) = c.isLetterOrDigit() || c == '_'
+
+    /** Digits of a `0x` literal; the separator `_` is handled by each loop. */
+    private fun Char.isHexDigit() = isDigit() || this in 'a'..'f' || this in 'A'..'F'
+
+    /** Digits of a `0b` literal. */
+    private fun Char.isBinaryDigit() = this == '0' || this == '1'
 }
 
 /** True when [offset] falls inside a string, char or comment token. */

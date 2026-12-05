@@ -1,0 +1,115 @@
+# ADR-0028: detekt is the only static-analysis gate.
+#
+# `buildUponDefaultConfig` in the build script means this file only states what differs
+# from detekt 1.23.8's defaults. Every deviation below carries its reason; a rule is never
+# disabled merely because the code currently violates it.
+#
+# Rule-set names come from detekt's own `default-detekt-config.yml`: the exception rules
+# live under `exceptions` (not `complexity`), and `ThrowsCount`/`LoopWithTooManyJumpStatements`
+# live under `style`.
+
+build:
+  # A single issue fails `./gradlew build`. There is no baseline file: a baseline would
+  # legalize today's findings and nobody would look at them again.
+  maxIssues: 0
+
+exceptions:
+  # Every session boundary catches `Exception` on purpose: a script may throw any type,
+  # and ADR-0023/0027 turn every failure into a session state instead of a stack trace.
+  # Narrowing the caught type would let an unusual script exception escape the boundary.
+  TooGenericExceptionCaught:
+    active: false
+
+  # The caught exception is deliberately dropped, and the variable name says why:
+  # `missing` (file gone), `unsupported` (no atomic move, fallback taken), `replaced`
+  # (result superseded), `outside` (document already empty), `eof` (stream ended),
+  # `failure` (Job Object unavailable, degrade). Extending detekt's own allow-list keeps
+  # the rule active for a genuinely silent `catch (e: Exception) {}`.
+  SwallowedException:
+    allowedExceptionNameRegex: '_|(unused|expected|missing|unsupported|replaced|outside|eof|failure)'
+
+complexity:
+  # `request`, `onExchangeFailure` and `openChild` throw several distinct exceptions because
+  # the protocol has several distinct failures (`SessionReplacedException`,
+  # `SessionCrashedException`, `IllegalStateException` for a live-but-broken pipe).
+  # Collapsing them would erase the distinction the UI uses to decide between "reset the
+  # session" and "tell the user".
+
+  # Swing panels are assembly points: KtsIdlePanel (74) wires menus, tabs, console and
+  # status bar; ScriptEditor (61) wires document listeners, actions and highlighting. The
+  # function count tracks the number of widgets, not the number of responsibilities.
+  # Splitting them is a refactor with its own ticket, not a lint fix.
+  TooManyFunctions:
+    thresholdInClasses: 30
+    # `Frames` is the protocol's serializer: one read/write pair per payload type, so the
+    # count is the payload count. `SessionContract` is a contract — one function per shared
+    # case, run against both implementations — so its length is coverage, not a god-object.
+    thresholdInObjects: 15
+    # Test classes are collections of cases by design; their function count is the number
+    # of scenarios, and splitting one class into three would only scatter the setup.
+    excludes: ['**/KtsIdlePanel.kt', '**/ScriptEditor.kt', '**/SessionContract.kt', '**/src/test/**']
+
+  LargeClass:
+    excludes: ['**/KtsIdlePanel.kt', '**/KtsIdlePanelTest.kt']
+
+  # A hand-written lexer is a state machine: `tokenize` and `scanNumber` branch on one
+  # character at a time and carry an index plus a mode. Cutting them into smaller functions
+  # means threading that state through parameters, which reads worse, not better.
+  CyclomaticComplexMethod:
+    excludes: ['**/editor/KotlinSyntax.kt', '**/Acceptance.kt']
+  NestedBlockDepth:
+    excludes: ['**/editor/KotlinSyntax.kt']
+
+  # `Acceptance.runSteps` is a scenario script: one line per user-visible step, in order.
+  # Its length is the scenario's length, and extracting helpers would hide the sequence.
+  # `buildMenuBar` is the same argument for a menu tree.
+  LongMethod:
+    excludes: ['**/editor/KotlinSyntax.kt', '**/Acceptance.kt', '**/KtsIdlePanel.kt']
+
+  # `FramesTest.response` has seven parameters, all defaulted; call sites name the two or
+  # three they care about. Positional-order mistakes are impossible when every argument is
+  # named and defaulted.
+  LongParameterList:
+    ignoreDefaultParameters: true
+
+style:
+  # 122 findings, essentially all of them colors (`Color(0x6B6B6B)`), font sizes, pixel
+  # insets, protocol enum codes and array indices. Naming a shade of grey
+  # (`STATUS_LABEL_GREY`) moves the value away from the one place it is read and adds no
+  # information. Values that carry meaning already have names (`MAX_FRAME_BYTES`,
+  # `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
+  MagicNumber:
+    active: false
+
+  # Guard clauses are the house style (see every ADR in docs/adr). Counting them as
+  # returns punishes the very shape this codebase uses to avoid nesting.
+  # `SelfTest.run` returns an exit code from each step; `handshake` is three rejection
+  # gates in a row. Both are guard chains with a message attached, which detekt's
+  # `excludeGuardClauses` does not recognize.
+  ReturnCount:
+    excludeGuardClauses: true
+    max: 3
+    excludes: ['**/SelfTest.kt', '**/host/HostMain.kt']
+
+  # A state-machine loop legitimately breaks on several conditions in a row. The gutter
+  # loop skips lines above the clip, breaks below it and paints the rest — same shape.
+  LoopWithTooManyJumpStatements:
+    excludes: ['**/editor/KotlinSyntax.kt', '**/editor/LineNumberGutter.kt']
+
+  # The protocol layer classifies failures; see the note under `complexity`.
+  ThrowsCount:
+    excludes: ['**/ProcessSession.kt']
+
+  # ADR-0028: 140 instead of 120. Comments in this repo quote paths, protocol fields and
+  # command lines; 120 forces explanatory prose to wrap, which reads worse than the long
+  # line. The one 144-column line is wrapped rather than raising the limit to 150.
+  MaxLineLength:
+    maxLineLength: 140
+
+naming:
+  # JNA binds by the exported symbol name. `CreateJobObjectW` is the Win32 function, and
+  # renaming it to `createJobObjectW` would require a mapper and hide the symbol being called.
+  # Backticked test names (`fun \`a crashed child is replaced\`()`) are the JUnit idiom and
+  # are excluded by path rather than by loosening the pattern for production code.
+  FunctionNaming:
+    excludes: ['**/windows/JobObject.kt', '**/src/test/**']

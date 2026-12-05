@@ -348,10 +348,10 @@ class ProcessSession(
         child?.takeIf { it.isAlive && matches(requested) }?.let { return it }
         spawnLock.withLock {
             child?.takeIf { it.isAlive && matches(requested) }?.let { return it }
-            if (closed) throw IllegalStateException("会话已关闭")
+            check(!closed) { "会话已关闭" }
             if (requested != null && !matches(requested)) retireChild()
             openChild(initial = startupMillisValue < 0, context = requested ?: currentContext)
-            return child ?: throw IllegalStateException("执行进程尚未就绪")
+            return child ?: error("执行进程尚未就绪")
         }
     }
 

@@ -113,7 +113,7 @@ class OrphanTest {
             process.destroyForcibly()
             error("the probe did not report everything in time (parent=$parentPid child=$hostPid beat=$heartbeat):\n$seen")
         }
-        return Probe(parentPid, hostPid, heartbeat!!, process)
+        return Probe(parentPid, hostPid, heartbeat, process)
     }
 
     private fun killParent(pid: Long) {

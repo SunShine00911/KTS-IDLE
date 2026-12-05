@@ -4,6 +4,10 @@ junit = "5.12.2"
 # Ticket 12 / ADR-0023: the only way to reach CreateJobObject from the JVM without a
 # hand-built JNI dll. Pinned deliberately — this one is on the startup path.
 jna = "5.14.0"
+# ADR-0028: one static-analysis tool for both defect and formatting rules. 1.23.8 is the
+# newest release the Aliyun mirrors carry (2.0.0 is absent), and it analyzes by PSI only,
+# so it does not drift with the Kotlin compiler version.
+detekt = "1.23.8"
 
 [libraries]
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
@@ -20,3 +24,4 @@ jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }

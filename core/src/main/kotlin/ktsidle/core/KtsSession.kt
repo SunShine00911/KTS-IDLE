@@ -257,31 +257,7 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         }
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
-        val originalOut = System.out
-        val originalErr = System.err
-        val currentEngine = engine
-        val lineNo = nextLineNo++
-
-        // Kotlin 2.4's REPL evaluator injects previous snippets itself; passing explicit
-        // constructor args here would duplicate them ("wrong number of arguments: 5 expected: 3").
-        val scriptArgs = ScriptArgsWithTypes(emptyArray(), emptyArray<KClass<out Any>>())
-
-        val compiled: ReplCompileResult
-        val evaluated: ReplEvalResult?
-        try {
-            System.setOut(PrintStream(out, true, UTF_8))
-            System.setErr(PrintStream(err, true, UTF_8))
-            compiled = currentEngine.compiler.compile(
-                currentEngine.compilerState,
-                ReplCodeLine(lineNo, 0, preparedSource)
-            )
-            evaluated = if (compiled is ReplCompileResult.CompiledClasses) {
-                currentEngine.evaluator.eval(currentEngine.evaluatorState, compiled, scriptArgs, null)
-            } else null
-        } finally {
-            System.setOut(originalOut)
-            System.setErr(originalErr)
-        }
+        val (compiled, evaluated) = compileAndEvaluate(preparedSource, nextLineNo++, out, err)
 
         val errors = when (compiled) {
             is ReplCompileResult.Error -> parseDiagnostics(compiled.message, injectedLines, path, scope).toMutableList()
@@ -318,6 +294,43 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         )
     }
 
+    /**
+     * Compiles and evaluates one line with the process streams redirected into [out]/[err].
+     *
+     * The REPL engine writes every `println` straight to `System.out`, so swapping the streams
+     * around the call is the only way to capture what a snippet prints. That is a side effect on
+     * the whole process, which is why it lives in one function whose `finally` always restores
+     * them — inside [runSnippet] it was easy to read past the restore and think it optional.
+     */
+    private fun compileAndEvaluate(
+        source: String,
+        lineNo: Int,
+        out: ByteArrayOutputStream,
+        err: ByteArrayOutputStream
+    ): Pair<ReplCompileResult, ReplEvalResult?> {
+        // Kotlin 2.4's REPL evaluator injects previous snippets itself; passing explicit
+        // constructor args here would duplicate them ("wrong number of arguments: 5 expected: 3").
+        val scriptArgs = ScriptArgsWithTypes(emptyArray(), emptyArray<KClass<out Any>>())
+        val currentEngine = engine
+        val originalOut = System.out
+        val originalErr = System.err
+        try {
+            System.setOut(PrintStream(out, true, UTF_8))
+            System.setErr(PrintStream(err, true, UTF_8))
+            val compiled = currentEngine.compiler.compile(
+                currentEngine.compilerState,
+                ReplCodeLine(lineNo, 0, source)
+            )
+            val evaluated = if (compiled is ReplCompileResult.CompiledClasses) {
+                currentEngine.evaluator.eval(currentEngine.evaluatorState, compiled, scriptArgs, null)
+            } else null
+            return compiled to evaluated
+        } finally {
+            System.setOut(originalOut)
+            System.setErr(originalErr)
+        }
+    }
+
     companion object {
         private const val PLACEHOLDER_FILE = "session.kts"
 
@@ -339,20 +352,32 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
             val diagnostics = mutableListOf<ScriptDiagnostic>()
             for ((index, line) in source.lineSequence().withIndex()) {
                 val trimmed = line.trimStart()
-                val isHeaderLine = trimmed.isBlank() ||
-                    trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") ||
-                    trimmed.startsWith("package ") || trimmed.startsWith("import ") || trimmed.startsWith("@file:")
-                if (!isHeaderLine) break
-                if (!trimmed.startsWith("@file:DependsOn")) continue
-                val coordinate = DEPENDS_ON.find(trimmed)?.groupValues?.get(1) ?: continue
-                if (MavenCoordinate.parse(coordinate) != null) continue
-                diagnostics += ScriptDiagnostic(
-                    message = "依赖坐标格式无效：'$coordinate'，应为 group:artifact:version",
-                    path = path,
-                    line = (index + 1 - injectedLines).coerceAtLeast(1)
-                )
+                if (!isHeaderLine(trimmed)) break
+                val invalid = invalidCoordinate(trimmed, path, index + 1 - injectedLines)
+                if (invalid != null) diagnostics += invalid
             }
             return diagnostics
+        }
+
+        /** Header lines of a file annotation are blank, comments, `package`, `import` or `@file:`. */
+        private fun isHeaderLine(trimmed: String): Boolean =
+            trimmed.isBlank() ||
+                trimmed.startsWith("//") ||
+                trimmed.startsWith("/*") ||
+                trimmed.startsWith("*") ||
+                trimmed.startsWith("package ") ||
+                trimmed.startsWith("import ") ||
+                trimmed.startsWith("@file:")
+
+        /** The diagnostic for one bad `@file:DependsOn` line, or null when it is fine. */
+        private fun invalidCoordinate(trimmed: String, path: String?, line: Int): ScriptDiagnostic? {
+            val coordinate = DEPENDS_ON.find(trimmed)?.groupValues?.get(1) ?: return null
+            if (MavenCoordinate.parse(coordinate) != null) return null
+            return ScriptDiagnostic(
+                message = "依赖坐标格式无效：'$coordinate'，应为 group:artifact:version",
+                path = path,
+                line = line.coerceAtLeast(1)
+            )
         }
 
         /** Split a REPL error message into diagnostics with source-mapped positions. */

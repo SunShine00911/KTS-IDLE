@@ -1002,7 +1002,7 @@ class KtsIdlePanelTest {
         panel.reportNotice = { notice = it }
         panel.recentItems().first { it.text == "first.kts" }.doClick()
 
-        assertTrue(notice != null && "不存在" in notice!!, "clicking a missing file must say so: $notice")
+        assertTrue(notice != null && "不存在" in notice, "clicking a missing file must say so: $notice")
         assertEquals(listOf("second.kts"), panel.recentItems().map { it.text })
     }
 
@@ -1021,7 +1021,7 @@ class KtsIdlePanelTest {
             file.setWritable(true)
         }
 
-        assertTrue(reported != null && "无法保存" in reported!!, "the user has to learn why: $reported")
+        assertTrue(reported != null && "无法保存" in reported, "the user has to learn why: $reported")
         assertTrue(panel.statusText().startsWith("保存失败"), panel.statusText())
         assertEquals("old", file.readText())
         assertEquals(listOf("readonly.kts"), dir.list()!!.filter { it.startsWith("readonly") }.sorted())
@@ -1100,7 +1100,7 @@ class KtsIdlePanelTest {
         panel.goToLine()
 
         assertEquals(1, panel.editorView().selectionLine(), "the caret must stay where it was")
-        assertTrue(notice != null && "9999" in notice!!, "the user needs to hear about it: $notice")
+        assertTrue(notice != null && "9999" in notice, "the user needs to hear about it: $notice")
     }
 
     @Test
