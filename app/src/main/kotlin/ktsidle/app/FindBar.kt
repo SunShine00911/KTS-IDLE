@@ -106,11 +106,22 @@ class FindBar : JPanel(BorderLayout()) {
         })
 
         // Esc anywhere in the bar puts the user back in the text.
+        //
+        // The binding has to be reachable from the text fields, not only from this panel: Swing
+        // routes a keystroke from the focused component upwards through the ancestors'
+        // WHEN_ANCESTOR_OF_FOCUSED_COMPONENT maps and never consults a parent's WHEN_FOCUSED
+        // one. The query field always holds the keyboard, so a panel-only binding left Esc dead.
         val escapes = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)
-        inputMap.put(escapes, "find-close")
-        actionMap.put("find-close", object : AbstractAction() {
+        val close = object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) = onClose()
-        })
+        }
+        actionMap.put("find-close", close)
+        inputMap.put(escapes, "find-close")
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(escapes, "find-close")
+        for (field in listOf(queryField, replaceField)) {
+            field.inputMap.put(escapes, "find-close")
+            field.actionMap.put("find-close", close)
+        }
     }
 
     fun options(): Search.Options = Search.Options(caseBox.isSelected, wordBox.isSelected)
@@ -133,6 +144,9 @@ class FindBar : JPanel(BorderLayout()) {
     internal fun setReplacement(text: String) {
         replaceField.text = text
     }
+
+    /** Test seam: the field that actually holds the keyboard when the bar is open. */
+    internal fun queryFieldView(): JTextField = queryField
 
     fun showReplacing(replacing: Boolean) {
         replaceRow.isVisible = replacing
