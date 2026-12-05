@@ -371,6 +371,9 @@ class KtsIdlePanel(
         tab.file = file
         tab.savedText = source
         tab.lastKnown = ScriptFiles.stamp(file)
+        // ADR-0030: the argument line is part of the document's state, so opening a file
+        // brings back the line it was last run with — and nothing from the tab before it.
+        tab.runArguments = runArguments.of(file)
         tab.editor.setText(source)
         select(tab)
         refreshTabTitles()
@@ -403,6 +406,9 @@ class KtsIdlePanel(
 
     private fun writeTo(tab: EditorTab, target: File): Boolean {
         if (!confirmOverwrite(tab, target)) return false
+        // Asked before the write binds the tab to `target`: a first save or a Save As moves
+        // the document to a new path, and its argument line has to move with it (ADR-0030).
+        val rebinding = !tab.isBoundTo(target)
         return try {
             // Strip before writing, not while writing: the document has to change so one
             // Ctrl+Z can put the spaces back (ticket 05).
@@ -420,6 +426,9 @@ class KtsIdlePanel(
             }
             recentFiles.remember(target)
             refreshRecentMenu()
+            // The old path keeps its own line: the file it names may still exist, and it is
+            // the one that was actually run last. Only the new binding gets a copy.
+            if (rebinding) runArguments.remember(target, tab.runArguments)
             // A save is not a context switch (ADR-0026): this only reaches for an idle session.
             controller.prepare(target.absolutePath)
             true
@@ -553,14 +562,22 @@ class KtsIdlePanel(
     }
 
     /**
-     * Runs the current document with arguments (ticket 08). Order matters: the document is
-     * saved first, so cancelling the save cancels the whole action instead of opening an
-     * argument dialog for a run that could not happen.
+     * Runs the current document with arguments (ticket 08, ADR-0030). Order matters: the
+     * document is saved first, so cancelling the save cancels the whole action instead of
+     * opening an argument dialog for a run that could not happen.
+     *
+     * The dialog starts from this document's own line — never the previous tab's — and
+     * cancelling leaves both the tab and the store untouched: "not this time" is not an
+     * edit to the document.
      */
     fun runWithArguments() {
         documentForRun() ?: return
-        val text = argumentsPrompt(runArguments.last()) ?: return
-        runArguments.remember(text)
+        // Read the tab after the save: Save As is what gave an untitled document its path,
+        // and the line has to land under the path the run will actually use.
+        val tab = currentTab()
+        val text = argumentsPrompt(tab.runArguments) ?: return
+        tab.runArguments = text
+        runArguments.remember(tab.file, text)
         runCurrentScript(Arguments.parse(text))
     }
 

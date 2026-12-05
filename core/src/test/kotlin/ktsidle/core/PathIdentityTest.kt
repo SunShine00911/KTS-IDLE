@@ -50,4 +50,23 @@ class PathIdentityTest {
         assertTrue(PathIdentity.same("a\u0000b", "a\u0000b"))
         assertFalse(PathIdentity.same("a\u0000b", "a\u0000c"))
     }
+
+    @Test
+    fun `identity is one value per file, not per spelling`() {
+        assertEquals(PathIdentity.identity(path("demo.kts")), PathIdentity.identity(path(".", "demo.kts")))
+        assertFalse(PathIdentity.identity(path("a.kts")) == PathIdentity.identity(path("b.kts")))
+    }
+
+    @Test
+    fun `identity folds case only where the platform does`() {
+        val lower = PathIdentity.identity(path("demo.kts"))
+        val upper = PathIdentity.identity(path("DEMO.kts"))
+
+        assertEquals(windows, lower == upper)
+    }
+
+    @Test
+    fun `identity of an unparsable path is the string itself`() {
+        assertEquals("a\u0000b", PathIdentity.identity("a\u0000b"))
+    }
 }

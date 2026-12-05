@@ -607,29 +607,142 @@ class KtsIdlePanelTest {
     }
 
     @Test
-    fun `the dialog opens with the last arguments and remembers what was typed`() {
+    fun `the dialog opens with this document's line, never another one's`() {
         val settings = MemorySettings()
+        val input = File(dir, "input.kts").apply { writeText("println(1)") }
+        val other = File(dir, "other.kts").apply { writeText("println(2)") }
+        val line = "\"a b\" --flag"
         var shown: String? = null
 
-        val first = panelWithArgs(settings = settings)
-        withFile(first)
-        first.argumentsPrompt = { initial ->
+        val panel = panelWithArgs(settings = settings)
+        panel.loadScript(input)
+        panel.argumentsPrompt = { initial ->
             shown = initial
-            "a b"
+            line
         }
-        first.runWithArguments()
+        panel.runWithArguments()
 
         assertEquals("", shown, "the first dialog has nothing to prefill")
 
+        panel.loadScript(other)
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+
+        assertEquals("", shown, "another document must not inherit what this one was run with")
+
+        panel.selectTab(0)
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+
+        assertEquals(line, shown, "the raw text comes back, quotes and all")
+    }
+
+    @Test
+    fun `two tabs keep their own lines while switching back and forth`() {
+        val a = File(dir, "a.kts").apply { writeText("println(1)") }
+        val b = File(dir, "b.kts").apply { writeText("println(2)") }
+        var shown: String? = null
+        val panel = panelWithArgs()
+
+        panel.loadScript(a)
+        panel.argumentsPrompt = { "--from-a" }
+        panel.runWithArguments()
+
+        panel.loadScript(b)
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            "--from-b"
+        }
+        panel.runWithArguments()
+
+        assertEquals("", shown, "switching tabs must not carry the other tab's line over")
+
+        panel.selectTab(0)
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+        assertEquals("--from-a", shown)
+
+        panel.selectTab(1)
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+        assertEquals("--from-b", shown)
+    }
+
+    @Test
+    fun `arguments follow a document saved under a new name`() {
+        val settings = MemorySettings()
+        val target = File(dir, "saved-later.kts")
+        var shown: String? = null
+
+        val first = panelWithArgs(settings = settings)
+        first.chooseSaveTarget = { target }
+        first.argumentsPrompt = { "--keep me" }
+        first.runWithArguments()
+
         val second = panelWithArgs(settings = settings)
-        withFile(second, name = "again.kts")
+        second.loadScript(target)
         second.argumentsPrompt = { initial ->
             shown = initial
             null
         }
         second.runWithArguments()
 
-        assertEquals("a b", shown, "the raw text comes back, quotes and all")
+        assertEquals("--keep me", shown, "the line was written under the path the document ended up with")
+    }
+
+    @Test
+    fun `closing a tab keeps its line for the next open`() {
+        val target = File(dir, "reopen.kts").apply { writeText("println(1)") }
+        var shown: String? = null
+        val panel = panelWithArgs()
+
+        panel.loadScript(target)
+        panel.argumentsPrompt = { "--remembered" }
+        panel.runWithArguments()
+        panel.closeCurrentTab()
+
+        panel.loadScript(target)
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+
+        assertEquals("--remembered", shown, "closing a tab is not the user forgetting its arguments")
+    }
+
+    @Test
+    fun `cancelling the dialog leaves the document's line alone`() {
+        val target = File(dir, "cancel-args.kts").apply { writeText("println(1)") }
+        var shown: String? = null
+        val panel = panelWithArgs()
+
+        panel.loadScript(target)
+        panel.argumentsPrompt = { "--kept" }
+        panel.runWithArguments()
+
+        panel.argumentsPrompt = { null }
+        panel.runWithArguments()
+
+        panel.argumentsPrompt = { initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+
+        assertEquals("--kept", shown, "'do not run this time' is not 'change the arguments'")
     }
 
     @Test

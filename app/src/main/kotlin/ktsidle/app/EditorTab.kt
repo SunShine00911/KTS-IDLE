@@ -27,6 +27,15 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     /** What [file] looked like when this tab last agreed with it (ticket 10). */
     var lastKnown: FileStamp? = null
 
+    /**
+     * The argument line this document was last run with, as the user typed it (ADR-0030).
+     *
+     * Kept as text, not a parsed list: the dialog has to show the quotes and spaces the
+     * user wrote, and parsing twice would also mean two places able to disagree about where
+     * an argument ends.
+     */
+    var runArguments: String = ""
+
     val isDirty: Boolean get() = editor.text() != savedText
 
     val displayName: String get() = file?.name ?: UNTITLED

@@ -15,7 +15,15 @@ data class RunContext(val path: Path, val args: List<String>) {
     /** Name shown in the console when the session is reset because the context changed. */
     val displayName: String get() = path.fileName?.toString() ?: path.toString()
 
-    fun sameAs(other: RunContext): Boolean = args == other.args && PathIdentity.same(path, other.path)
+    /**
+     * Same document and same arguments means "reuse the session".
+     *
+     * The document half goes through [PathIdentity.identity] so this comparison and the
+     * one the UI uses for tabs cannot disagree (ADR-0030) — a context that looks like the
+     * same file here has to look like the same file there.
+     */
+    fun sameAs(other: RunContext): Boolean =
+        args == other.args && PathIdentity.identity(path) == PathIdentity.identity(other.path)
 
     companion object {
         /** Normalises [path] so two spellings of the same file compare equal. */
