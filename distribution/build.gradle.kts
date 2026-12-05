@@ -134,7 +134,7 @@ val bundle = tasks.register("bundle") {
 
     doLast {
         val root = bundleDir.get().asFile
-        root.deleteRecursively()
+        clearBundleDir(root)
 
         val batch = windowsLauncher(mainClass)
         val shell = unixLauncher(mainClass)
@@ -517,6 +517,26 @@ fun treeHash(root: File): Pair<String, Int> {
             count++
         }
     return digest.hex() to count
+}
+
+/**
+ * Wipes the bundle output, or says why it cannot (ticket 17).
+ *
+ * `deleteRecursively()` reports failure by returning `false`, and the next `copyTo` then dies
+ * with `FileAlreadyExistsException` — a message pointing at the leftover file instead of the
+ * process holding it. The usual cause is a launcher started from this very directory: its JVM
+ * keeps the jars under `lib` mapped, so Windows refuses the delete without an error worth
+ * reading.
+ */
+fun clearBundleDir(root: File) {
+    if (!root.exists()) return
+    if (!root.deleteRecursively() && root.exists()) {
+        throw GradleException(
+            "无法清空 ${root.absolutePath}：目录仍被占用。" +
+                "最常见的原因是上一轮从该目录启动的 kts-idle 还在运行（bin\\kts-idle.bat 拉起的 javaw.exe），" +
+                "占着 lib 下的 jar。先关掉它（或 taskkill /F /IM javaw.exe），再重跑这个任务。"
+        )
+    }
 }
 
 fun sha256(file: File): String {
