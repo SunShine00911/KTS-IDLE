@@ -35,3 +35,4 @@
 - [0027 请求不设读超时，I/O 失败先杀进程](./0027-no-request-read-timeout.md)
 - [0028 静态检查只有 detekt 与编译器警告两条线](./0028-static-analysis-detekt-and-compiler-warnings.md)
 - [0029 CI 只覆盖构建与打包，界面验收不进默认 CI](./0029-ci-covers-build-and-bundle-not-the-gui-acceptance.md)
+- [0030 运行参数属于文档，不是全局记忆](./0030-run-arguments-belong-to-the-document.md)

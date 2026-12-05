@@ -179,7 +179,7 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 | --- | --- | --- |
 | [23 反斜杠只在能转义时转义](./issues/23-arguments-backslash-literal.md) | S5（Windows 路径作为参数） | 08 |
 | [24 路径比较统一走 PathIdentity](./issues/24-path-identity.md) | S7 / S3（同一文件的不同拼写） | 07 |
-| [25 运行参数按文档记忆](./issues/25-per-document-run-arguments.md) | S5（未定） | 需先定 ADR |
+| [25 运行参数按文档记忆](./issues/25-per-document-run-arguments.md) | S5 | ADR-0030 |
 
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
