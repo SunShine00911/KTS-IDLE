@@ -31,3 +31,7 @@
 - [0023 执行拓扑为长活执行进程 + loopback 协议](./0023-subprocess-execution-topology.md)
 - [0024 运行上下文绑定执行进程](./0024-run-context-bound-to-execution-process.md)
 - [0025 多文档为单窗口多标签](./0025-multi-tab-single-window.md)
+- [0026 预热只填空闲会话，永不重置](./0026-prewarm-never-resets.md)
+- [0027 请求不设读超时，I/O 失败先杀进程](./0027-no-request-read-timeout.md)
+- [0028 静态检查只有 detekt 与编译器警告两条线](./0028-static-analysis-detekt-and-compiler-warnings.md)
+- [0029 CI 只覆盖构建与打包，界面验收不进默认 CI](./0029-ci-covers-build-and-bundle-not-the-gui-acceptance.md)

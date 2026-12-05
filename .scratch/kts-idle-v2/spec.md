@@ -163,6 +163,16 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 | [16 查找条 Esc 从输入框可达](./issues/16-find-bar-escape.md) | S4 | 05 |
 | [17 bundle 占用时可读诊断](./issues/17-bundle-in-use-diagnostic.md) | 打包（反复验收） | — |
 
+第四批（工程化，ADR-0028 / 0029 已 accepted，2026-12-05 由审查的 P3 开出）：
+
+| 工单 | 场景 | 依赖 |
+| --- | --- | --- |
+| [18 Gradle wrapper 升到 8.14.5](./issues/18-gradle-wrapper-8-14-5.md) | 构建（Kotlin 2.5 的最低要求） | — |
+| [19 接 detekt 并清零基线](./issues/19-detekt-baseline.md) | 构建（静态检查进 `build`） | 18 |
+| [20 GitHub Actions CI](./issues/20-ci-workflow.md) | 构建（Windows runner） | 18, 19 |
+| [21 补 MIT 许可证](./issues/21-mit-license.md) | 仓库元数据 | — |
+| [22 acceptance 截图改为可选](./issues/22-acceptance-screenshot-optional.md) | 验收（桌面会话前提） | — |
+
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。
