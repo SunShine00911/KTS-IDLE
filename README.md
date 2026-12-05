@@ -18,6 +18,8 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 **2026-12-05 一轮全仓审查后的四条边界修正**（ADR-0026 / 0027，工单 14–17）：预热不再重置会话（Ctrl+S 与打开文件丢变量）、请求不再有 5 分钟读超时且通信失败必杀旧进程、查找条 Esc 从输入框可达、bundle 被占用时给人话诊断。主干功能未动，340 条用例、46 项验收断言全绿。
 
+**2026-12-05 工程化补强**（ADR-0028 / 0029，工单 18–22）：Gradle wrapper 从 8.14.3 升到 8.14.5（镜像上没有 8.14.4，取满足 Kotlin 2.5 下限的最小版本）；接入 detekt 并把 233 条基线清零（真问题 9 条，其余按文件排除并写明理由）；编译器警告升级为错误，冗余 `!!` 由编译器拦下；GitHub Actions 在 Windows runner 上跑 `build detekt bundle checkBundle`；补 MIT 许可证；acceptance 的截图改为按需开启，文档说清它需要桌面会话。
+
 - 规格：`.scratch/kts-idle-v1/spec.md`；`.scratch/kts-idle-v2/spec.md`（含覆盖矩阵，每补一行就改判定，是活文档）
 - 工单：`.scratch/kts-idle-v1/issues/`、`.scratch/kts-idle-v2/issues/`
 - 决策：`docs/adr/`
@@ -27,7 +29,8 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 依赖与 Gradle 发行包统一走阿里云镜像，不使用官方源（见 `settings.gradle.kts` 与 `gradle/wrapper/gradle-wrapper.properties`）。
 
 ```bash
-./gradlew build                 # 构建全部模块
+./gradlew build                 # 构建全部模块（含测试、detekt 与编译器警告检查）
+./gradlew detekt                # 只跑静态分析；配置在 config/detekt/detekt.yml
 ./gradlew :core:test            # 运行执行核心测试
 ./gradlew :app:test             # 运行界面层测试
 ./gradlew :app:run              # 启动桌面应用
@@ -42,6 +45,8 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 ./gradlew :distribution:guiSmoke     # 按双击路径起窗口，确认标题出现后关掉（仅 Windows）
 ```
 
+`build` 会先失败于两件事：Kotlin 编译警告（`allWarningsAsErrors`）与 `detekt` 的任何一条报告（`maxIssues: 0`）。规则为什么这么配、哪些规则按文件排除，写在 `config/detekt/detekt.yml` 的注释与 ADR-0028 里。
+
 启动包解压后双击 `bin/kts-idle.bat`（macOS/Linux 用 `bin/kts-idle`）即可，无需安装 JDK 或设置 `JAVA_HOME`。包内 `bundle-manifest.txt` 记录了构建用的 JDK、模块清单与每个 jar、示例的哈希。
 
 ## 验收（工单 07）
@@ -52,7 +57,15 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 `./gradlew :distribution:acceptance` 做的是同一件事，但把 zip 解到一个**刚清空的目录**，并清掉 `JAVA_HOME`/`CLASSPATH`、把 `PATH` 限制在系统目录；运行前先断言这套环境里 `where java` 失败。证据边界：同一台机器、同一个用户目录（`~/.m2` 与用户配置共用），没有模拟缺 VC++ 运行库、杀软拦截等；真机双击仍需人工确认一次（ADR-0022）。
 
-Gradle 8.14.3，Kotlin 2.4.21（版本目录 `gradle/libs.versions.toml`），字节码目标 JVM 21。模块：`:core`（执行核心）、`:app`（Swing 界面）、`:distribution`（启动包）。
+**acceptance 需要桌面会话**：它会真的开窗，并让 `java.awt.Robot` 走完查找、运行、Reset；没有桌面就没有可点的东西。截图是证据而不是证明，默认不拍，需要时加 `-Pktsidle.screenshot=<路径>`。只想验证「包内运行时能编译并跑脚本」而不开窗，用 `:distribution:checkBundle`。
+
+Gradle 8.14.5，Kotlin 2.4.21（版本目录 `gradle/libs.versions.toml`），字节码目标 JVM 21。模块：`:core`（执行核心）、`:app`（Swing 界面）、`:distribution`（启动包）。
+
+## 持续集成
+
+`.github/workflows/ci.yml` 在 `windows-latest` 上跑 `build detekt bundle checkBundle`，JDK 21 只用于构建与 jlink，不进包。选 Windows 是因为 `.bat` 启动器、Job Object 与 `cmd /c` 的引号规则只在这里有真实语义。
+
+**CI 绿不等于验收通过**：界面验收（`acceptance`）不在默认流水线里，托管 runner 没有交互桌面，跑必红。它由 `workflow_dispatch` 手动触发，目标是一台注册了 `desktop` 标签的自托管 Windows 机器（ADR-0029）。
 
 ## 决策流程
 
@@ -76,3 +89,7 @@ Gradle 8.14.3，Kotlin 2.4.21（版本目录 `gradle/libs.versions.toml`），�
 ## 远端
 
 `https://github.com/SunShine00911/KTS-IDLE.git`
+
+## 许可
+
+[MIT](./LICENSE)，版权 2026 SunShine00911。
