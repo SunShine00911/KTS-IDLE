@@ -52,10 +52,36 @@ class ArgumentsTest {
     }
 
     @Test
-    fun `backslash escapes quotes and itself`() {
+    fun `backslash escapes quotes but not another backslash`() {
         assertEquals(listOf("a\"b"), Arguments.parse("a\\\"b"))
         assertEquals(listOf("a'b"), Arguments.parse("'a\\'b'"))
-        assertEquals(listOf("C:\\temp"), Arguments.parse("C:\\\\temp"))
+        // `\\` used to be the only way to write one backslash. It is not any more: the
+        // doubled form is kept as typed, because collapsing it would make a UNC path
+        // impossible to express.
+        assertEquals(listOf("C:\\\\temp"), Arguments.parse("C:\\\\temp"))
+    }
+
+    /**
+     * The parser's own rule is "never invent a value the user did not type". Treating the
+     * backslash before every character as an escape broke that: `C:\temp` arrived as
+     * `C:temp`, and `-Dlog=C:\logs\a.log` lost two characters.
+     */
+    @Test
+    fun `a windows path keeps its backslashes`() {
+        assertEquals(listOf("C:\\temp"), Arguments.parse("C:\\temp"))
+        assertEquals(listOf("-Dlog=C:\\logs\\a.log"), Arguments.parse("-Dlog=C:\\logs\\a.log"))
+        assertEquals(listOf("C:\\Program Files\\app"), Arguments.parse("C:\\Program\\ Files\\app"))
+    }
+
+    @Test
+    fun `a unc path keeps both leading backslashes`() {
+        assertEquals(listOf("\\\\server\\share"), Arguments.parse("\\\\server\\share"))
+        assertEquals(listOf("\\\\server\\share\\a.txt"), Arguments.parse("\\\\server\\share\\a.txt"))
+    }
+
+    @Test
+    fun `a backslash before a quote inside quotes still escapes it`() {
+        assertEquals(listOf("a\"b"), Arguments.parse("\"a\\\"b\""))
     }
 
     @Test
