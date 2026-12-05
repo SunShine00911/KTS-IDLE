@@ -20,6 +20,8 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 **2026-12-05 工程化补强**（ADR-0028 / 0029，工单 18–22）：Gradle wrapper 从 8.14.3 升到 8.14.5（镜像上没有 8.14.4，取满足 Kotlin 2.5 下限的最小版本）；接入 detekt 并把 233 条基线清零（真问题 9 条，其余按文件排除并写明理由）；编译器警告升级为错误，冗余 `!!` 由编译器拦下；GitHub Actions 在 Windows runner 上跑 `build detekt bundle checkBundle`；补 MIT 许可证；acceptance 的截图改为按需开启，文档说清它需要桌面会话。
 
+**2026-12-05 两条小一致性修正**（工单 23、24）：参数解析里的反斜杠只在引号与空白前转义，`C:\temp` 与 `\\server\share` 原样到达脚本（原来会变成 `C:temp`）；路径比较统一到 `PathIdentity`，同一文件的不同拼写（`./`、Windows 大小写）只占一个标签、只命中一次诊断跳转、只占一格最近文件。第三条「运行参数按文档记忆」需要先定 ADR，已开单记录（工单 25）。
+
 - 规格：`.scratch/kts-idle-v1/spec.md`；`.scratch/kts-idle-v2/spec.md`（含覆盖矩阵，每补一行就改判定，是活文档）
 - 工单：`.scratch/kts-idle-v1/issues/`、`.scratch/kts-idle-v2/issues/`
 - 决策：`docs/adr/`

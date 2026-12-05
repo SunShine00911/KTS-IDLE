@@ -30,13 +30,13 @@ v2 要同时处理这两类，并留下一个能反复量的东西：**一份把
 
 | # | 维度 | v1 现状（实测/源码） | v2 判定 | 场景 | 依赖 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 启动与窗口 | 单窗口单文档；New/Open 会替换当前内容；无 Recent Files | 已覆盖（S7 绿）：`JTabbedPane` 多文档、每标签独立撤销/光标/脏标记、关闭三选一与窗口逐标签询问、扩展名/诊断按 path 路由、Recent Files 挂在文件菜单（2026-12-05，`KtsIdlePanelTest` 12 条）；**不跟多窗口** | S7 | ADR-0025 |
+| 1 | 启动与窗口 | 单窗口单文档；New/Open 会替换当前内容；无 Recent Files | 已覆盖（S7 绿）：`JTabbedPane` 多文档、每标签独立撤销/光标/脏标记、关闭三选一与窗口逐标签询问、扩展名/诊断按 path 路由、Recent Files 挂在文件菜单（2026-12-05，`KtsIdlePanelTest` 13 条）；同一文件的不同拼写（`./`、大小写）只占一个标签、只命中一次跳转（`PathIdentity`，`PathIdentityTest` 5 条）；**不跟多窗口** | S7 | ADR-0025 |
 | 2 | Shell 输入 | 底部单行 `JTextField`，历史只上/下翻，无续行 | 已覆盖（S1 绿）：多行与 `...` 续行、前缀历史、旧输入回填、8 行封顶（2026-12-04，`ReplInputTest` 13 条 + `--acceptance` 5 步） | S1 | — |
 | 3 | Shell 控制 | 只有 Reset；Reset 排在运行队列后，不能中断在跑的脚本 | 已覆盖（S2 绿）：Stop（杀+重建）、Restart、崩溃自愈（`ProcessSessionLifecycleTest` 10 条）、请求不设读超时且 I/O 失败先杀子进程（ADR-0027，`ProcessSessionLifecycleTest`「a failed exchange kills a child that is still running」）、运行分隔线与耗时（`RunBlocks`，`SessionControllerTest` 6 条，2026-12-05）、强杀父进程不留孤儿（Windows Job Object，`OrphanTest` 双向对照 + `JobObjectTest` 5 条，JNA 5.14.0，软失败，`-Dktsidle.jobObject=false` 可关） | S2 | ADR-0023 |
 | 4 | 编辑效率 | 高亮、行号、回车缩进、Tab/Shift+Tab | 已覆盖（S4 绿）：非模态查找条（全部匹配高亮 + `1/2` 计数，Esc 从输入框可达）、单次/全部替换（整体一次撤销）、区分大小写与整词、Ctrl+G 转到行、Ctrl+/ 整块注释、选区 Tab/Shift+Tab、保存去尾空格可关（2026-12-05，`SearchTest` 6 条 + `LineEditsTest` 9 条 + `KtsIdlePanelTest` 9 条 + `FindBarTest` 2 条 + `--acceptance` 4 步）；不跟 Find in Files、补全 | S4 | — |
-| 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 11 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 步）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）、预热不重置会话（ADR-0026，`SessionContract`「warming another document keeps the session」× 2 实现 + `ProcessSessionLifecycleTest`「preparing another document leaves the running child alone」）；不承诺 cwd | S5 | ADR-0024 |
+| 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 14 条，含 Windows 路径与 UNC 原样保留 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 步）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）、预热不重置会话（ADR-0026，`SessionContract`「warming another document keeps the session」× 2 实现 + `ProcessSessionLifecycleTest`「preparing another document leaves the running child alone」）；不承诺 cwd | S5 | ADR-0024 |
 | 6 | 错误与调试 | 编译错误有行列文本；运行异常只有消息，无类型、无帧、无跳转 | 已覆盖（S3 绿）：异常类型 + 过滤后的栈帧 + `file:line`/`行 L, 列 C` 点击跳转 + 编辑器逐行高亮（2026-12-04，`SessionContract` 3 条 + `DiagnosticTextTest` 7 条 + `ScriptEditorTest` 8 条 + `--acceptance` 7 步）；不跟 Debugger | S3 | ADR-0023（协议 v2 带 `frames`/`path`/`severity`） |
-| 7 | 文件工作流 | `writeText` 直写；无外部修改检测；无 Save Copy As | 已覆盖（S6 绿）：`(mtime,size)` 外部修改检测（切标签 + 窗口获焦）、临时文件 + 原子改名、失败弹窗不吞、Save Copy As 不改绑定、Recent Files 10 条（2026-12-05，`ScriptFilesTest` 7 条 + `RecentFilesTest` 5 条 + `KtsIdlePanelTest` 8 条） | S6 | — |
+| 7 | 文件工作流 | `writeText` 直写；无外部修改检测；无 Save Copy As | 已覆盖（S6 绿）：`(mtime,size)` 外部修改检测（切标签 + 窗口获焦）、临时文件 + 原子改名、失败弹窗不吞、Save Copy As 不改绑定、Recent Files 10 条（2026-12-05，`ScriptFilesTest` 7 条 + `RecentFilesTest` 6 条 + `KtsIdlePanelTest` 8 条） | S6 | — |
 | 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 已覆盖（S8 绿）：独立位置标签 `Ln L, Col C`（随光标、随标签）、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单剪切/复制/粘贴/转到行、Help → Kotlin Docs（无浏览器时给地址而非静默）（2026-12-05，`ScriptEditorTest` 6 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 项）；不跟主题/键位配置 | S8 | — |
 
 维护方式：一行补完 → 判定改为「已覆盖（Sx 绿）」→ 在行尾追加测试名与日期。若某行改成「不跟」，必须写理由，不能默默降级。
@@ -172,6 +172,14 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 | [20 GitHub Actions CI](./issues/20-ci-workflow.md) | 构建（Windows runner） | 18, 19 |
 | [21 补 MIT 许可证](./issues/21-mit-license.md) | 仓库元数据 | — |
 | [22 acceptance 截图改为可选](./issues/22-acceptance-screenshot-optional.md) | 验收（桌面会话前提） | — |
+
+第五批（2026-12-05 由审查的「小一致性」项开出，无新 ADR）：
+
+| 工单 | 场景 | 依赖 |
+| --- | --- | --- |
+| [23 反斜杠只在能转义时转义](./issues/23-arguments-backslash-literal.md) | S5（Windows 路径作为参数） | 08 |
+| [24 路径比较统一走 PathIdentity](./issues/24-path-identity.md) | S7 / S3（同一文件的不同拼写） | 07 |
+| [25 运行参数按文档记忆](./issues/25-per-document-run-arguments.md) | S5（未定） | 需先定 ADR |
 
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
