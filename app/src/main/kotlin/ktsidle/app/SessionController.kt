@@ -82,9 +82,13 @@ class SessionController(
     val sessionState: SessionState get() = session.state
 
     /**
-     * Warms the execution process for [path] without touching the console (ADR-0024). It
-     * shares the single background executor with runs, so a run queued right after a save
+     * Warms the execution process for [path] without touching the console (ADR-0024, ADR-0026).
+     * It shares the single background executor with runs, so a run queued right after a save
      * waits for the warm-up instead of racing it.
+     *
+     * No `args` are passed on purpose: they only matter while the session is empty, and at
+     * that moment the window does not yet know what the next Run will ask for. Carrying the
+     * last used arguments here would only move when the context switches, not whether.
      */
     fun prepare(path: String) {
         executor.execute { runCatching { session.prepare(path) } }

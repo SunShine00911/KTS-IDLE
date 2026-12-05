@@ -56,9 +56,14 @@ interface KtsSession {
     fun check(source: String, path: String?): List<ScriptDiagnostic>
 
     /**
-     * Spawns (or warms) the execution process for [path] / [args] without running anything,
-     * so the first Run does not pay the compiler warm-up. Safe to call repeatedly; the
-     * in-process implementation has nothing to warm and does nothing.
+     * Warms the execution process for [path] / [args] without running anything, so the first
+     * Run does not pay the compiler warm-up. Safe to call repeatedly; the in-process
+     * implementation has nothing to warm and does nothing.
+     *
+     * **A warm-up never resets the session** (ADR-0026). It fills an idle session and stops
+     * there: if a process is already serving another document, it is left alone, and the
+     * context moves only when a Run asks for a different one. That is what lets the window
+     * warm up on open and on save without costing the user their variables.
      */
     fun prepare(path: String, args: List<String> = emptyList())
 

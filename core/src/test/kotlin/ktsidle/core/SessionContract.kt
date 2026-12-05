@@ -1,6 +1,7 @@
 package ktsidle.core
 
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -146,6 +147,23 @@ interface SessionContract {
             session.evaluate("contractCtx").errors.isNotEmpty(),
             "variables from the previous document must be gone"
         )
+    }
+
+    /**
+     * ADR-0026: warming the process for another document is a performance hint, not a context
+     * switch. Opening or saving a file must never cost the user the variables they just built —
+     * only a Run may do that, and a Run says so in the console.
+     */
+    @Test
+    fun `contract - warming another document keeps the session`() {
+        val notices = CopyOnWriteArrayList<String>()
+        session.addListener { event -> if (event is SessionEvent.Notice) notices += event.message }
+
+        session.runInContract("val contractWarm = 1")
+        session.prepare(otherDocumentPath(), emptyList())
+
+        assertEquals("1", session.evaluate("contractWarm").value, "a warm-up must not reset the session")
+        assertTrue(notices.none { "重置" in it }, "a warm-up must not announce a reset, got $notices")
     }
 
     /** The common path: same document, new source. Nothing may be reset. */

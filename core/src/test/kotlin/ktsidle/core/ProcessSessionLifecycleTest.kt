@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -65,6 +66,61 @@ class ProcessSessionLifecycleTest {
             "variables must not survive a stop"
         )
         assertEquals("ok", session.runScript("""println("ok")""").stdout.trim())
+    }
+
+    /**
+     * ADR-0026: a warm-up is not a context switch. Variables surviving is necessary but not
+     * sufficient — warming a second document must leave the running child untouched, or the
+     * user pays a cold start every time they open a file.
+     */
+    @Test
+    fun `preparing another document leaves the running child alone`() {
+        session.runScript("val warmKept = 1")
+        val before = session.childPid
+        assertNotNull(before)
+
+        session.prepare(java.io.File("build/tmp/ktsidle-test/other.kts").absolutePath, emptyList())
+
+        assertEquals(before, session.childPid, "a warm-up replaced the execution process")
+        assertEquals("1", session.evaluate("warmKept").value)
+    }
+
+    /**
+     * ADR-0027: an exchange that fails while the child is still running must kill that child
+     * before recovering — otherwise the "dead" process keeps burning a core next to its
+     * replacement, and the notice about an exit code of -1 is a lie.
+     *
+     * Production has no read timeout any more; the constructor seam exists so this failure can
+     * be provoked in seconds instead of five minutes.
+     */
+    @Test
+    fun `a failed exchange kills a child that is still running`() {
+        val impatience = ProcessSession(requestTimeoutMs = 1_500)
+        try {
+            impatience.start()
+            val doomed = requireNotNull(impatience.childPid) { "the child never started" }
+
+            assertThrows(SessionCrashedException::class.java) {
+                impatience.executeScript("Thread.sleep(5_000)", scriptPath)
+            }
+
+            assertTrue(
+                awaitDead(doomed),
+                "the process the failed exchange abandoned (pid $doomed) is still running"
+            )
+            awaitState(impatience, SessionState.Ready)
+        } finally {
+            impatience.close()
+        }
+    }
+
+    private fun awaitDead(pid: Long): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (!ProcessHandle.of(pid).map { it.isAlive }.orElse(false)) return true
+            Thread.sleep(20)
+        }
+        return false
     }
 
     @Test
@@ -164,11 +220,18 @@ class ProcessSessionLifecycleTest {
         assertEquals(1, alive, "exactly one of $pids may still be alive")
     }
 
-    private fun awaitState(expected: SessionState, timeoutMs: Long = RESTART_BUDGET_MS): SessionState {
+    private fun awaitState(expected: SessionState, timeoutMs: Long = RESTART_BUDGET_MS): SessionState =
+        awaitState(session, expected, timeoutMs)
+
+    private fun awaitState(
+        target: KtsSession,
+        expected: SessionState,
+        timeoutMs: Long = RESTART_BUDGET_MS
+    ): SessionState {
         val startedAt = System.currentTimeMillis()
         val deadline = startedAt + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (session.state == expected) return expected
+            if (target.state == expected) return expected
             Thread.sleep(20)
         }
         // A child that never becomes Ready again is not slow, it is stuck: the lifecycle
@@ -176,7 +239,7 @@ class ProcessSessionLifecycleTest {
         // saves the next reader from wondering whether the box was merely busy.
         assertEquals(
             expected,
-            session.state,
+            target.state,
             "state did not settle within $timeoutMs ms (waited ${System.currentTimeMillis() - startedAt} ms); " +
                 "a state that never leaves ${SessionState.Restarting} means the rebuild stalled, " +
                 "not that the machine was slow"

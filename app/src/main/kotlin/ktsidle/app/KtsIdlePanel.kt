@@ -378,7 +378,8 @@ class KtsIdlePanel(
         recentFiles.remember(file)
         refreshRecentMenu()
         // ADR-0024: warm the execution process for this document now, so the first F5 does
-        // not also pay the compiler start-up.
+        // not also pay the compiler start-up. ADR-0026: only if the session is idle — opening
+        // a file must never move the session away from the document that last ran.
         controller.prepare(file.absolutePath)
         tab.editor.focus()
     }
@@ -419,6 +420,7 @@ class KtsIdlePanel(
             }
             recentFiles.remember(target)
             refreshRecentMenu()
+            // A save is not a context switch (ADR-0026): this only reaches for an idle session.
             controller.prepare(target.absolutePath)
             true
         } catch (failure: Exception) {

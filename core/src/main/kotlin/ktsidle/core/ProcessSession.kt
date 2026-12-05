@@ -58,7 +58,14 @@ class ProcessSession(
     private val classpath: String = System.getProperty("java.class.path"),
     private val mainClass: String = "ktsidle.core.host.HostMainKt",
     private val startupTimeoutMs: Long = 60_000,
-    private val requestTimeoutMs: Int = 300_000
+    /**
+     * How long a request may stay silent before it is treated as a broken exchange, in
+     * milliseconds. `0` — what production uses — means "wait as long as it takes": a slow
+     * script is not a dead process, and only [stop] may decide that a request is over
+     * (ADR-0027). The positive form exists so a test can provoke a failed exchange in
+     * seconds instead of five minutes.
+     */
+    private val requestTimeoutMs: Int = 0
 ) : KtsSession, AutoCloseable {
 
     private class Child(
@@ -135,20 +142,41 @@ class ProcessSession(
     }
 
     /**
-     * Spawns the child for [path] / [args] without running anything, so the first Run finds
-     * a warm process with the right `__FILE__` (ADR-0024). Called from the UI thread's
-     * background executor, never from the EDT.
+     * Warms an idle session for [path] / [args] without running anything, so the first Run
+     * does not pay the compiler warm-up. It never costs the user their variables: a session
+     * that is already serving something is left exactly as it is (ADR-0026).
+     *
+     * Called from the UI thread's background executor, never from the EDT.
      */
     override fun prepare(path: String, args: List<String>) {
         val requested = RunContext.of(path, args)
+        if (!canPrewarm(requested)) return
         try {
-            requestLock.withLock { ensureChild(requested) }
+            requestLock.withLock {
+                // Checked again under the lock: a spawn or a stop may have finished while we
+                // were waiting for it.
+                if (canPrewarm(requested)) ensureChild(requested)
+            }
         } catch (replaced: SessionReplacedException) {
             throw replaced
         } catch (failure: Exception) {
             setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
             throw failure
         }
+    }
+
+    /**
+     * A warm-up may fill an idle session, never move a bound one (ADR-0026).
+     *
+     * A live child already serves whatever the last Run asked for, so there is nothing to
+     * warm. A *dead* child's binding still counts: ADR-0024 keeps the context across stop and
+     * crash recovery, and moving it here would both contradict what the user saw and race the
+     * recovery that is spawning the replacement.
+     */
+    private fun canPrewarm(requested: RunContext): Boolean {
+        if (child?.isAlive == true) return false
+        val bound = currentContext ?: return true
+        return bound.sameAs(requested)
     }
 
     override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
@@ -239,12 +267,33 @@ class ProcessSession(
         }
     }
 
-    /** Turns a failed exchange into the right exception, and reports a dead child as such. */
+    /**
+     * Turns a failed exchange into the right exception, and makes sure the child it abandoned
+     * is not left running (ADR-0027).
+     */
     private fun onExchangeFailure(target: Child, gen: Long, failure: Exception): Nothing {
         if (synchronized(stateLock) { generation } != gen) {
             throw SessionReplacedException("执行进程已被替换：${failure.message}")
         }
-        if (!target.isAlive || failure is IOException) {
+        if (failure is IOException) {
+            // The pipe is gone either way: a dead child cannot answer, and a live one whose
+            // connection broke never will. Killing the survivor before the recovery spawns
+            // its replacement keeps exactly one execution process alive.
+            val survived = target.isAlive
+            if (survived) target.kill()
+            val code = exitCodeOf(target)
+            onChildExit(
+                target,
+                code,
+                if (survived) "执行进程通信中断，已终止该进程，会话已重置"
+                else "执行进程已退出（code $code），会话已重置"
+            )
+            throw SessionCrashedException(
+                if (survived) "执行进程通信中断，已终止该进程" else "执行进程已退出（code $code）",
+                failure
+            )
+        }
+        if (!target.isAlive) {
             val code = exitCodeOf(target)
             onChildExit(target, code)
             throw SessionCrashedException("执行进程已退出（code $code）", failure)
@@ -357,6 +406,9 @@ class ProcessSession(
             if (replaced) throw SessionReplacedException("执行进程已被替换")
             throw IllegalStateException("执行进程预热失败：${failure.message}", failure)
         }
+        // From here on the connection waits as long as the script does (ADR-0027): 0 means no
+        // read timeout, and only stop() may end a request.
+        spawned.socket.soTimeout = requestTimeoutMs
         if (synchronized(stateLock) { generation } != gen) throw SessionReplacedException("执行进程已被替换")
         // A context change is a reset the user must see: variables are gone (ADR-0024).
         val previous = currentContext
@@ -405,7 +457,11 @@ class ProcessSession(
      * Called from both the `onExit` handler and a failed read, whichever gets there first.
      * The child is detached exactly once, so a crash recovers once even if both paths fire.
      */
-    private fun onChildExit(target: Child, exitCode: Int) {
+    private fun onChildExit(
+        target: Child,
+        exitCode: Int,
+        message: String = "执行进程已退出（code $exitCode），会话已重置"
+    ) {
         val owns = synchronized(stateLock) {
             if (closed || child !== target || target.deathHandled) {
                 false
@@ -416,7 +472,7 @@ class ProcessSession(
             }
         }
         if (!owns) return
-        notify(SessionEvent.Notice("执行进程已退出（code $exitCode），会话已重置"))
+        notify(SessionEvent.Notice(message))
         setState(SessionState.Restarting)
         submitRecovery()
     }
@@ -464,7 +520,10 @@ class ProcessSession(
             check(childVersion == PROTOCOL_VERSION) {
                 "执行进程协议版本不匹配：期望 $PROTOCOL_VERSION，实际 $childVersion"
             }
-            connection.soTimeout = requestTimeoutMs
+            // The handshake and the warm-up are still start-up: they keep the start-up budget,
+            // not the request budget. A cold compiler answer takes ~3.8 s, and a host that
+            // accepts but never answers must not hang the caller forever.
+            connection.soTimeout = startupTimeoutMs.toInt()
             return Child(started, connection, source, sink)
         } catch (failure: Exception) {
             runCatching { process?.destroyForcibly() }
