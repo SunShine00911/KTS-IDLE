@@ -215,8 +215,26 @@ val acceptance = tasks.register("acceptance") {
 
     val archive = bundleZip.flatMap { it.archiveFile }
     val root = layout.buildDirectory.dir("acceptance")
+    // Ticket 22: a screenshot is evidence for a human, not a proof of anything. It is taken
+    // only when asked for, by `-Pktsidle.screenshot=<path>`.
+    val screenshotPath = providers.gradleProperty("ktsidle.screenshot").orNull
+        ?.takeIf { it.isNotBlank() }
+        ?.let { rootProject.file(it).absolutePath }
 
     doLast {
+        // ADR-0029 / ticket 22: this task opens a window and lets `java.awt.Robot` click
+        // through it, so it needs a desktop session. Saying that up front beats a
+        // HeadlessException stack from the child process, which reads like a code defect.
+        // Both checks matter: `isHeadless()` only sees a property set on *this* JVM, and on
+        // Windows it defaults to false even in a session with no interactive desktop.
+        val headless = System.getProperty("java.awt.headless").toBoolean() ||
+            java.awt.GraphicsEnvironment.isHeadless()
+        check(!headless) {
+            "acceptance 需要桌面会话：它会真的开窗，并让 Robot 走完查找、运行、Reset。" +
+                "当前 JVM 处于 headless 模式。请在带桌面的机器上运行，" +
+                "或改用 :distribution:checkBundle（不需要桌面，验证包内运行时与自检）。"
+        }
+
         val windows = System.getProperty("os.name").startsWith("Windows")
         val work = root.get().asFile
         work.deleteRecursively()
@@ -236,13 +254,11 @@ val acceptance = tasks.register("acceptance") {
         }
         println("acceptance: no java on PATH in the sanitized environment")
 
-        val screenshot = File(work, "acceptance.png").absolutePath
         val arguments = listOf(
             "--acceptance",
             if (windows) "examples\\demo.kts" else "examples/demo.kts",
-            "--dep=" + if (windows) "examples\\dependencies.kts" else "examples/dependencies.kts",
-            "--screenshot=$screenshot"
-        )
+            "--dep=" + if (windows) "examples\\dependencies.kts" else "examples/dependencies.kts"
+        ) + listOfNotNull(screenshotPath?.let { "--screenshot=$it" })
         val command = if (windows) {
             // Absolute, because PATH deliberately carries no JDK and cmd.exe resolves
             // differently once JAVA_HOME is gone.
