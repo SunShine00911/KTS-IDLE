@@ -356,7 +356,7 @@ class KtsIdlePanel(
      * file twice must not produce two buffers that can drift apart.
      */
     fun loadScript(file: File) {
-        val open = documents.firstOrNull { it.file?.absolutePath == file.absolutePath }
+        val open = documents.firstOrNull { it.isBoundTo(file) }
         if (open != null) {
             select(open)
             open.editor.focus()
@@ -437,7 +437,7 @@ class KtsIdlePanel(
      * Only for the tab's own file: saving to a fresh path cannot destroy another version.
      */
     private fun confirmOverwrite(tab: EditorTab, target: File): Boolean {
-        if (tab.file?.absolutePath != target.absolutePath) return true
+        if (!tab.isBoundTo(target)) return true
         val known = tab.lastKnown ?: return true
         val now = ScriptFiles.stamp(target)
         if (now == known) return true
@@ -736,7 +736,7 @@ class KtsIdlePanel(
             currentTab().editor.reveal(target.line, target.column)
             return
         }
-        val owner = documents.firstOrNull { it.file?.absolutePath == path } ?: return
+        val owner = documents.firstOrNull { it.isBoundTo(path) } ?: return
         select(owner)
         owner.editor.reveal(target.line, target.column)
     }

@@ -1,6 +1,7 @@
 package ktsidle.app
 
 import ktsidle.app.editor.ScriptEditor
+import ktsidle.core.PathIdentity
 import java.io.File
 
 /**
@@ -38,6 +39,18 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     }
 
     fun tooltip(): String = file?.absolutePath ?: "$UNTITLED（尚未保存）"
+
+    /**
+     * Whether this tab is bound to [other], using the same identity the core compares run
+     * contexts with (ticket 24). A plain `absolutePath ==` would open `C:\Demo.kts` and
+     * `c:\demo.kts` as two tabs that can drift apart.
+     */
+    fun isBoundTo(other: File): Boolean =
+        file?.let { PathIdentity.same(it.absolutePath, other.absolutePath) } == true
+
+    /** Same question for a path that came back from a diagnostic rather than a chooser. */
+    fun isBoundTo(path: String): Boolean =
+        file?.let { PathIdentity.same(it.absolutePath, path) } == true
 
     companion object {
         const val UNTITLED = "未命名"

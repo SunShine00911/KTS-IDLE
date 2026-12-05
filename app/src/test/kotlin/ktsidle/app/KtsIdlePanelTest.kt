@@ -9,6 +9,7 @@ import ktsidle.core.SessionState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.awt.event.ActionEvent
@@ -32,6 +33,8 @@ class KtsIdlePanelTest {
     )
 
     private val direct = Executor { it.run() }
+
+    private val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
     /**
      * ADR-0024 refuses to run a document that has no file — pressing Run on an untitled
@@ -786,6 +789,23 @@ class KtsIdlePanelTest {
 
         assertEquals(withBlank, panel.tabCount(), "a second open must reuse the tab, not add one")
         assertEquals("once.kts — KTS IDLE", panel.documentTitle())
+    }
+
+    /**
+     * Ticket 24: on a case-insensitive file system the chooser can hand back a different
+     * spelling of a file that is already open. Two tabs would mean two buffers, and edits
+     * in one would never reach the other.
+     */
+    @Test
+    fun `opening the same file in another case reuses its tab`() {
+        assumeTrue(isWindows, "the case-insensitive file system is the subject of this test")
+        val panel = KtsIdlePanel(session(), direct)
+        val file = File(dir, "Case.kts").apply { writeText("val cased = 1") }
+
+        panel.loadScript(file)
+        panel.loadScript(File(file.absolutePath.uppercase()))
+
+        assertEquals(1, panel.tabCount())
     }
 
     @Test

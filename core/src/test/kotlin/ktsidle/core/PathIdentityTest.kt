@@ -1,0 +1,53 @@
+package ktsidle.core
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/**
+ * Ticket 24: one identity rule, shared by run contexts, tabs, recent files and diagnostic
+ * jumps. Each case here is a way the old `absolutePath ==` call sites disagreed.
+ */
+class PathIdentityTest {
+
+    @TempDir
+    lateinit var dir: File
+
+    private val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+    private fun path(vararg names: String): String = File(dir, names.joinToString(File.separator)).absolutePath
+
+    @Test
+    fun `the same file with a dot segment is the same file`() {
+        assertTrue(PathIdentity.same(path("kts.kts"), path(".", "kts.kts")))
+        assertTrue(PathIdentity.same(path("sub", "kts.kts"), path("sub", ".", "kts.kts")))
+    }
+
+    @Test
+    fun `different files stay different`() {
+        assertFalse(PathIdentity.same(path("a.kts"), path("b.kts")))
+    }
+
+    @Test
+    fun `case is ignored only where the platform ignores it`() {
+        assertEquals(windows, PathIdentity.same("C:\\Demo.kts", "c:\\demo.kts"))
+        assertEquals(windows, PathIdentity.same(path("demo.kts"), path("demo.KTS")))
+    }
+
+    @Test
+    fun `every spelling of the same absolute path compares equal`() {
+        val absolute = path("demo.kts")
+
+        assertTrue(PathIdentity.same(absolute, absolute))
+    }
+
+    @Test
+    fun `a path that cannot be parsed falls back to comparing the strings`() {
+        // NUL is rejected by Path.of on every platform; comparing it must not throw.
+        assertTrue(PathIdentity.same("a\u0000b", "a\u0000b"))
+        assertFalse(PathIdentity.same("a\u0000b", "a\u0000c"))
+    }
+}

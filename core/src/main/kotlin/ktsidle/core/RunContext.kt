@@ -15,26 +15,11 @@ data class RunContext(val path: Path, val args: List<String>) {
     /** Name shown in the console when the session is reset because the context changed. */
     val displayName: String get() = path.fileName?.toString() ?: path.toString()
 
-    fun sameAs(other: RunContext): Boolean = args == other.args && pathsEqual(path, other.path)
+    fun sameAs(other: RunContext): Boolean = args == other.args && PathIdentity.same(path, other.path)
 
     companion object {
         /** Normalises [path] so two spellings of the same file compare equal. */
-        fun of(path: String, args: List<String>): RunContext =
-            RunContext(Path.of(path).toAbsolutePath().normalize(), args.toList())
-
-        /**
-         * Windows paths are case-insensitive; comparing the raw strings would treat
-         * `C:\Demo.kts` and `c:\demo.kts` as different documents and reset the session
-         * for no reason.
-         */
-        private fun pathsEqual(left: Path, right: Path): Boolean {
-            val a = left.toString()
-            val b = right.toString()
-            return if (isWindows) a.equals(b, ignoreCase = true) else a == b
-        }
-
-        private val isWindows: Boolean =
-            System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        fun of(path: String, args: List<String>): RunContext = RunContext(PathIdentity.of(path), args.toList())
     }
 }
 

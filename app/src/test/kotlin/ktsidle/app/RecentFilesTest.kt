@@ -2,6 +2,7 @@ package ktsidle.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
@@ -52,6 +53,24 @@ class RecentFilesTest {
         recent.forget(file("a.kts"))
 
         assertEquals(listOf(file("b.kts")), recent.list())
+    }
+
+    /**
+     * Ticket 24: a recent list keyed on raw strings would hold `C:\a.kts` and `c:\a.kts`
+     * as two entries, so restoring one would look like a different document to the editor.
+     */
+    @Test
+    fun `the same path in another case is not listed twice`() {
+        assumeTrue(
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+            "a case-insensitive file system is the subject of this test"
+        )
+        val recent = RecentFiles(settings)
+
+        recent.remember(file("a.kts"))
+        recent.remember(File(file("a.kts").absolutePath.uppercase()))
+
+        assertEquals(1, recent.list().size)
     }
 
     @Test
