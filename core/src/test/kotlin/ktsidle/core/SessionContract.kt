@@ -2,11 +2,14 @@ package ktsidle.core
 
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 
 /**
@@ -36,8 +39,9 @@ interface SessionContract {
 
     private fun KtsSession.runInContract(
         source: String,
-        args: List<String> = emptyList()
-    ): ExecutionResult = executeScript(source, contractPath, args)
+        args: List<String> = emptyList(),
+        stdin: String = ""
+    ): ExecutionResult = executeScript(source, contractPath, args, stdin)
 
     @Test
     fun `contract - script output is returned`() {
@@ -301,6 +305,116 @@ interface SessionContract {
         val result = session.runInContract("""println("x".repeat(2 * 1024 * 1024))""")
 
         assertEquals(2 * 1024 * 1024, result.stdout.trim().length)
+    }
+
+    /**
+     * Ticket 31: the run's standard input is whatever the document was given. Before this,
+     * `readln()` waited forever — the child's stdin was a pipe nobody wrote to and never
+     * closed — so a hang here is the regression this case exists for.
+     */
+    @Test
+    fun `contract - standard input reaches the script`() {
+        var result: ExecutionResult? = null
+        withinBudget("readln() was given nothing to read") {
+            result = session.runInContract("println(readln())", stdin = "hello from stdin\n")
+        }
+        val answered = result!!
+
+        assertEquals("hello from stdin", answered.stdout.trim())
+        assertTrue(answered.errors.isEmpty(), "expected no diagnostics, got ${answered.errors}")
+    }
+
+    /**
+     * Empty input must end the stream instead of hanging. This is the difference between
+     * "this program cannot run input-reading scripts" and "the script read no input and
+     * finished" — the first is a dead end, the second is a usable answer (ADR-0037).
+     */
+    @Test
+    fun `contract - empty standard input is an immediate end of file`() {
+        var result: ExecutionResult? = null
+        withinBudget("an empty standard input must not wait") {
+            result = session.runInContract("""println(readlnOrNull() ?: "EOF")""")
+        }
+
+        assertEquals("EOF", result!!.stdout.trim())
+    }
+
+    /** A failed read is a diagnostic, not a dead session: the next run still works. */
+    @Test
+    fun `contract - reading past the end reports a failure and the session survives`() {
+        var failed: ExecutionResult? = null
+        var after: ExecutionResult? = null
+        withinBudget("readln() on an empty stream must fail, not wait") {
+            failed = session.runInContract("readln()")
+            after = session.runInContract("println(1 + 1)")
+        }
+
+        val failedRead = failed!!
+        assertTrue(
+            failedRead.errors.any { "ReadAfterEOF" in it.message },
+            "expected a ReadAfterEOFException diagnostic, got ${failedRead.errors}"
+        )
+        assertEquals("2", after!!.stdout.trim(), "a failed read must not take the session with it")
+    }
+
+    /**
+     * The stream is per request, not per session: a second run must not see what the first
+     * one left. A session-wide stream would make the second read answer with the first
+     * document's data — wrong, and silent, which is the worst kind of wrong.
+     */
+    @Test
+    fun `contract - standard input does not leak into the next run`() {
+        var second: ExecutionResult? = null
+        withinBudget("the second run must see its own empty input") {
+            session.runInContract("println(readln())", stdin = "first\n")
+            second = session.runInContract("""println(readlnOrNull() ?: "EOF")""")
+        }
+
+        assertEquals("EOF", second!!.stdout.trim())
+    }
+
+    /** Proves the bytes survive unchanged: no platform charset, no CRLF rewriting. */
+    @Test
+    fun `contract - standard input keeps non-ASCII text intact`() {
+        var result: ExecutionResult? = null
+        withinBudget("non-ASCII standard input must not wait") {
+            result = session.runInContract("println(readln())", stdin = "中文 😀\n")
+        }
+
+        assertEquals("中文 😀", result!!.stdout.trim())
+    }
+
+    /**
+     * Runs the whole case with a ten-second budget, because the failure this guards against
+     * is *not* an exception: an unwired stdin waits forever, and a test that waits forever
+     * teaches nothing. On timeout the session is stopped so the rest of the contract can
+     * still run (the in-process implementation cannot stop, and cannot reach this branch).
+     *
+     * One worker thread for the **whole** case, not one per call: the in-process engine's
+     * REPL state is thread-affine, and handing request two to a different thread fails
+     * inside the compiler (`psi2ir`, `SymbolTableSlice.noScope`) instead of exercising
+     * input. The execution process would tolerate either shape; the contract has to suit
+     * both.
+     */
+    private fun withinBudget(what: String, body: () -> Unit) {
+        val latch = CountDownLatch(1)
+        var failure: Throwable? = null
+        val worker = Thread {
+            try {
+                body()
+            } catch (thrown: Throwable) {
+                failure = thrown
+            } finally {
+                latch.countDown()
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+        if (!latch.await(10, TimeUnit.SECONDS)) {
+            runCatching { session.stop() }
+            fail<Unit>("$what（10 秒内没有回答）")
+        }
+        failure?.let { throw it }
     }
 
     /**

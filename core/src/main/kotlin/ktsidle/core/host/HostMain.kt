@@ -100,12 +100,20 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
         val response = when (request.kind) {
             // `hello.args` is part of this process's context: passing it again keeps the
             // request from looking like an argument change and rebuilding the engine.
+            // `request.stdin` is not: it rides on the request, because two runs of the same
+            // document may want different input (ADR-0037).
             RequestKind.ExecuteScript ->
                 answer(
                     request.requestId,
-                    session.executeScript(request.source.orEmpty(), request.path, hello.args)
+                    session.executeScript(
+                        request.source.orEmpty(),
+                        request.path,
+                        hello.args,
+                        request.stdin
+                    )
                 )
-            RequestKind.Evaluate -> answer(request.requestId, session.evaluate(request.source.orEmpty()))
+            RequestKind.Evaluate ->
+                answer(request.requestId, session.evaluate(request.source.orEmpty(), request.stdin))
             // Check writes no stdout and touches no state: only the diagnostics matter, and
             // they ride back in the field the response already has for them (ticket 13).
             RequestKind.Check -> {

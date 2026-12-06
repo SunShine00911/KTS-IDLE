@@ -19,6 +19,7 @@ internal class FakeSession(
     var checkResult: List<ScriptDiagnostic> = emptyList()
     var lastPath: String? = null
     var lastArgs: List<String> = emptyList()
+    var lastStdin: String = ""
     var prepared: Pair<String, List<String>>? = null
     var resets = 0
     var stops = 0
@@ -27,10 +28,11 @@ internal class FakeSession(
 
     override val state: SessionState get() = currentState
 
-    override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+    override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
         scripts += source
         lastPath = path
         lastArgs = args
+        lastStdin = stdin
         return scriptResult
     }
 
@@ -43,7 +45,7 @@ internal class FakeSession(
         prepared = path to args
     }
 
-    override fun evaluate(expression: String): ExecutionResult {
+    override fun evaluate(expression: String, stdin: String): ExecutionResult {
         expressions += expression
         return evaluation(expression)
     }

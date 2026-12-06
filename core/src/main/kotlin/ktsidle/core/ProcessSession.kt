@@ -179,14 +179,15 @@ class ProcessSession(
         return bound.sameAs(requested)
     }
 
-    override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+    override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
         val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
         // Diagnostics keep the caller's spelling of the path: the UI matches it against the
         // editor's own string, and a normalised form would silently fail to match.
-        return request(RequestKind.ExecuteScript, source, requested, path)
+        return request(RequestKind.ExecuteScript, source, requested, path, stdin)
     }
 
-    override fun evaluate(expression: String): ExecutionResult = request(RequestKind.Evaluate, expression)
+    override fun evaluate(expression: String, stdin: String): ExecutionResult =
+        request(RequestKind.Evaluate, expression, stdin = stdin)
 
     override fun reset() {
         request(RequestKind.Reset, null)
@@ -241,7 +242,8 @@ class ProcessSession(
         kind: RequestKind,
         source: String?,
         context: RunContext? = null,
-        documentPath: String? = context?.path?.toString()
+        documentPath: String? = context?.path?.toString(),
+        stdin: String = ""
     ): ExecutionResult {
         requestLock.withLock {
             val target = try {
@@ -255,7 +257,7 @@ class ProcessSession(
             val gen = synchronized(stateLock) { generation }
             setState(SessionState.Busy)
             val response = try {
-                exchange(target, EvalRequest(kind, requestIds.incrementAndGet(), source, documentPath))
+                exchange(target, EvalRequest(kind, requestIds.incrementAndGet(), source, documentPath, stdin))
             } catch (failure: Exception) {
                 onExchangeFailure(target, gen, failure)
             }

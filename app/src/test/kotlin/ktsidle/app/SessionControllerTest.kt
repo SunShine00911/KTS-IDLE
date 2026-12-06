@@ -22,9 +22,9 @@ import java.util.concurrent.TimeUnit
 class SessionControllerTest {
 
     private class ThrowingSession : KtsSession {
-        override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult =
+        override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult =
             error("boom")
-        override fun evaluate(expression: String): ExecutionResult = error("boom")
+        override fun evaluate(expression: String, stdin: String): ExecutionResult = error("boom")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = error("unused")
         override fun reset() = error("unused")
@@ -285,7 +285,7 @@ class SessionControllerTest {
         var resets = 0
         override val state: SessionState = SessionState.Ready
 
-        override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+        override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
             entered.countDown()
             release.await()
             return ExecutionResult(stdout = "stale output\n", stderr = "")
@@ -293,7 +293,7 @@ class SessionControllerTest {
 
         override fun prepare(path: String, args: List<String>) = Unit
 
-        override fun evaluate(expression: String): ExecutionResult = executeScript(expression)
+        override fun evaluate(expression: String, stdin: String): ExecutionResult = executeScript(expression, null, emptyList(), stdin)
 
         /** Ticket 13: a Check must not be routed through the run path, so it stays unused here. */
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
@@ -397,12 +397,12 @@ class SessionControllerTest {
     // ---- ticket 06: run blocks in the console -------------------------------
 
     private class SlowSession(private val millis: Long) : KtsSession {
-        override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+        override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
             Thread.sleep(millis)
             return ExecutionResult("", "")
         }
 
-        override fun evaluate(expression: String): ExecutionResult = error("unused")
+        override fun evaluate(expression: String, stdin: String): ExecutionResult = error("unused")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = Unit
         override fun reset() = Unit

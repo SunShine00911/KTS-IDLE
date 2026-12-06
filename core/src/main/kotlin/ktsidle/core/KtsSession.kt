@@ -18,6 +18,7 @@ import kotlin.script.experimental.jvm.BasicJvmScriptEvaluator
 import kotlin.script.experimental.jvmhost.createJvmCompilationConfigurationFromTemplate
 import kotlin.script.experimental.jvmhost.repl.JvmReplCompiler
 import kotlin.script.experimental.jvmhost.repl.JvmReplEvaluator
+import java.io.ByteArrayInputStream
 
 /**
  * Public seam for scripts, REPL evaluation and session reset. UI code never touches compiler classes.
@@ -36,11 +37,21 @@ interface KtsSession {
      * [args] becomes `args` inside the script. Changing either the path or the arguments
      * replaces the run context, which **discards the session** — the JVM cannot rewrite a
      * final script member (ADR-0024).
+     *
+     * [stdin] is what the script reads from `System.in` for this run only (ADR-0037). Empty
+     * means the stream ends immediately: `readlnOrNull()` answers null and `readln()` fails,
+     * instead of waiting on a pipe nobody will ever write or close. Changing it never rebuilds
+     * the session — input is per run, not part of the run context.
      */
-    fun executeScript(source: String, path: String? = null, args: List<String> = emptyList()): ExecutionResult
+    fun executeScript(
+        source: String,
+        path: String? = null,
+        args: List<String> = emptyList(),
+        stdin: String = ""
+    ): ExecutionResult
 
     /** Evaluates a shell fragment. Fragments are not documents, so they carry no path. */
-    fun evaluate(expression: String): ExecutionResult
+    fun evaluate(expression: String, stdin: String = ""): ExecutionResult
 
     /**
      * Compiles [source] as the document at [path] and returns what the compiler complained
@@ -156,12 +167,32 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         return ReplEngine(compiler, evaluator, compiler.createState(lock), evaluator.createState(lock))
     }
 
-    override fun executeScript(source: String, path: String?, args: List<String>): ExecutionResult {
+    override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
         val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
-        return withContext(requested) { runSnippet(source, path, Scope.Document) }
+        return withContext(requested) { withStdin(stdin) { runSnippet(source, path, Scope.Document) } }
     }
 
-    override fun evaluate(expression: String): ExecutionResult = runSnippet(expression, null, Scope.Shell)
+    override fun evaluate(expression: String, stdin: String): ExecutionResult =
+        withStdin(stdin) { runSnippet(expression, null, Scope.Shell) }
+
+    /**
+     * Wires [text] in as this request's standard input and puts the previous stream back
+     * afterwards (ADR-0037).
+     *
+     * Empty text becomes an **empty** stream, never a live pipe: a read on a pipe nobody
+     * writes to waits forever, and that is the bug this replaces. The restore matters
+     * in process, where the previous stream is the test JVM's own stdin; inside the
+     * execution process nothing reads it again, so restoring there costs nothing.
+     */
+    private fun <T> withStdin(text: String, body: () -> T): T {
+        val original = System.`in`
+        System.setIn(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
+        return try {
+            body()
+        } finally {
+            System.setIn(original)
+        }
+    }
 
     /**
      * Compiles only: [JvmReplCompiler.compile] is already a separate step from

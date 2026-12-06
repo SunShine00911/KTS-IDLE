@@ -157,11 +157,39 @@ class FramesTest {
 
     /**
      * The version is what turns a stale child into a startup error instead of two processes
-     * misreading each other's frames. Ticket 13 added a request kind, so it must move.
+     * misreading each other's frames. Ticket 13 added a request kind; ticket 31 added the
+     * standard input to every non-reset request, so it moved again.
      */
     @Test
     fun `protocol version is the one the request kinds were defined against`() {
-        assertEquals(4, PROTOCOL_VERSION)
+        assertEquals(5, PROTOCOL_VERSION)
+    }
+
+    /** Ticket 31: a run carries the text its script may read from standard input. */
+    @Test
+    fun `request carries the standard input it was given`() {
+        val request = EvalRequest(
+            RequestKind.ExecuteScript,
+            11,
+            "println(readln())",
+            path = "/tmp/in.kts",
+            stdin = "3\n1 2 3\n"
+        )
+
+        val decoded = Frames.readRequest(ByteArrayInputStream(encode { Frames.writeRequest(it, request) }))
+
+        assertEquals(request, decoded)
+        assertEquals("3\n1 2 3\n", decoded?.stdin)
+    }
+
+    /** An empty standard input is the common case and must not become null. */
+    @Test
+    fun `a request without standard input decodes as an empty string`() {
+        val request = EvalRequest(RequestKind.Evaluate, 12, "1 + 1")
+
+        val decoded = Frames.readRequest(ByteArrayInputStream(encode { Frames.writeRequest(it, request) }))
+
+        assertEquals("", decoded?.stdin)
     }
 
     @Test

@@ -178,7 +178,7 @@ class KtsIdlePanelTest {
     fun `the session label carries the arguments of the last run`() {
         val panel = KtsIdlePanel(session(), direct)
         panel.loadScript(File(dir, "args.kts").apply { writeText("val a = 1") })
-        panel.argumentsPrompt = { "--input a.txt" }
+        panel.promptArguments { "--input a.txt" }
 
         panel.runWithArguments()
         drainEdt()
@@ -714,14 +714,91 @@ class KtsIdlePanelTest {
     private fun panelWithArgs(
         fake: FakeSession = session(),
         settings: Settings = MemorySettings()
-    ) = KtsIdlePanel(fake, direct, RunArguments(settings))
+    ) = KtsIdlePanel(fake, direct, RunArguments(settings), StandardInput(settings))
+
+    /**
+     * Test seam for the run dialog: answers the argument line, leaves standard input empty.
+     * Cases that need both use [promptInputs] instead.
+     */
+    private fun KtsIdlePanel.promptArguments(block: (String) -> String?) {
+        argumentsPrompt = { initial, _ -> block(initial)?.let { ScriptDialogs.RunInputs(it, "") } }
+    }
+
+    /** Test seam for the run dialog: answers both fields; null cancels. */
+    private fun KtsIdlePanel.promptInputs(block: (String, String) -> ScriptDialogs.RunInputs?) {
+        argumentsPrompt = block
+    }
+
+    @Test
+    fun `run with arguments hands the standard input to the session`() {
+        val fake = session()
+        val panel = panelWithArgs(fake)
+        withFile(panel)
+        panel.promptInputs { _, _ -> ScriptDialogs.RunInputs("--flag", "3\n1 2 3\n") }
+
+        panel.runWithArguments()
+
+        assertEquals("3\n1 2 3\n", fake.lastStdin, "the input travels with the request, not the arguments")
+        assertEquals(listOf("--flag"), fake.lastArgs)
+    }
+
+    @Test
+    fun `plain run reuses the input the document was last run with`() {
+        val fake = session()
+        val panel = panelWithArgs(fake)
+        withFile(panel)
+        panel.promptInputs { _, _ -> ScriptDialogs.RunInputs("", "keep me\n") }
+        panel.runWithArguments()
+
+        panel.runCurrentScript()
+
+        assertEquals("keep me\n", fake.lastStdin, "F5 is the same document, so it is the same input")
+        assertEquals(emptyList<String>(), fake.lastArgs, "F5 must not resurrect the dialog's arguments")
+    }
+
+    @Test
+    fun `two tabs keep their own standard input while switching back and forth`() {
+        val a = File(dir, "stdin-a.kts").apply { writeText("println(readln())") }
+        val b = File(dir, "stdin-b.kts").apply { writeText("println(readln())") }
+        var shown: String? = null
+        val panel = panelWithArgs()
+
+        panel.loadScript(a)
+        panel.promptInputs { _, _ -> ScriptDialogs.RunInputs("", "from-a\n") }
+        panel.runWithArguments()
+
+        panel.loadScript(b)
+        panel.promptInputs { _, initial ->
+            shown = initial
+            ScriptDialogs.RunInputs("", "from-b\n")
+        }
+        panel.runWithArguments()
+
+        assertEquals("", shown, "another document must not inherit this one's input")
+
+        panel.selectTab(0)
+        panel.promptInputs { _, initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+        assertEquals("from-a\n", shown)
+
+        panel.selectTab(1)
+        panel.promptInputs { _, initial ->
+            shown = initial
+            null
+        }
+        panel.runWithArguments()
+        assertEquals("from-b\n", shown)
+    }
 
     @Test
     fun `run with arguments hands the parsed list to the session`() {
         val fake = session()
         val panel = panelWithArgs(fake)
         withFile(panel)
-        panel.argumentsPrompt = { "\"a b\" c" }
+        panel.promptArguments { "\"a b\" c" }
 
         panel.runWithArguments()
 
@@ -739,7 +816,7 @@ class KtsIdlePanelTest {
 
         val panel = panelWithArgs(settings = settings)
         panel.loadScript(input)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             line
         }
@@ -748,7 +825,7 @@ class KtsIdlePanelTest {
         assertEquals("", shown, "the first dialog has nothing to prefill")
 
         panel.loadScript(other)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             null
         }
@@ -757,7 +834,7 @@ class KtsIdlePanelTest {
         assertEquals("", shown, "another document must not inherit what this one was run with")
 
         panel.selectTab(0)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             null
         }
@@ -774,11 +851,11 @@ class KtsIdlePanelTest {
         val panel = panelWithArgs()
 
         panel.loadScript(a)
-        panel.argumentsPrompt = { "--from-a" }
+        panel.promptArguments { "--from-a" }
         panel.runWithArguments()
 
         panel.loadScript(b)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             "--from-b"
         }
@@ -787,7 +864,7 @@ class KtsIdlePanelTest {
         assertEquals("", shown, "switching tabs must not carry the other tab's line over")
 
         panel.selectTab(0)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             null
         }
@@ -795,7 +872,7 @@ class KtsIdlePanelTest {
         assertEquals("--from-a", shown)
 
         panel.selectTab(1)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             null
         }
@@ -811,7 +888,7 @@ class KtsIdlePanelTest {
 
         val first = panelWithArgs(settings = settings)
         first.scratchProvider = { source -> File(dir, "scratch.kts").apply { writeText(source) } }
-        first.argumentsPrompt = { "--keep me" }
+        first.promptArguments { "--keep me" }
         first.runWithArguments()
         // An untitled document keeps its line in memory only (ADR-0030); Save As is what
         // gives it a path, and the line moves to that path's key.
@@ -820,7 +897,7 @@ class KtsIdlePanelTest {
 
         val second = panelWithArgs(settings = settings)
         second.loadScript(target)
-        second.argumentsPrompt = { initial ->
+        second.promptArguments { initial ->
             shown = initial
             null
         }
@@ -836,12 +913,12 @@ class KtsIdlePanelTest {
         val panel = panelWithArgs()
 
         panel.loadScript(target)
-        panel.argumentsPrompt = { "--remembered" }
+        panel.promptArguments { "--remembered" }
         panel.runWithArguments()
         panel.closeCurrentTab()
 
         panel.loadScript(target)
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             null
         }
@@ -857,13 +934,13 @@ class KtsIdlePanelTest {
         val panel = panelWithArgs()
 
         panel.loadScript(target)
-        panel.argumentsPrompt = { "--kept" }
+        panel.promptArguments { "--kept" }
         panel.runWithArguments()
 
-        panel.argumentsPrompt = { null }
+        panel.promptArguments { null }
         panel.runWithArguments()
 
-        panel.argumentsPrompt = { initial ->
+        panel.promptArguments { initial ->
             shown = initial
             null
         }
@@ -877,7 +954,7 @@ class KtsIdlePanelTest {
         val fake = session()
         val panel = panelWithArgs(fake)
         withFile(panel)
-        panel.argumentsPrompt = { null }
+        panel.promptArguments { null }
 
         panel.runWithArguments()
 
@@ -893,7 +970,7 @@ class KtsIdlePanelTest {
         panel.setScriptText("val fresh = 1")
         var onDiskAtPrompt: String? = null
 
-        panel.argumentsPrompt = {
+        panel.promptArguments {
             onDiskAtPrompt = file.readText()
             ""
         }
@@ -1261,8 +1338,13 @@ class KtsIdlePanelTest {
 
     // ---- ticket 10: file safety --------------------------------------------
 
-    private fun panelWithStore(settings: Settings = MemorySettings()) =
-        KtsIdlePanel(session(), direct, RunArguments(settings), RecentFiles(settings))
+    private fun panelWithStore(settings: Settings = MemorySettings()) = KtsIdlePanel(
+        session(),
+        direct,
+        RunArguments(settings),
+        standardInput = StandardInput(settings),
+        recentFiles = RecentFiles(settings)
+    )
 
     @Test
     fun `a file changed outside is offered for reload when its tab comes back`() {

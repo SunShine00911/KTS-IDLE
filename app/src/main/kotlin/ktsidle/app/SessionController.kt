@@ -99,9 +99,10 @@ class SessionController(
         path: String? = null,
         args: List<String> = emptyList(),
         documentName: String = EditorTab.UNTITLED,
+        stdin: String = "",
         onResult: (ExecutionResult) -> Unit = {}
     ) = submit(
-        { session.executeScript(source, path, args) },
+        { session.executeScript(source, path, args, stdin) },
         onResult,
         blockName = documentName,
         blockArgs = args

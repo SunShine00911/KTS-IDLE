@@ -367,7 +367,7 @@ object Acceptance {
         // 9. Run with Arguments（S5）：参数只走握手，不进源码；改参数才重置（工单 08）
         useScratch("""println(args.size); println(args.joinToString("|"))""")
         var pendingArgs: String? = null
-        panel.argumentsPrompt = { pendingArgs }
+        panel.argumentsPrompt = { _, _ -> pendingArgs?.let { ScriptDialogs.RunInputs(it, "") } }
 
         // The child prints CRLF on Windows, so multi-line needles have to ignore the CR or
         // they would never match.

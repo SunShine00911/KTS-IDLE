@@ -37,6 +37,15 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     var runArguments: String = ""
 
     /**
+     * The standard input this document was last run with (ADR-0037).
+     *
+     * Per document for the same reason the argument line is: it says how *this* script runs.
+     * F5 uses it as-is; the dialog edits it. Empty means an empty stream — the script reads
+     * EOF instead of waiting on a pipe nobody will ever write to.
+     */
+    var stdin: String = ""
+
+    /**
      * The path the last run used, when that path is not [file] — an untitled document runs
      * through the scratch file (ADR-0032). Kept separate from [file] so nothing that means
      * "this document is that file" (open dedup, external-change checks, Save As) starts

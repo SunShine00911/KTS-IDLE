@@ -25,12 +25,14 @@ import ktsidle.core.DiagnosticSeverity
  * document path and command-line arguments — into the handshake, because `__FILE__` and
  * `args` are fixed when the execution process starts (ADR-0024). Version 4 (ticket 13)
  * added [RequestKind.Check], which reuses the request layout of `ExecuteScript` and carries
- * diagnostics in the same response field, so no frame gained a byte.
+ * diagnostics in the same response field, so no frame gained a byte. Version 5 (ticket 31)
+ * added the run's standard input to every request that carries a source — it is per run,
+ * not per process, so it belongs on the request rather than in the handshake (ADR-0037).
  *
  * Both ends ship in the same bundle, so the handshake version check turns any mismatch into
  * a startup error instead of a silent drift.
  */
-const val PROTOCOL_VERSION: Int = 4
+const val PROTOCOL_VERSION: Int = 5
 
 /** Refuse absurd frames before allocating: a corrupt length must not become an OOM. */
 const val MAX_FRAME_BYTES: Int = 64 * 1024 * 1024
@@ -111,7 +113,18 @@ data class Hello(
     val args: List<String>
 )
 
-data class EvalRequest(val kind: RequestKind, val requestId: Long, val source: String?, val path: String? = null)
+data class EvalRequest(
+    val kind: RequestKind,
+    val requestId: Long,
+    val source: String?,
+    val path: String? = null,
+    /**
+     * Text the script may read from `System.in` (ticket 31). Empty means "the stream ends
+     * immediately" — the child wires an empty `ByteArrayInputStream`, never a pipe nobody
+     * closes, because a read on that pipe waits forever (ADR-0037).
+     */
+    val stdin: String = ""
+)
 
 data class EvalResponse(
     val requestId: Long,
@@ -174,10 +187,11 @@ object Frames {
             sink.writeLong(request.requestId)
             // Reset is the only kind that carries no payload. Everything else — including
             // Check, which needs both the source and the document path — writes the same
-            // pair, so adding a kind means deciding whether it belongs in this list.
+            // triple, so adding a kind means deciding whether it belongs in this list.
             if (request.kind != RequestKind.Reset) {
                 sink.writeString(request.source)
                 sink.writeString(request.path)
+                sink.writeString(request.stdin)
             }
         }
     }
@@ -188,11 +202,12 @@ object Frames {
         val source = DataInputStream(payload)
         val kind = RequestKind.fromCode(source.readByte())
         val requestId = source.readLong()
-        // Mirrors writeRequest: Reset is the only kind without a source and path.
+        // Mirrors writeRequest: Reset is the only kind without a source, path and stdin.
         if (kind == RequestKind.Reset) return EvalRequest(kind, requestId, null)
         val text = source.readString()
         val path = source.readString()
-        return EvalRequest(kind, requestId, text, path)
+        val stdin = source.readString() ?: ""
+        return EvalRequest(kind, requestId, text, path, stdin)
     }
 
     fun writeResponse(out: OutputStream, response: EvalResponse) {

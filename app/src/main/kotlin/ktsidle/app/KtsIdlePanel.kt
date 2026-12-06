@@ -58,6 +58,7 @@ class KtsIdlePanel(
     private val session: KtsSession,
     executor: Executor = defaultRunExecutor(),
     private val runArguments: RunArguments = RunArguments(),
+    private val standardInput: StandardInput = StandardInput(),
     private val recentFiles: RecentFiles = RecentFiles()
 ) : JPanel(BorderLayout()) {
 
@@ -510,6 +511,7 @@ class KtsIdlePanel(
         // ADR-0030: the argument line is part of the document's state, so opening a file
         // brings back the line it was last run with — and nothing from the tab before it.
         tab.runArguments = runArguments.of(file)
+        tab.stdin = standardInput.of(file)
         tab.editor.setText(source)
         select(tab)
         refreshTabTitles()
@@ -564,7 +566,10 @@ class KtsIdlePanel(
             refreshRecentMenu()
             // The old path keeps its own line: the file it names may still exist, and it is
             // the one that was actually run last. Only the new binding gets a copy.
-            if (rebinding) runArguments.remember(target, tab.runArguments)
+            if (rebinding) {
+                runArguments.remember(target, tab.runArguments)
+                standardInput.remember(target, tab.stdin)
+            }
             // A save is not a context switch (ADR-0026): this only reaches for an idle session.
             controller.prepare(target.absolutePath)
             true
@@ -689,11 +694,16 @@ class KtsIdlePanel(
      * failed, the editor says where (ticket 04). The tab is captured before the run so a
      * result cannot land in a different document the user switched to meanwhile.
      */
-    fun runCurrentScript(args: List<String> = emptyList()) {
+    /**
+     * Runs the current document. [stdin] overrides the document's recorded input for this one
+     * run; F5 passes null and gets the document's own (ADR-0037). Input never moves the
+     * session: only a context change does (ADR-0024).
+     */
+    fun runCurrentScript(args: List<String> = emptyList(), stdin: String? = null) {
         val tab = currentTab()
         val target = documentForRun() ?: return
         rememberSession(tab, target, args)
-        controller.runScript(tab.editor.text(), target.absolutePath, args, tab.displayName) { result ->
+        controller.runScript(tab.editor.text(), target.absolutePath, args, tab.displayName, stdin ?: tab.stdin) { result ->
             runOnEdt { tab.editor.showDiagnostics(result.errors) }
         }
     }
@@ -745,10 +755,12 @@ class KtsIdlePanel(
         // Read the tab after the save: Save As is what gave an untitled document its path,
         // and the line has to land under the path the run will actually use.
         val tab = currentTab()
-        val text = argumentsPrompt(tab.runArguments) ?: return
-        tab.runArguments = text
-        runArguments.remember(tab.file, text)
-        runCurrentScript(Arguments.parse(text))
+        val inputs = argumentsPrompt(tab.runArguments, tab.stdin) ?: return
+        tab.runArguments = inputs.arguments
+        tab.stdin = inputs.stdin
+        runArguments.remember(tab.file, inputs.arguments)
+        standardInput.remember(tab.file, inputs.stdin)
+        runCurrentScript(Arguments.parse(inputs.arguments), inputs.stdin)
     }
 
     /**
@@ -841,9 +853,9 @@ class KtsIdlePanel(
 
     // ---- test seams for modal dialogs ---------------------------------------
 
-    /** Returns the raw argument text, or null when the user cancels. */
-    internal var argumentsPrompt: (String) -> String? = { initial ->
-        ScriptDialogs.askRunArguments(this, initial)
+    /** Returns the raw argument line and standard input, or null when the user cancels. */
+    internal var argumentsPrompt: (String, String) -> ScriptDialogs.RunInputs? = { args, stdin ->
+        ScriptDialogs.askRunInputs(this, args, stdin)
     }
 
     /** Which choice the user made about an unsaved tab. */
