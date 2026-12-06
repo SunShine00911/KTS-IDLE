@@ -112,9 +112,10 @@ object Acceptance {
         }
 
         /**
-         * ADR-0024 refuses to run an unsaved document, so the later steps reuse one scratch
-         * file: the run context stays the same and the execution process is not respawned
-         * between steps.
+         * The later steps reuse one saved scratch file so the run context stays the same and
+         * the execution process is not respawned between steps. (Since ADR-0032 an untitled
+         * document could run on its own, but every run would share `~/.kts-idle/temp.kts`
+         * and steps that expect a seeded session would each start from a cold process.)
          *
          * The source goes in through the editor and the save path, never by writing the file
          * behind the panel's back. Two reasons: since ticket 09 `loadScript` selects the tab
@@ -510,6 +511,17 @@ object Acceptance {
             out("acceptance: Help opened the Kotlin documentation")
         } else {
             problem("Help → Kotlin Docs did not hand a URI to the browser")
+        }
+
+        // 12. 无名文档直接运行（ADR-0032，工单 27）：F5 不再先弹另存为
+        onEdt { panel.newScript() }
+        onEdt { panel.setScriptText("println(args.size)\nprintln(__FILE__)") }
+        onEdt {
+            panel.runAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "untitled-run"))
+        }
+        awaitConsole("an untitled run")?.let { console ->
+            expectOutput("an untitled document ran without Save As", console, "0\n")
+            expect("the run used the scratch file as __FILE__", console, ".kts-idle")
         }
     }
 

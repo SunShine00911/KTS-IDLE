@@ -9,6 +9,7 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Desktop
 import java.awt.Dimension
+import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
@@ -29,6 +30,7 @@ import javax.swing.JMenuBar
 import javax.swing.JMenuItem
 import javax.swing.JOptionPane
 import javax.swing.JPanel
+import javax.swing.JProgressBar
 import javax.swing.JSplitPane
 import javax.swing.JTabbedPane
 import javax.swing.JToolBar
@@ -90,6 +92,27 @@ class KtsIdlePanel(
         foreground = Color(0x6B6B6B)
         border = BorderFactory.createEmptyBorder(4, 10, 4, 10)
     }
+
+    /**
+     * Who the live session belongs to, kept on screen at all times (ADR-0032). The console
+     * is one session for the whole window: after switching tabs the REPL still holds the
+     * previous document's variables, and until this label existed the only clue was a notice
+     * printed at the moment of the switch — which is exactly when the user was not looking.
+     */
+    private val sessionLabel = JLabel(SESSION_NONE).apply {
+        font = font.deriveFont(Font.PLAIN, 12f)
+        foreground = Color(0x6B6B6B)
+        border = BorderFactory.createEmptyBorder(4, 0, 4, 10)
+    }
+
+    /** Startup is the one wait with no output to watch; a moving bar says "still working". */
+    private val busyBar = JProgressBar().apply {
+        isIndeterminate = true
+        isVisible = false
+        isBorderPainted = false
+        preferredSize = Dimension(72, 8)
+        maximumSize = Dimension(72, 8)
+    }
     /**
      * Cursor position (ticket 11). A separate label from [statusLabel] because the two say
      * unrelated things: one is "what the session is doing", the other is "where you are in
@@ -105,10 +128,23 @@ class KtsIdlePanel(
         border = BorderFactory.createMatteBorder(1, 0, 0, 0, Color(0xE0E0E0))
         preferredSize = Dimension(0, 26)
         add(statusLabel, BorderLayout.WEST)
-        add(positionLabel, BorderLayout.EAST)
+        add(sessionLabel, BorderLayout.CENTER)
+        add(
+            JPanel(FlowLayout(FlowLayout.RIGHT, 6, 0)).apply {
+                isOpaque = false
+                add(busyBar)
+                add(positionLabel)
+            },
+            BorderLayout.EAST
+        )
     }
 
     private var replHadFocus = false
+
+    /** Which document the live session was last bound to, and the arguments it last used. */
+    private var sessionOwner: EditorTab? = null
+    private var sessionOwnerName: String? = null
+    private var sessionArgs: List<String> = emptyList()
 
     /** Notified whenever the window title would change. */
     var onTitleChanged: (String) -> Unit = {}
@@ -342,6 +378,9 @@ class KtsIdlePanel(
         if (index >= 0) tabs.remove(index)
         documents.remove(tab)
         tabHeaders.remove(tab)
+        // A closed document cannot be what the session answers to; the session itself stays
+        // alive, so the label goes back to "no owner" rather than to the next tab's name.
+        if (sessionOwner === tab) forgetSession()
         // Closing the last tab is not quitting: the window stays usable.
         if (documents.isEmpty()) addTab()
         refreshTabTitles()
@@ -623,9 +662,43 @@ class KtsIdlePanel(
     fun runCurrentScript(args: List<String> = emptyList()) {
         val tab = currentTab()
         val target = documentForRun() ?: return
+        rememberSession(tab, target, args)
         controller.runScript(tab.editor.text(), target.absolutePath, args, tab.displayName) { result ->
             runOnEdt { tab.editor.showDiagnostics(result.errors) }
         }
+    }
+
+    /**
+     * The session outlives tabs, so the panel — not the tab — is what remembers who the
+     * session currently answers to. Called at submission time, before the core has had a
+     * chance to switch contexts, so the label never claims a session that does not exist yet.
+     */
+    private fun rememberSession(tab: EditorTab, target: File, args: List<String>) {
+        tab.runPath = target
+        sessionOwner = tab
+        sessionOwnerName = if (tab.file == null) "${Scratch.FILE_NAME}（未命名）" else tab.displayName
+        sessionArgs = args
+        refreshSessionLabels()
+    }
+
+    /** The session died — reset, stop, restart — so it answers to nobody until the next run. */
+    private fun forgetSession() {
+        sessionOwner = null
+        sessionOwnerName = null
+        sessionArgs = emptyList()
+        refreshSessionLabels()
+    }
+
+    private fun refreshSessionLabels() {
+        val owner = sessionOwnerName
+        val detail = RunBlocks.arguments(sessionArgs).let { if (it.isEmpty()) "" else " args=$it" }
+        sessionLabel.text = if (owner == null) SESSION_NONE else "会话：$owner$detail"
+        sessionLabel.toolTipText = if (owner == null) {
+            "尚无会话；下一次运行会建立会话"
+        } else {
+            "REPL 与控制台属于这个会话；切换文档不会重置它，改变运行文件的路径才会"
+        }
+        documents.forEach { tab -> tabHeaders[tab]?.setSessionOwner(tab === sessionOwner) }
     }
 
     /**
@@ -665,22 +738,62 @@ class KtsIdlePanel(
     }
 
     /**
-     * A run needs a real file: `__FILE__` must point at it (ADR-0024), and a dirty document
-     * has to reach disk first or the script would read its own stale contents. Cancelling
-     * the save dialog therefore cancels the run.
+     * Every run and check needs a real path: `__FILE__` must point at it (ADR-0024), and a
+     * dirty document has to reach disk first or the script would read stale contents.
      *
-     * [actionLabel] only changes what the status bar says when there is nothing to save to;
-     * "请先保存后再检查" is the honest wording for a Check.
+     * An untitled document no longer stops to ask for a name (ADR-0032). It is written to
+     * the scratch file and run from there; the tab stays untitled, so Save As still decides
+     * what the document becomes. If the scratch file cannot be written the old Save As rule
+     * comes back, with a notice saying why.
      */
     private fun documentForRun(actionLabel: String = "运行"): File? {
         val tab = currentTab()
-        if (tab.file == null && !saveDocumentAs(tab)) {
-            statusLabel.text = "请先保存后再$actionLabel"
-            return null
-        }
-        if (tab.isDirty && !saveDocument(tab)) return null
-        return tab.file
+        if (tab.file == null) return documentForUntitled(tab, actionLabel)
+        return if (tab.isDirty && !saveDocument(tab)) null else tab.file
     }
+
+    /**
+     * Untitled: scratch file first, and Ask-for-a-name only if the scratch write failed. A
+     * successful scratch run does not count as a save — the tab stays dirty and untitled.
+     */
+    private fun documentForUntitled(tab: EditorTab, actionLabel: String): File? =
+        runScratch(tab) ?: if (saveDocumentAs(tab)) {
+            tab.file
+        } else {
+            statusLabel.text = "请先保存后再$actionLabel"
+            null
+        }
+
+    /**
+     * Writes the untitled document to the scratch path. Returns null — leaving the caller to
+     * fall back to Save As — when the disk refuses, because running from a path that is not
+     * there would report `__FILE__` pointing at nothing.
+     */
+    private fun runScratch(tab: EditorTab): File? = try {
+        val target = scratchProvider(tab.editor.text())
+        if (!scratchNoticeShown) {
+            scratchNoticeShown = true
+            console.appendNotice("— 未命名文档通过临时文件运行：${target.path} —\n")
+        }
+        target
+    } catch (failure: Exception) {
+        reportNotice("无法写入临时文件（${failure.message ?: failure::class.simpleName}），将要求先保存")
+        null
+    }
+
+    /** Test seam for the scratch write; the default is the user's `~/.kts-idle/temp.kts`. */
+    internal var scratchProvider: (String) -> File = { source ->
+        Scratch.write(source, File(System.getProperty("user.home")))
+    }
+
+    /** The scratch path is worth explaining once, not on every F5. */
+    private var scratchNoticeShown = false
+
+    /** Test seam: what the status bar says about the live session. */
+    internal fun sessionText(): String = sessionLabel.text
+
+    /** Test seam: whether the startup indicator is moving. */
+    internal fun busyIndicatorVisible(): Boolean = busyBar.isVisible
 
     // ---- test seams for modal dialogs ---------------------------------------
 
@@ -777,9 +890,15 @@ class KtsIdlePanel(
     }
 
     /** Kills the execution process; the variables go with it (ADR-0023). */
-    fun stopRun() = controller.stop()
+    fun stopRun() {
+        forgetSession()
+        controller.stop()
+    }
 
-    fun restartSession() = controller.restart()
+    fun restartSession() {
+        forgetSession()
+        controller.restart()
+    }
 
     fun statusText(): String = statusLabel.text
 
@@ -820,7 +939,9 @@ class KtsIdlePanel(
             currentTab().editor.reveal(target.line, target.column)
             return
         }
-        val owner = documents.firstOrNull { it.isBoundTo(path) } ?: return
+        // A scratch run has a path but no file bound to its tab (ADR-0032): its diagnostics
+        // must still land in the document that produced them.
+        val owner = documents.firstOrNull { it.isBoundTo(path) || it.ranFrom(path) } ?: return
         select(owner)
         owner.editor.reveal(target.line, target.column)
     }
@@ -830,7 +951,10 @@ class KtsIdlePanel(
         submitRepl(currentTab().editor.selectedOrLineText())
     }
 
-    fun resetSession() = controller.reset()
+    fun resetSession() {
+        forgetSession()
+        controller.reset()
+    }
 
     fun focusEditor() = currentTab().editor.focus()
 
@@ -1153,12 +1277,15 @@ class KtsIdlePanel(
      */
     private fun showState(state: SessionState) {
         statusLabel.text = when (state) {
-            SessionState.Starting -> "正在启动执行进程…"
+            // The one wait with no output to watch. Naming the work and its usual cost is
+            // the difference between "frozen" and "starting"; the bar says it is still going.
+            SessionState.Starting -> "正在启动执行进程…（首次约 4 秒，编译器初始化）"
             SessionState.Ready -> "就绪"
             SessionState.Busy -> "运行中…"
-            SessionState.Restarting -> "正在重启执行进程…"
+            SessionState.Restarting -> "正在重启执行进程…（首次约 4 秒，编译器初始化）"
             is SessionState.Unavailable -> "执行进程不可用：${state.reason}"
         }
+        busyBar.isVisible = state == SessionState.Starting || state == SessionState.Restarting
         // Stop must stay clickable whenever a submission is in flight — including the window
         // where a context change has retired the child and the queued script is waiting for a
         // fresh process to come up. The only case that disables it is a bare restart, which
@@ -1181,6 +1308,9 @@ class KtsIdlePanel(
     private companion object {
         /** S8's Help target. Kotlin's own documentation, not a JetBrains product page. */
         val KOTLIN_DOCS: java.net.URI = java.net.URI.create("https://kotlinlang.org/docs/home.html")
+
+        /** What the session label says before anything has run and after the session is gone. */
+        const val SESSION_NONE = "会话：—"
 
         fun defaultRunExecutor(): Executor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "kts-run").apply { isDaemon = true }

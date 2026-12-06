@@ -104,6 +104,123 @@ class KtsIdlePanelTest {
     }
 
     @Test
+    fun `an untitled document runs through the scratch file instead of asking for a name`() {
+        val fake = session(stdout = "ok\n")
+        val panel = KtsIdlePanel(fake, direct)
+        val scratch = File(dir, "temp.kts")
+        panel.scratchProvider = { source ->
+            scratch.writeText(source)
+            scratch
+        }
+        var askedForName = false
+        panel.chooseSaveTarget = {
+            askedForName = true
+            null
+        }
+        panel.setScriptText("println(\"quick\")")
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertFalse(askedForName, "F5 on an empty document must not open Save As")
+        assertEquals("println(\"quick\")", scratch.readText(), "__FILE__ has to point at real contents")
+        assertEquals(listOf("println(\"quick\")"), fake.scripts)
+        assertTrue(panel.documentTitle().startsWith("* 未命名"), panel.documentTitle())
+        assertTrue(panel.sessionText().contains("temp.kts"), panel.sessionText())
+    }
+
+    @Test
+    fun `when the scratch file cannot be written the save prompt comes back`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        val notices = mutableListOf<String>()
+        panel.reportNotice = { notices += it }
+        panel.scratchProvider = { throw java.io.IOException("目录只读") }
+        panel.chooseSaveTarget = { null }
+        panel.setScriptText("println(1)")
+
+        panel.runCurrentScript()
+
+        assertEquals("请先保存后再运行", panel.statusText())
+        assertTrue(fake.scripts.isEmpty(), "nothing may run from a path that was never written")
+        assertTrue(notices.single().contains("临时文件"), notices.single())
+    }
+
+    @Test
+    fun `the session label names the file the session belongs to`() {
+        val file = File(dir, "owner.kts").apply { writeText("val a = 1") }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(file)
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertTrue(panel.sessionText().contains("owner.kts"), panel.sessionText())
+        assertTrue(panel.tabHeader(0)!!.sessionMark.isVisible, "the owning tab carries the mark")
+    }
+
+    @Test
+    fun `switching tabs does not relabel the session`() {
+        val first = File(dir, "first.kts").apply { writeText("val a = 1") }
+        val second = File(dir, "second.kts").apply { writeText("val b = 2") }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(first)
+        panel.runCurrentScript()
+        drainEdt()
+
+        onEdt { panel.loadScript(second) }
+
+        assertTrue(panel.sessionText().contains("first.kts"), panel.sessionText())
+        assertTrue(!panel.tabHeader(1)!!.sessionMark.isVisible, "a tab that never ran is not the session's")
+    }
+
+    @Test
+    fun `the session label carries the arguments of the last run`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(File(dir, "args.kts").apply { writeText("val a = 1") })
+        panel.argumentsPrompt = { "--input a.txt" }
+
+        panel.runWithArguments()
+        drainEdt()
+
+        assertTrue(panel.sessionText().contains("args=[\"--input\", \"a.txt\"]"), panel.sessionText())
+        assertTrue(panel.consoleText().contains("args=[\"--input\", \"a.txt\"]"), panel.consoleText())
+    }
+
+    @Test
+    fun `resetting the session clears the owner and the mark`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(File(dir, "gone.kts").apply { writeText("val a = 1") })
+        panel.runCurrentScript()
+        drainEdt()
+
+        panel.resetSession()
+
+        assertEquals("会话：—", panel.sessionText())
+        assertTrue(!panel.tabHeader(0)!!.sessionMark.isVisible)
+    }
+
+    @Test
+    fun `starting the execution process says what is happening and shows a moving bar`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+
+        fake.currentState = ktsidle.core.SessionState.Starting
+        fake.emit(ktsidle.core.SessionEvent.StateChanged(ktsidle.core.SessionState.Starting))
+        drainEdt()
+
+        assertTrue("首次" in panel.statusText() && "4 秒" in panel.statusText(), panel.statusText())
+        assertTrue(panel.busyIndicatorVisible(), "a silent four-second wait needs a sign of life")
+
+        fake.currentState = ktsidle.core.SessionState.Ready
+        fake.emit(ktsidle.core.SessionEvent.StateChanged(ktsidle.core.SessionState.Ready))
+        drainEdt()
+
+        assertEquals("就绪", panel.statusText())
+        assertFalse(panel.busyIndicatorVisible())
+    }
+
+    @Test
     fun `running sends the editor text to the session and shows its output`() {
         val fake = session(stdout = "ok\n")
         val panel = KtsIdlePanel(fake, direct)
@@ -296,15 +413,18 @@ class KtsIdlePanelTest {
     }
 
     @Test
-    fun `a cancelled save cancels the check`() {
+    fun `a check with no writable scratch file compiles nothing`() {
         val fake = session()
         val panel = KtsIdlePanel(fake, direct)
         panel.setScriptText("val never = 1")
+        panel.reportNotice = {}
+        panel.scratchProvider = { throw java.io.IOException("目录只读") }
         panel.chooseSaveTarget = { null }
 
         panel.checkCurrentScript()
 
-        assertTrue(fake.checks.isEmpty(), "a check whose document could not be saved must not compile anything")
+        assertTrue(fake.checks.isEmpty(), "a check must not compile a document that never reached disk")
+        assertEquals("请先保存后再检查", panel.statusText())
     }
 
     @Test
@@ -687,9 +807,13 @@ class KtsIdlePanelTest {
         var shown: String? = null
 
         val first = panelWithArgs(settings = settings)
-        first.chooseSaveTarget = { target }
+        first.scratchProvider = { source -> File(dir, "scratch.kts").apply { writeText(source) } }
         first.argumentsPrompt = { "--keep me" }
         first.runWithArguments()
+        // An untitled document keeps its line in memory only (ADR-0030); Save As is what
+        // gives it a path, and the line moves to that path's key.
+        first.chooseSaveTarget = { target }
+        first.saveScript()
 
         val second = panelWithArgs(settings = settings)
         second.loadScript(target)

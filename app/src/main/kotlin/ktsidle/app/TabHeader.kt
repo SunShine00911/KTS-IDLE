@@ -3,6 +3,7 @@ package ktsidle.app
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.FlowLayout
+import java.awt.Font
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JButton
@@ -27,6 +28,18 @@ private val CLOSE_OVER = Color(0xC42B1C)
 internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)) {
 
     val titleLabel = JLabel(title)
+
+    /**
+     * A small mark for "the live session belongs to this document" (ADR-0032). It answers a
+     * different question than the dirty `*`: not "does this need saving" but "are the REPL
+     * variables on screen this file's".
+     */
+    val sessionMark = JLabel("▲").apply {
+        font = font.deriveFont(Font.PLAIN, 8f)
+        foreground = Color(0x1565C0)
+        toolTipText = "会话属于这份文档"
+        isVisible = false
+    }
 
     val closeButton = JButton("×").apply {
         isFocusable = false
@@ -54,6 +67,7 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
 
     init {
         isOpaque = false
+        add(sessionMark)
         add(titleLabel)
         add(closeButton)
         val selectOnPress = object : MouseAdapter() {
@@ -62,6 +76,10 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
         addMouseListener(selectOnPress)
         titleLabel.addMouseListener(selectOnPress)
         setTitle(title)
+    }
+
+    fun setSessionOwner(owner: Boolean) {
+        sessionMark.isVisible = owner
     }
 
     fun setTitle(title: String) {

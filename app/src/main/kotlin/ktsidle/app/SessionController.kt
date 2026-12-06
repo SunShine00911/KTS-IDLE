@@ -100,7 +100,12 @@ class SessionController(
         args: List<String> = emptyList(),
         documentName: String = EditorTab.UNTITLED,
         onResult: (ExecutionResult) -> Unit = {}
-    ) = submit({ session.executeScript(source, path, args) }, onResult, blockName = documentName)
+    ) = submit(
+        { session.executeScript(source, path, args) },
+        onResult,
+        blockName = documentName,
+        blockArgs = args
+    )
 
     /**
      * Compiles the document and runs nothing (ticket 13).
@@ -168,6 +173,7 @@ class SessionController(
         onResult: (ExecutionResult) -> Unit = {},
         incompleteIsSilent: Boolean = false,
         blockName: String? = null,
+        blockArgs: List<String> = emptyList(),
         action: RunBlocks.Action = RunBlocks.Action.Run
     ) {
         if (pending.getAndIncrement() == 0) onRunningChanged(true)
@@ -176,7 +182,7 @@ class SessionController(
         // user cares about is "how long did pressing F5 cost me", queue included.
         val startedAt = System.nanoTime()
         if (blockName != null) {
-            console.appendNotice(RunBlocks.header(action, blockName))
+            console.appendNotice(RunBlocks.header(action, blockName, blockArgs))
             runsStarted.incrementAndGet()
             if (runsStarted.get() > RunBlocks.MAX_BLOCKS) console.trimRuns(RunBlocks.MAX_BLOCKS)
         }

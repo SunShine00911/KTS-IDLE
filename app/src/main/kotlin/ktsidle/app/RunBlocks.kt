@@ -40,12 +40,43 @@ object RunBlocks {
 
     const val MAX_BLOCKS = 200
 
+    /** How much of the argument list a header is allowed to take before the eye skips it. */
+    private const val ARGS_LIMIT = 60
+
     private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
 
-    fun header(name: String, at: LocalTime = LocalTime.now()): String = header(Action.Run, name, at)
+    fun header(name: String, at: LocalTime = LocalTime.now()): String = header(Action.Run, name, emptyList(), at)
 
-    fun header(action: Action, name: String, at: LocalTime = LocalTime.now()): String =
-        "${action.prefix}$name  ${clock.format(at)} ——\n"
+    /**
+     * The header carries the arguments the run actually used. Reproducing a run later — from
+     * a screenshot, a log, a bug report — needs them: `—— 运行 demo.kts` alone cannot say why
+     * the output differs between two presses of the same key.
+     */
+    fun header(
+        action: Action,
+        name: String,
+        args: List<String> = emptyList(),
+        at: LocalTime = LocalTime.now()
+    ): String = buildString {
+        append("${action.prefix}$name  ${clock.format(at)} ——\n")
+        // Arguments go on their own line: inline they push the header past the console's
+        // width and wrap in the middle of a quoted path, which is unreadable at exactly the
+        // moment someone is trying to reproduce a run.
+        arguments(args).takeIf { it.isNotEmpty() }?.let { append("   args=$it\n") }
+    }
+
+    /**
+     * `args=["--input", "a.txt"]`, or nothing at all when there were none — an empty `args=[]`
+     * on every ordinary run would be noise pretending to be information. Long lists are cut in
+     * the middle and keep their closing bracket, so the line still reads as a list.
+     */
+    fun arguments(args: List<String>): String {
+        if (args.isEmpty()) return ""
+        val rendered = args.joinToString(", ", "[", "]") { "\"" + escape(it) + "\"" }
+        return if (rendered.length <= ARGS_LIMIT) rendered else rendered.take(ARGS_LIMIT - 2) + "…]"
+    }
+
+    private fun escape(argument: String): String = argument.replace("\\", "\\\\").replace("\"", "\\\"")
 
     fun done(elapsed: Duration): String = done(Action.Run, elapsed)
 

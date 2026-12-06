@@ -36,6 +36,21 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
      */
     var runArguments: String = ""
 
+    /**
+     * The path the last run used, when that path is not [file] — an untitled document runs
+     * through the scratch file (ADR-0032). Kept separate from [file] so nothing that means
+     * "this document is that file" (open dedup, external-change checks, Save As) starts
+     * believing an untitled tab is bound to `~/.kts-idle/temp.kts`.
+     */
+    var runPath: File? = null
+
+    /**
+     * Whether a stack frame or diagnostic in [path] came from this tab's last run. Only the
+     * scratch path qualifies; a saved document answers through [isBoundTo] already.
+     */
+    fun ranFrom(path: String): Boolean =
+        file == null && runPath?.let { PathIdentity.same(it.path, path) } == true
+
     val isDirty: Boolean get() = editor.text() != savedText
 
     val displayName: String get() = file?.name ?: UNTITLED
