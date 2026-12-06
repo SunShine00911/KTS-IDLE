@@ -946,6 +946,15 @@ class KtsIdlePanel(
 
     fun statusText(): String = statusLabel.text
 
+    /**
+     * Says something in the status bar without touching a document — the second launch's
+     * handed-over request can fail to find its file, and that is not a document event
+     * (ADR-0034).
+     */
+    fun say(message: String) {
+        statusLabel.text = message
+    }
+
     fun sessionState(): SessionState = session.state
 
     /**

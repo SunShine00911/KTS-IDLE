@@ -23,7 +23,10 @@ internal object Scratch {
 
     private const val DIRECTORY = ".kts-idle"
 
-    fun file(home: File): File = File(File(home, DIRECTORY), FILE_NAME)
+    /** The directory the scratch file — and the instance lock of ADR-0034 — live in. */
+    fun directory(home: File): File = File(home, DIRECTORY)
+
+    fun file(home: File): File = File(directory(home), FILE_NAME)
 
     /**
      * Writes [source] and returns the path to run. Throws when the disk refuses — the caller

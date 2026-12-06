@@ -53,11 +53,31 @@ object Acceptance {
             }
         }
 
+        fun finish(): Int {
+            out(if (problems.isEmpty()) "ACCEPTANCE OK" else "ACCEPTANCE FAILED")
+            return if (problems.isEmpty()) 0 else 1
+        }
+
         val missing = listOf(options.script, options.dependencyScript).filterNot { it.isFile }
         if (missing.isNotEmpty()) {
             missing.forEach { problem("missing example script: ${it.path} (run from the bundle root)") }
-            out("ACCEPTANCE FAILED")
-            return 1
+            return finish()
+        }
+
+        // ADR-0034: the driver gets a home of its own. It writes the same `.kts-idle/temp.kts`
+        // an interactive window would, and a run that touched the user's real one would
+        // overwrite the window they have open (or be refused by it) — neither is a
+        // measurement of anything. The lock is still real: the step below claims this home a
+        // second time and expects to be told no.
+        val home = Files.createTempDirectory("ktsidle-acceptance").toFile()
+        val instance = hold(home, ::problem) ?: return finish()
+        when (val second = Instance.own(home)) {
+            is Claim.Held -> {
+                second.instance.close()
+                problem("a second instance was allowed to claim the home")
+            }
+            is Claim.Taken -> out("acceptance: a second instance is refused while this one holds the home")
+            is Claim.Unavailable -> problem("the second claim failed for the wrong reason: ${second.reason}")
         }
 
         var frame: IdleFrame? = null
@@ -71,6 +91,7 @@ object Acceptance {
                 }
             }
             val panel = frame?.panel ?: onEdt { KtsIdlePanel(session) }
+            panel.scratchProvider = { source -> Scratch.write(source, home) }
             frame?.let { window -> onEdt { window.isVisible = true } }
 
             try {
@@ -81,14 +102,29 @@ object Acceptance {
             }
         } catch (failure: Exception) {
             problem("unexpected ${failure::class.simpleName}: ${failure.message}")
+        } finally {
+            instance.close()
+            runCatching { home.deleteRecursively() }
         }
 
-        if (problems.isEmpty()) {
-            out("ACCEPTANCE OK")
-            return 0
+        return finish()
+    }
+
+    /** The instance claim, or null after saying why not (ADR-0034). */
+    private fun hold(home: File, problem: (String) -> Unit): Instance? {
+        val claim = Instance.own(home)
+        return when (claim) {
+            is Claim.Held -> claim.instance
+            is Claim.Taken -> {
+                val pid = Instance.holder(home)?.pid
+                problem("another KTS Idle instance holds ~/.kts-idle (pid $pid); close that window and run again")
+                null
+            }
+            is Claim.Unavailable -> {
+                problem("cannot lock ~/.kts-idle: ${claim.reason}")
+                null
+            }
         }
-        out("ACCEPTANCE FAILED")
-        return 1
     }
 
     private fun runSteps(

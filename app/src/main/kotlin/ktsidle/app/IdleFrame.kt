@@ -40,4 +40,29 @@ class IdleFrame(session: KtsSession) : JFrame() {
     }
 
     fun open(file: File) = panel.loadScript(file)
+
+    /**
+     * A request handed over by a second launch (ADR-0034): open the script it named, then
+     * come forward. The click was meant for *this* window, so raising it is part of the job,
+     * not an extra.
+     */
+    fun accept(command: String) {
+        Instance.pathIn(command)?.let { path -> openHandedOver(File(path)) }
+        bringToFront()
+    }
+
+    /** A handed-over path may be gone by the time the request arrives; say so, do not throw. */
+    private fun openHandedOver(file: File) {
+        if (file.isFile) open(file) else panel.say("无法打开 ${file.path}")
+    }
+
+    private fun bringToFront() {
+        if (extendedState and ICONIFIED != 0) extendedState = extendedState and ICONIFIED.inv()
+        toFront()
+        requestFocus()
+        // Windows refuses a background process's request to come forward; a momentary
+        // always-on-top is the one portable way round it, and the user did just click us.
+        isAlwaysOnTop = true
+        isAlwaysOnTop = false
+    }
 }
