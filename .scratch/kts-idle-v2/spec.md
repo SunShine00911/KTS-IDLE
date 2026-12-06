@@ -191,6 +191,14 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 - 26 已交付：空白菜单项根因是 `menuBar` 在所有 action 属性之前构建（`JMenuItem(null)` 留空文字），改 `by lazy`；`标签` 菜单删除，`Ctrl+Tab`/`Ctrl+1…9` 改绑窗口 input map；每标签加 `TabHeader`（标题 + ×，未保存仍询问）；`帮助 → 快捷键…`（F1）从菜单 accelerator 生成只读表，另补无菜单的标签键。
 
+第七批（2026-12-06 界面反馈，ADR-0032 已 accepted）：
+
+| 工单 | 场景 | 依赖 |
+| --- | --- | --- |
+| [27 无名文档直接运行、会话归属、运行头参数、冷启动提示](./issues/27-untitled-run-session-header-cold-start.md) | S1 / S5 | ADR-0032 |
+
+- 27 已交付：无名文档写入 `~/.kts-idle/temp.kts` 后运行（写盘失败退回另存为），`__FILE__` 指向该文件而标签保持无名；`EditorTab.runPath` 让诊断仍能跳回源标签。状态栏常驻 `会话：<文档> args=[…]`，所属标签带 ▲，reset/stop/关闭该标签清空；运行头第二行列出参数；Starting/Restarting 文案点明「首次约 4 秒」并配不定进度条。验收新增「无名文档不经另存为即出结果」。
+
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。

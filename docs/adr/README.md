@@ -37,3 +37,4 @@
 - [0029 CI 只覆盖构建与打包，界面验收不进默认 CI](./0029-ci-covers-build-and-bundle-not-the-gui-acceptance.md)
 - [0030 运行参数属于文档，不是全局记忆](./0030-run-arguments-belong-to-the-document.md)
 - [0031 标签的操作住在标签栏里，快捷键只在一处登记](./0031-tab-actions-live-in-the-tab-strip.md)
+- [0032 无名文档通过临时文件运行，不再先要文件名](./0032-untitled-documents-run-from-a-scratch-file.md)
