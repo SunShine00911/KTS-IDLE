@@ -41,3 +41,5 @@
 - [0033 同时只允许一个无名文档](./0033-one-untitled-document-at-a-time.md)
 - [0034 一个 home 只允许一个实例，第二个启动把请求交给它](./0034-one-instance-per-home.md)
 - [0035 慢测试按「是否需要真进程」分家，默认任务仍跑全量](./0035-slow-tests-by-what-they-need.md)
+- [0036 产品版本号与 Kotlin 版本解耦，v0.1.x 绑定 Kotlin 2.4 线](./0036-product-versioning-decoupled-from-kotlin.md)
+- [0037 标准输入在 v0.1.x 只做批量输入，交互式留待下一个大版本](./0037-batch-stdin-in-v01.md)
