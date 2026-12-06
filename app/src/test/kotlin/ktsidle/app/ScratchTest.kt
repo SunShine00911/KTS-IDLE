@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.core.PathIdentity
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -38,4 +39,26 @@ class ScratchTest {
 
         assertTrue(failure.isFailure, "a scratch path under a file cannot exist")
     }
+
+    @Test
+    fun `discard removes the file and the directory it created`() {
+        val target = Scratch.write("val a = 1", home)
+
+        Scratch.discard(target)
+
+        assertFalse(target.exists(), "the scratch file survived the cleanup")
+        assertFalse(File(home, ".kts-idle").exists(), "an empty .kts-idle is residue too")
+    }
+
+    @Test
+    fun `discard keeps a scratch directory that holds something else`() {
+        val target = Scratch.write("val a = 1", home)
+        val other = File(target.parentFile, "notes.txt").apply { writeText("keep") }
+
+        Scratch.discard(target)
+
+        assertFalse(target.exists())
+        assertTrue(other.exists(), "cleanup must not take someone else's file with it")
+    }
+
 }

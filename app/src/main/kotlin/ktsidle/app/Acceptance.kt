@@ -523,6 +523,20 @@ object Acceptance {
             expectOutput("an untitled document ran without Save As", console, "0\n")
             expect("the run used the scratch file as __FILE__", console, ".kts-idle")
         }
+
+        // 13. 无名文档只能有一个（ADR-0033）：有内容又不命名，就开不出第二个
+        onEdt { panel.setScriptText("val only = 1") }
+        panel.chooseSaveTarget = { null }
+        val tabsBeforeNew = onEdt { panel.tabCount() }
+        onEdt {
+            panel.newTabAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "new-doc"))
+        }
+        val tabsAfterNew = onEdt { panel.tabCount() }
+        if (tabsAfterNew == tabsBeforeNew) {
+            out("acceptance: New on a nameless document with work asked for a name")
+        } else {
+            problem("New added a tab despite an unnamed document holding work: $tabsBeforeNew -> $tabsAfterNew")
+        }
     }
 
     /** Waits until the session reports it can accept work again. */

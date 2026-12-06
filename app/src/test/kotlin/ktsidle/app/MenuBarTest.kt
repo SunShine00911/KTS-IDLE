@@ -13,6 +13,7 @@ import javax.swing.JMenuItem
 import javax.swing.KeyStroke
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
+import java.nio.file.Files
 
 /**
  * The menu bar is the app's second face after the editor, and it fails quietly: a menu item
@@ -47,6 +48,9 @@ class MenuBarTest {
     @Test
     fun `tab switching keeps its shortcuts without a menu`() {
         val panel = panel()
+        // Two documents, but the first one has a name: since ADR-0033 New no longer stacks a
+        // second blank page on top of a blank page.
+        panel.loadScript(Files.createTempFile("kts-tab", ".kts").toFile().apply { deleteOnExit() })
         panel.newScript()
         assertEquals(1, panel.selectedTabIndex())
 

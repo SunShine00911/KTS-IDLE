@@ -45,6 +45,13 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     var runPath: File? = null
 
     /**
+     * The scratch file this document was written to in order to run (ADR-0032), kept so that
+     * closing the tab can delete it (ADR-0033). Separate from [runPath]: a document saved
+     * *after* a scratch run still borrowed that file, and closing it should clean up.
+     */
+    var scratchPath: File? = null
+
+    /**
      * Whether a stack frame or diagnostic in [path] came from this tab's last run. Only the
      * scratch path qualifies; a saved document answers through [isBoundTo] already.
      */

@@ -381,6 +381,7 @@ class KtsIdlePanel(
         // A closed document cannot be what the session answers to; the session itself stays
         // alive, so the label goes back to "no owner" rather than to the next tab's name.
         if (sessionOwner === tab) forgetSession()
+        discardScratch(tab)
         // Closing the last tab is not quitting: the window stays usable.
         if (documents.isEmpty()) addTab()
         refreshTabTitles()
@@ -407,6 +408,9 @@ class KtsIdlePanel(
                 }
             }
         }
+        // The window is going away and nothing will run from these again, so the scratch file
+        // does not outlive the session that needed it (ADR-0033).
+        documents.forEach(::discardScratch)
         return true
     }
 
@@ -450,8 +454,34 @@ class KtsIdlePanel(
 
     fun consoleText(): String = console.text()
 
-    /** A new tab rather than a cleared one: nothing the user typed is thrown away. */
+    /**
+     * A new tab rather than a cleared one: nothing the user typed is thrown away.
+     *
+     * At most one untitled document exists at a time (ADR-0033). A second nameless document
+     * would have no way to be told apart: both would run from the one scratch path (ADR-0032)
+     * and therefore share the session keyed on it (ADR-0024) — one document's REPL variables
+     * answering while another is on screen. Naming is the price of a second document, which
+     * is the rule IDLE applies at Run (`getfilename`), moved one step earlier because our
+     * session identity needs a path before a run rather than at one.
+     */
     fun newScript() {
+        val untitled = documents.firstOrNull { it.file == null }
+        if (untitled != null) {
+            select(untitled)
+            untitled.editor.focus()
+            if (!untitled.isDirty) {
+                // The placeholder from startup (or from closing the last tab) is already the
+                // blank document the user asked for. Saying so beats doing nothing visible.
+                statusLabel.text = "已有一个空白文档"
+                return
+            }
+            // It holds work, so it is a document the user wants to keep; it gets the name it
+            // was going to need anyway, and New then starts from an actually blank page.
+            if (!saveDocumentAs(untitled)) {
+                statusLabel.text = "未命名文档只能有一个：请先为它命名"
+                return
+            }
+        }
         select(addTab())
         notifyTitle()
         currentTab().editor.focus()
@@ -771,6 +801,7 @@ class KtsIdlePanel(
      */
     private fun runScratch(tab: EditorTab): File? = try {
         val target = scratchProvider(tab.editor.text())
+        tab.scratchPath = target
         if (!scratchNoticeShown) {
             scratchNoticeShown = true
             console.appendNotice("— 未命名文档通过临时文件运行：${target.path} —\n")
@@ -784,6 +815,19 @@ class KtsIdlePanel(
     /** Test seam for the scratch write; the default is the user's `~/.kts-idle/temp.kts`. */
     internal var scratchProvider: (String) -> File = { source ->
         Scratch.write(source, File(System.getProperty("user.home")))
+    }
+
+    /**
+     * Deletes the scratch file [tab] borrowed, now that nothing on screen needs it (ADR-0033).
+     *
+     * One fixed path is what keeps an untitled document's session warm (ADR-0032), and it is
+     * the only thing a run leaves on disk. Deleting it while a run is in flight would pull the
+     * source out from under a compiler still reading it, so a busy panel leaves the file alone
+     * — the next run overwrites that same path anyway.
+     */
+    private fun discardScratch(tab: EditorTab) {
+        if (isBusy) return
+        tab.scratchPath?.let(Scratch::discard)
     }
 
     /** The scratch path is worth explaining once, not on every F5. */

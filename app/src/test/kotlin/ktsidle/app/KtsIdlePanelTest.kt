@@ -476,6 +476,9 @@ class KtsIdlePanelTest {
     @Test
     fun `switching tabs shows the position of the tab that came forward`() {
         val panel = KtsIdlePanel(session(), direct)
+        // A file-backed first tab: since ADR-0033 a second document needs the first to have
+        // a name, and this test is about carets, not about naming.
+        withFile(panel)
         onEdt { panel.setScriptText("val first = 1\nval second = 2\n") }
         onEdt { panel.currentTab().editor.placeCaret(2, 4) }
 
@@ -917,6 +920,7 @@ class KtsIdlePanelTest {
     @Test
     fun `a new tab starts empty and leaves the first one alone`() {
         val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
         panel.setScriptText("val a = 1")
 
         panel.newScript()
@@ -929,9 +933,83 @@ class KtsIdlePanelTest {
         assertEquals("val a = 1", panel.scriptText(), "the first document must survive a new tab")
     }
 
+    // ---- ADR-0033: one untitled document at a time --------------------------
+
+    @Test
+    fun `new tab on the blank one just says so`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        panel.newScript()
+
+        assertEquals(1, panel.tabCount(), "a second blank page shows nothing the first one does not")
+        assertEquals("已有一个空白文档", panel.statusText())
+    }
+
+    @Test
+    fun `a nameless document with work must be named before a second one opens`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val kept = 1")
+        panel.chooseSaveTarget = { null }
+
+        panel.newScript()
+
+        assertEquals(1, panel.tabCount())
+        assertEquals("val kept = 1", panel.scriptText(), "cancel must not cost the work")
+        assertEquals("未命名文档只能有一个：请先为它命名", panel.statusText())
+    }
+
+    @Test
+    fun `naming it first is what buys the second tab`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val kept = 1")
+        panel.chooseSaveTarget = { File(dir, "kept.kts") }
+
+        panel.newScript()
+
+        assertEquals(2, panel.tabCount())
+        assertEquals("", panel.scriptText())
+        assertEquals("未命名 — KTS IDLE", panel.documentTitle())
+        panel.selectTab(0)
+        assertEquals("kept.kts — KTS IDLE", panel.documentTitle())
+        assertEquals("val kept = 1", panel.scriptText())
+    }
+
+    @Test
+    fun `closing an untitled tab deletes the scratch file it borrowed`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val scratch = File(dir, "borrowed.kts")
+        panel.scratchProvider = { source -> scratch.apply { writeText(source) } }
+        panel.setScriptText("val gone = 1")
+        panel.runCurrentScript()
+        drainEdt()
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+
+        panel.closeTab(panel.currentTab())
+
+        assertFalse(scratch.exists(), "the scratch file outlived the document that borrowed it")
+        assertEquals(1, panel.tabCount(), "closing the only tab still leaves a blank document")
+    }
+
+    @Test
+    fun `a scratch file stays while a run still needs it`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val scratch = File(dir, "in-flight.kts")
+        panel.scratchProvider = { source -> scratch.apply { writeText(source) } }
+        panel.setScriptText("val busy = 1")
+        panel.runCurrentScript()
+        assertTrue(panel.isBusy, "a queued run should leave the panel busy")
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+
+        panel.closeTab(panel.currentTab())
+
+        assertTrue(scratch.exists(), "deleting the source mid-compile would fail the run")
+    }
+
     @Test
     fun `each tab keeps its own undo history`() {
         val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
 
         panel.editorView().type("alpha")
         panel.newScript()
@@ -951,6 +1029,7 @@ class KtsIdlePanelTest {
     @Test
     fun `every tab carries a close button next to its title`() {
         val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
         panel.newScript()
 
         val header = panel.tabHeader(1)
@@ -962,6 +1041,7 @@ class KtsIdlePanelTest {
     @Test
     fun `the close button closes the tab it sits on, not the one in front`() {
         val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
         panel.setScriptText("first")
         panel.newScript()
         panel.setScriptText("second")
@@ -979,6 +1059,7 @@ class KtsIdlePanelTest {
     @Test
     fun `the close button still asks about unsaved edits`() {
         val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
         panel.newScript()
         onEdt { panel.selectTab(1) }
         panel.setScriptText("dirty")
@@ -992,6 +1073,7 @@ class KtsIdlePanelTest {
     @Test
     fun `clicking a tab header brings that tab forward`() {
         val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
         panel.newScript()
         onEdt { panel.selectTab(1) }
 
@@ -1119,6 +1201,7 @@ class KtsIdlePanelTest {
     fun `closing the window asks about every dirty tab and stops on cancel`() {
         val panel = KtsIdlePanel(session(), direct)
         val asked = mutableListOf<String>()
+        withFile(panel)
         panel.setScriptText("first")
         panel.newScript()
         panel.setScriptText("second")

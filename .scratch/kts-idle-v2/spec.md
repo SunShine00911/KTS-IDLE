@@ -199,6 +199,14 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 - 27 已交付：无名文档写入 `~/.kts-idle/temp.kts` 后运行（写盘失败退回另存为），`__FILE__` 指向该文件而标签保持无名；`EditorTab.runPath` 让诊断仍能跳回源标签。状态栏常驻 `会话：<文档> args=[…]`，所属标签带 ▲，reset/stop/关闭该标签清空；运行头第二行列出参数；Starting/Restarting 文案点明「首次约 4 秒」并配不定进度条。验收新增「无名文档不经另存为即出结果」。
 
+第八批（2026-12-06 无名文档身份，ADR-0033 已 accepted）：
+
+| 工单 | 场景 | 依赖 |
+| --- | --- | --- |
+| [28 同时只允许一个无名文档](./issues/28-one-untitled-document.md) | S1 / S5 | ADR-0033 |
+
+- 28 已交付：`newScript` 先找现有无名标签——空白则聚焦并写「已有一个空白文档」，有内容则先另存为（取消则内容不动、状态栏说明）。`addTab` 保持「没有无名标签时」的原语。`EditorTab.scratchPath` 记录借用的临时文件，`closeTab`（空闲时）与关闭窗口各删一次，`Scratch.discard` best effort 且只连带删除空的 `.kts-idle`。不做 untitled0 自动命名。7 处既有用例的 setup 改为先命名第一个文档。验收新增「有内容的无名文档按新建不增标签」。
+
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。

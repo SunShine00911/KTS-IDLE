@@ -36,4 +36,22 @@ internal object Scratch {
         ScriptFiles.writeAtomically(target, source)
         return target
     }
+
+    /**
+     * Removes a scratch file this window wrote, and the directory with it when nothing else is
+     * left in there (ADR-0033). Best effort on purpose: cleanup runs while a window is closing,
+     * where a locked file or a read-only home must not turn into a dialog nobody can act on.
+     *
+     * The directory check is by name, not by "is it empty": a `.kts-idle` holding anything else
+     * is somebody else's, and the file itself is deleted either way.
+     */
+    fun discard(file: File) {
+        runCatching {
+            if (file.isFile) file.delete()
+            val parent = file.parentFile
+            if (parent != null && parent.name == DIRECTORY && parent.list()?.isEmpty() == true) {
+                parent.delete()
+            }
+        }
+    }
 }
