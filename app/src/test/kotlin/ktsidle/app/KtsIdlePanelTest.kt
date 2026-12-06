@@ -825,6 +825,76 @@ class KtsIdlePanelTest {
     }
 
     @Test
+    fun `every tab carries a close button next to its title`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.newScript()
+
+        val header = panel.tabHeader(1)
+        assertTrue(header != null, "the second tab has no strip component")
+        assertEquals("×", header!!.closeButton.text)
+        assertEquals(panel.tabTitles()[1], header.titleLabel.text)
+    }
+
+    @Test
+    fun `the close button closes the tab it sits on, not the one in front`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("first")
+        panel.newScript()
+        panel.setScriptText("second")
+        // Both tabs are unsaved at this point; closing one must not raise the real dialog.
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+        onEdt { panel.selectTab(0) }
+
+        onEdt { panel.tabHeader(1)!!.closeButton.doClick() }
+
+        assertEquals(1, panel.tabCount())
+        assertEquals("first", panel.scriptText(), "the tab in front must survive a neighbour's ×")
+        assertEquals(0, panel.selectedTabIndex())
+    }
+
+    @Test
+    fun `the close button still asks about unsaved edits`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.newScript()
+        onEdt { panel.selectTab(1) }
+        panel.setScriptText("dirty")
+        panel.confirmClosePrompt = { CloseChoice.CANCEL }
+
+        onEdt { panel.tabHeader(1)!!.closeButton.doClick() }
+
+        assertEquals(2, panel.tabCount(), "cancel must leave the tab in place")
+    }
+
+    @Test
+    fun `clicking a tab header brings that tab forward`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.newScript()
+        onEdt { panel.selectTab(1) }
+
+        onEdt {
+            val label = panel.tabHeader(0)!!.titleLabel
+            label.dispatchEvent(
+                java.awt.event.MouseEvent(label, java.awt.event.MouseEvent.MOUSE_PRESSED, 0L, 0, 1, 1, 1, false, 1)
+            )
+        }
+
+        assertEquals(0, panel.selectedTabIndex())
+    }
+
+    @Test
+    fun `a renamed tab updates the header without touching the text`() {
+        val file = File(dir, "header.kts")
+        file.writeText("val a = 1")
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(file)
+
+        panel.setScriptText("val a = 2")
+
+        assertEquals("* header.kts", panel.tabHeader(0)!!.titleLabel.text)
+        assertEquals("* header.kts", panel.tabTitles()[0])
+    }
+
+    @Test
     fun `closing a dirty tab asks first and cancel keeps everything`() {
         val panel = KtsIdlePanel(session(), direct)
         panel.setScriptText("dirty")

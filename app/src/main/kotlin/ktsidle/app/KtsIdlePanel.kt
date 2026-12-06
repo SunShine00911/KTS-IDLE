@@ -21,6 +21,7 @@ import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.BorderFactory
 import javax.swing.JButton
+import javax.swing.JComponent
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JMenu
@@ -76,6 +77,8 @@ class KtsIdlePanel(
     private var findText = ""
 
     private val documents = mutableListOf<EditorTab>()
+    /** The tab strip component of each document, so a title change has one place to land. */
+    private val tabHeaders = mutableMapOf<EditorTab, TabHeader>()
     private val tabs = JTabbedPane().apply {
         // Ctrl+Tab is the tab switch; leaving it to focus traversal would make the same
         // keystroke do something different depending on which component has focus.
@@ -148,10 +151,28 @@ class KtsIdlePanel(
         "保存副本…",
         KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.ALT_DOWN_MASK)
     ) { saveCopyAs() }
+    val openAction: Action = action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcut)) {
+        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel)?.let(::loadScript)
+    }
+    val saveAction: Action = action("保存", KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut)) { saveScript() }
+    val saveAsAction: Action = action(
+        "另存为…",
+        KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.SHIFT_DOWN_MASK)
+    ) { saveDocumentAs(currentTab()) }
+    val quitAction: Action = action("退出", KeyStroke.getKeyStroke(KeyEvent.VK_Q, menuShortcut)) {
+        requestCloseThroughWindow()
+    }
 
     private val recentMenu = JMenu("最近打开")
 
-    val menuBar: JMenuBar = buildMenuBar()
+    /**
+     * Built on first use rather than during construction. [buildMenuBar] reads the action
+     * properties, and a property initializer runs before the ones declared below it — which
+     * is how `编辑` and `格式` once ended up with blank items: `JMenuItem(null)` draws an
+     * empty row instead of failing. Declaring the bar after every action would work until
+     * somebody adds an action near the top; `by lazy` makes the order impossible to get wrong.
+     */
+    val menuBar: JMenuBar by lazy { buildMenuBar() }
 
     init {
         tabs.addChangeListener {
@@ -181,6 +202,7 @@ class KtsIdlePanel(
         console.onJumpRequested = ::revealInEditor
 
         addTab()
+        installWindowShortcuts()
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         refreshRecentMenu()
@@ -202,13 +224,31 @@ class KtsIdlePanel(
         tab.editor.onGoToLine = { goToLine() }
         documents += tab
         tabs.addTab(tab.tabTitle(), tab.editor)
-        tabs.setToolTipTextAt(tabs.indexOfComponent(tab.editor), tab.tooltip())
+        val index = tabs.indexOfComponent(tab.editor)
+        // The title is no longer painted by the tabbed pane itself: it comes from this
+        // component, which also carries the × (ADR-0031). Both are refreshed together.
+        tabHeaders[tab] = TabHeader(tab.tabTitle()).apply {
+            toolTipText = tab.tooltip()
+            onClose = { closeTab(tab) }
+            onSelect = {
+                select(tab)
+                tab.editor.focus()
+            }
+            tabs.setTabComponentAt(index, this)
+        }
+        tabs.setToolTipTextAt(index, tab.tooltip())
         return tab
     }
 
     internal fun tabCount(): Int = documents.size
 
     internal fun tabTitles(): List<String> = documents.map { it.tabTitle() }
+
+    /** Test seam: the strip component of a tab, or null when the index is out of range. */
+    internal fun tabHeader(index: Int): TabHeader? =
+        if (index in 0 until tabs.tabCount) tabs.getTabComponentAt(index) as? TabHeader else null
+
+    internal fun selectedTabIndex(): Int = tabs.selectedIndex
 
     internal fun currentTab(): EditorTab = tabOf(tabs.selectedComponent) ?: documents.first()
 
@@ -267,6 +307,24 @@ class KtsIdlePanel(
         }
     }
 
+    /**
+     * Help → 快捷键. The rows are read off the menu bar plus the bindings that no longer have
+     * a menu (ADR-0031), so the dialog cannot promise a key the app does not bind.
+     */
+    internal fun shortcutEntries(): List<ShortcutEntry> = menuShortcuts(menuBar) + windowShortcuts()
+
+    internal fun openShortcuts() {
+        displayShortcuts(shortcutEntries())
+    }
+
+    /**
+     * Test seam: a modal dialog would block the event thread the tests run on. Replacing this
+     * is how they assert what the dialog would list.
+     */
+    internal var displayShortcuts: (List<ShortcutEntry>) -> Unit = { entries ->
+        showShortcutReference(this, entries)
+    }
+
     /** Closes [tab], asking first when it holds unsaved edits. Returns false on cancel. */
     internal fun closeTab(tab: EditorTab): Boolean {
         if (tab.isDirty) {
@@ -283,6 +341,7 @@ class KtsIdlePanel(
         val index = tabs.indexOfComponent(tab.editor)
         if (index >= 0) tabs.remove(index)
         documents.remove(tab)
+        tabHeaders.remove(tab)
         // Closing the last tab is not quitting: the window stays usable.
         if (documents.isEmpty()) addTab()
         refreshTabTitles()
@@ -313,19 +372,27 @@ class KtsIdlePanel(
     }
 
     private fun tabEdited(tab: EditorTab) {
-        val index = tabs.indexOfComponent(tab.editor)
-        if (index >= 0) tabs.setTitleAt(index, tab.tabTitle())
+        syncTabTitle(tab)
         if (tab === currentTab()) notifyTitle()
     }
 
-    private fun refreshTabTitles() {
-        documents.forEachIndexed { index, tab ->
-            val at = tabs.indexOfComponent(tab.editor)
-            if (at >= 0) {
-                tabs.setTitleAt(at, tab.tabTitle())
-                tabs.setToolTipTextAt(at, tab.tooltip())
-            }
+    /**
+     * One place where a title lands: the tabbed pane keeps `getTitleAt` (accessibility, and
+     * the tests that read it), the visible text lives in the header next to the ×.
+     */
+    private fun syncTabTitle(tab: EditorTab) {
+        val index = tabs.indexOfComponent(tab.editor)
+        if (index < 0) return
+        tabs.setTitleAt(index, tab.tabTitle())
+        tabs.setToolTipTextAt(index, tab.tooltip())
+        tabHeaders[tab]?.apply {
+            setTitle(tab.tabTitle())
+            toolTipText = tab.tooltip()
         }
+    }
+
+    private fun refreshTabTitles() {
+        documents.forEach(::syncTabTitle)
     }
 
     // ---- document state -----------------------------------------------------
@@ -944,18 +1011,14 @@ class KtsIdlePanel(
             add(item(newTabAction))
             add(item(closeTabAction))
             addSeparator()
-            add(item(action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, shortcut)) {
-                ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel)?.let(::loadScript)
-            }))
-            add(item(action("保存", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut)) { saveScript() }))
-            add(item(action("另存为…", KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut or KeyEvent.SHIFT_DOWN_MASK)) {
-                saveDocumentAs(currentTab())
-            }))
+            add(item(openAction))
+            add(item(saveAction))
+            add(item(saveAsAction))
             add(item(saveCopyAction))
             addSeparator()
             add(recentMenu)
             addSeparator()
-            add(item(action("退出", KeyStroke.getKeyStroke(KeyEvent.VK_Q, shortcut)) { requestCloseThroughWindow() }))
+            add(item(quitAction))
         }
 
         val editMenu = JMenu("编辑").apply {
@@ -984,22 +1047,6 @@ class KtsIdlePanel(
             })
         }
 
-        val viewMenu = JMenu("标签").apply {
-            add(item(action("下一个标签", KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.CTRL_DOWN_MASK)) {
-                cycleTab(1)
-            }))
-            add(item(action(
-                "上一个标签",
-                KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK)
-            ) { cycleTab(-1) }))
-            addSeparator()
-            for (slot in 1..9) {
-                add(item(action("标签 $slot", KeyStroke.getKeyStroke(KeyEvent.VK_1 + slot - 1, KeyEvent.CTRL_DOWN_MASK)) {
-                    selectTab(slot - 1)
-                }))
-            }
-        }
-
         val runMenu = JMenu("运行").apply {
             add(item(runAction))
             add(item(runWithArgumentsAction))
@@ -1014,6 +1061,7 @@ class KtsIdlePanel(
         }
 
         val helpMenu = JMenu("帮助").apply {
+            add(item(action("快捷键…", KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0)) { openShortcuts() }))
             add(item(action("Kotlin 文档", null) { openKotlinDocs() }))
         }
 
@@ -1021,7 +1069,6 @@ class KtsIdlePanel(
             add(fileMenu)
             add(editMenu)
             add(formatMenu)
-            add(viewMenu)
             add(runMenu)
             add(helpMenu)
         }
@@ -1035,6 +1082,41 @@ class KtsIdlePanel(
     }
 
     private fun item(action: Action) = JMenuItem(action)
+
+    /**
+     * Tab switching used to reach the keyboard through a `标签` menu, whose accelerators did
+     * the binding (ADR-0031). With the menu gone the keys have to be bound directly, or
+     * removing a menu that only restates the tab strip would also remove the shortcuts.
+     */
+    private fun installWindowShortcuts() {
+        val ctrl = KeyEvent.CTRL_DOWN_MASK
+        bindWindowShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, ctrl), "ktsidle.nextTab") { cycleTab(1) }
+        bindWindowShortcut(
+            KeyStroke.getKeyStroke(KeyEvent.VK_TAB, ctrl or KeyEvent.SHIFT_DOWN_MASK),
+            "ktsidle.previousTab"
+        ) { cycleTab(-1) }
+        for (slot in 1..9) {
+            bindWindowShortcut(
+                KeyStroke.getKeyStroke(KeyEvent.VK_1 + slot - 1, ctrl),
+                "ktsidle.tab$slot"
+            ) { selectTab(slot - 1) }
+        }
+    }
+
+    /**
+     * `WHEN_IN_FOCUSED_WINDOW` rather than `WHEN_FOCUSED`: the point is that the key works
+     * while the caret is in the editor, the REPL input, or the find bar. The editor keeps its
+     * own bindings for everything that acts on text.
+     */
+    private fun bindWindowShortcut(key: KeyStroke, name: String, body: () -> Unit) {
+        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(key, name)
+        actionMap.put(
+            name,
+            object : AbstractAction() {
+                override fun actionPerformed(event: ActionEvent) = body()
+            }
+        )
+    }
 
     private fun action(name: String, accelerator: KeyStroke?, body: () -> Unit): Action =
         object : AbstractAction(name) {
