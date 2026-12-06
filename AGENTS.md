@@ -16,6 +16,7 @@ Read these before exploring or changing anything:
 - **不替用户做决策**：按 `grilling` 的 frontier 方式，一轮问完当前可问的问题，每问给出推荐答案，然后等待回答。
 - **事实自己查**：环境、文档、代码能查到的不要问用户；只有取舍才交给用户。
 - **实现纪律**：每个 ticket 走 `tdd` 红—绿—重构；收尾用 `code-review` 做 Standards + Spec 双轴审查。
+- **用例起真进程就打分**：任何新用例若会启动执行子进程，必须打 `@Tag("process")`，否则它会混进 `fastTest`，把 37 秒的快档变成三分钟（ADR-0035）。
 
 ## Agent skills
 

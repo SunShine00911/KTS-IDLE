@@ -215,6 +215,14 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 - 29 已交付：`Instance` 在 `~/.kts-idle/instance.lock` 上取 `FileLock`（偏移 1024 起 1 字节），前 1KB 写 pid/port/host/since。第二个启动把 `RAISE` / `OPEN <path>` 交给票据里的 loopback 端口，已有窗口 `loadScript` 后置前；转交成功退出码 0（不弹框）、失败 3 并弹一句带持有者 pid 的说明。锁随进程消失，锁文件不删（Unix 上删了重建会换 inode，两把锁同时成立）；`Scratch.discard` 因此只删 `temp.kts`。`--selftest` 不持锁；`--acceptance` 用自己的临时 home（跑完即删）并断言同一 home 的第二实例被拒——最初让它持用户的锁，结果 `AcceptanceTest` 与 `:distribution:acceptance` 并行时互相抢锁。不做每进程一条临时文件、不做命名互斥体、不做 `--new-instance`。
 
+第十批（2026-12-06 测试反馈环，ADR-0035 已 accepted）：
+
+| 工单 | 场景 | 依赖 |
+| --- | --- | --- |
+| [30 慢测试按「是否需要真进程」分家](./issues/30-slow-tests-by-what-they-need.md) | 开发反馈环（本地与 CI） | ADR-0035 |
+
+- 30 已交付：`SessionContract` 的 23 例搬进 `ProcessSessionContractTest`（`PER_CLASS`，整类共用一个子进程，每例前 `executeScript("Unit", contractPath)` + `reset()` 恢复前提）；`ProcessSessionTest` 只留 13 例身份/生命周期用例，仍每例新起进程。四类真进程测试打 `@Tag("process")`，新增 `fastTest` 任务排除它们；`test` 与 `build` 仍是全量闸门。root 统一 `maxParallelForks = 核数/4`（2–4）。实测全量 3m5s（原 7m30s）、快档 37s、契约类 78.5s（原 23 例各付一次冷启动约 99s）。不做「`test` 只跑快档 + `processTest`」（漏覆盖且更慢）、不做方法级并行（固定临时文件名会互踩）。
+
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。

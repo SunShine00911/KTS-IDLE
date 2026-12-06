@@ -40,3 +40,4 @@
 - [0032 无名文档通过临时文件运行，不再先要文件名](./0032-untitled-documents-run-from-a-scratch-file.md)
 - [0033 同时只允许一个无名文档](./0033-one-untitled-document-at-a-time.md)
 - [0034 一个 home 只允许一个实例，第二个启动把请求交给它](./0034-one-instance-per-home.md)
+- [0035 慢测试按「是否需要真进程」分家，默认任务仍跑全量](./0035-slow-tests-by-what-they-need.md)

@@ -34,6 +34,8 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 
 **2026-12-06 一个 home 只允许一个实例**（ADR-0034，工单 29）：单窗口的承诺此前只管到一个 JVM 内部——再点一次启动器就是第二个进程，两个窗口共用 `~/.kts-idle/temp.kts`，一方按 F5 就把另一方的脚本文本换掉。现在 `~/.kts-idle/instance.lock` 上有一把 `FileLock`（锁偏移 1024 起的 1 字节，前 1KB 写 pid/port/host/启动时间），持有者就是实例。第二个启动不再静默退出：它把 `RAISE` 或 `OPEN <path>` 发给持有者的本机端口，已有窗口把脚本开进去并置前；转交成功退出码 0（不弹框——窗口置前、脚本被打开就是回执），失败退出码 3 并弹一句带持有者 pid 的说明。锁随进程消失（没有残留锁要清理），锁文件本身永不删除。`--selftest` 不碰 home 也不持锁；`--acceptance` 用临时 home，跑完即删，于是它跟开着窗口的应用不再互相覆盖，也不再往用户目录里留 `temp.kts`。
 
+**2026-12-06 慢测试按「是否需要真进程」分家**（ADR-0035，工单 30）`--rerun-tasks` 跑 core+app 原要 7m30s，其中 `ProcessSessionTest` 一个类 310.5s / 36 个用例——一半时间不是断言在工作，而是 36 次各付一次子进程冷启动。现在契约的 23 个用例搬进 `ProcessSessionContractTest`，整类共用一个子进程（每例前 `reset()` 并把上下文恢复到 `contract.kts`），13 个考察进程身份与生命周期的用例留在原类、继续每例新起进程。四类慢测试打上 `@Tag("process")`，`fastTest` 任务排除它们；`test` 与 `build` 仍然跑全量。`maxParallelForks = 核数/4`（取 2–4）让四个大类互相重叠。实测：全量 3m5s（原 7m30s），快档 37s。
+
 - 规格：`.scratch/kts-idle-v1/spec.md`；`.scratch/kts-idle-v2/spec.md`（含覆盖矩阵，每补一行就改判定，是活文档）
 - 工单：`.scratch/kts-idle-v1/issues/`、`.scratch/kts-idle-v2/issues/`
 - 决策：`docs/adr/`
@@ -45,8 +47,10 @@ JetBrains 把 Kotlin 宣传为「现代版 Java」；Kotlin Script（`.kts`）�
 ```bash
 ./gradlew build                 # 构建全部模块（含测试、detekt 与编译器警告检查）
 ./gradlew detekt                # 只跑静态分析；配置在 config/detekt/detekt.yml
-./gradlew :core:test            # 运行执行核心测试
-./gradlew :app:test             # 运行界面层测试
+./gradlew :core:test            # 运行执行核心测试（全量，含真进程用例）
+./gradlew :app:test             # 运行界面层测试（全量，含验收场景）
+./gradlew :core:fastTest        # 快档：跳过 @Tag("process") 的用例，改一行代码时用（ADR-0035）
+./gradlew :app:fastTest         # 同上，界面层：约 15s
 ./gradlew :app:run              # 启动桌面应用
 ./gradlew :core:runScript --args=<script.kts>   # 用执行核心跑一个 .kts 文件
 

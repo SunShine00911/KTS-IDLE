@@ -22,6 +22,7 @@
 | 依赖缓存（Dependency Cache） | `@file:DependsOn` 解析后的 jar 所在的用户级 Maven 本地仓库，Reset 不清理 | classpath、依赖目录 |
 | 版本目录（Version Catalog） | Gradle 中集中管理依赖版本的机制，本项目的 Kotlin 版本锁定在 2.4.21 | 依赖声明、构建脚本 |
 | 启动包（Launch Bundle） | jlink 精简运行时与应用一起打包后的可双击目录 | fat JAR、安装包 |
+| 快档（Fast suite） | `fastTest` 任务跑的那部分用例：排除 `@Tag("process")`，本地改一行时用，约 37s | 全量测试、验收 |
 | 自检（Self-check） | 启动包内 `--selftest` 入口：用真核心编译并求值一段脚本，不开窗口，靠退出码判定 | 测试、冒烟测试（指界面） |
 | 验收驱动（Acceptance） | 启动包内 `--acceptance` 入口：构造真实界面控件、触发真实动作，按 ADR-0012 的闭环场景逐条断言 | 端到端测试（过宽）、演示 |
 | 随包示例（Shipped Example） | 打包时复制到启动包根 `examples/` 的脚本，用来演示主链路与依赖解析 | 样例代码、模板 |
