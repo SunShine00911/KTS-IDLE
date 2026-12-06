@@ -129,6 +129,23 @@ class InstanceTest {
     }
 
     @Test
+    fun `a longer note left by a crash is replaced, not appended to`() {
+        Scratch.directory(home).mkdirs()
+        val stale = buildString {
+            repeat(30) { appendLine("pad$it=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") }
+            appendLine("port=1")
+        }
+        lockFile().writeText(stale)
+
+        val holder = claim()
+
+        assertTrue(lockFile().length() < stale.length.toLong(), "the old tail must not survive")
+        assertTrue(Instance.holder(home)?.port != 1, "a stale port from the tail must not be read back")
+
+        holder.close()
+    }
+
+    @Test
     fun `discarding the scratch file keeps the lock file`() {
         val holder = claim()
         Scratch.write("val a = 1", home)

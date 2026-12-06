@@ -228,6 +228,9 @@ internal class Instance private constructor(
             if (bytes.size >= NOTE_LIMIT) throw IOException("instance note is $NOTE_LIMIT bytes or longer")
             note.seek(0)
             note.write(bytes)
+            // A crash may have left a longer note behind; without the truncation its tail
+            // would survive as trailing lines and the reader could pick a stale port.
+            note.setLength(bytes.size.toLong())
             note.channel.force(false)
         }
 
