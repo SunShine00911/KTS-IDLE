@@ -39,3 +39,4 @@
 - [0031 标签的操作住在标签栏里，快捷键只在一处登记](./0031-tab-actions-live-in-the-tab-strip.md)
 - [0032 无名文档通过临时文件运行，不再先要文件名](./0032-untitled-documents-run-from-a-scratch-file.md)
 - [0033 同时只允许一个无名文档](./0033-one-untitled-document-at-a-time.md)
+- [0034 一个 home 只允许一个实例，第二个启动把请求交给它](./0034-one-instance-per-home.md)
