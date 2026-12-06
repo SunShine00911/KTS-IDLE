@@ -36,3 +36,4 @@
 - [0028 静态检查只有 detekt 与编译器警告两条线](./0028-static-analysis-detekt-and-compiler-warnings.md)
 - [0029 CI 只覆盖构建与打包，界面验收不进默认 CI](./0029-ci-covers-build-and-bundle-not-the-gui-acceptance.md)
 - [0030 运行参数属于文档，不是全局记忆](./0030-run-arguments-belong-to-the-document.md)
+- [0031 标签的操作住在标签栏里，快捷键只在一处登记](./0031-tab-actions-live-in-the-tab-strip.md)

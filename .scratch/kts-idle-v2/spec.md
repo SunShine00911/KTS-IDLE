@@ -183,6 +183,14 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 - 25 已交付：参数从「一格全局」变成文档状态（`EditorTab.runArguments`），已保存文档按 `PathIdentity.identity` 派生键持久化（SHA-256 前 16 字节），未保存只在内存，仓库自维护最近 10 个文档、淘汰即删键。实测发现 `Preferences` 的 `/` 在 Unix 上是节点分隔符、Windows 上反斜杠会被转义，路径原文做键跨平台不成立——键因此不可读，`run/args/order` 存路径供排查。旧 `run/args` 键不迁移。
 
+第六批（2026-12-06 界面反馈，ADR-0031 已 accepted）：
+
+| 工单 | 场景 | 依赖 |
+| --- | --- | --- |
+| [26 菜单空项、标签菜单与标签关闭按钮](./issues/26-menu-blank-items-and-tab-strip.md) | S1 / S4（菜单与标签栏） | ADR-0031 |
+
+- 26 已交付：空白菜单项根因是 `menuBar` 在所有 action 属性之前构建（`JMenuItem(null)` 留空文字），改 `by lazy`；`标签` 菜单删除，`Ctrl+Tab`/`Ctrl+1…9` 改绑窗口 input map；每标签加 `TabHeader`（标题 + ×，未保存仍询问）；`帮助 → 快捷键…`（F1）从菜单 accelerator 生成只读表，另补无菜单的标签键。
+
 - 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。
