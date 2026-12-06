@@ -20,9 +20,16 @@ interface SessionContract {
 
     val session: KtsSession
 
-    /** One stable document for every run in this suite; `__FILE__` tests read it back. */
-    private fun contractPath(): String =
-        File(System.getProperty("java.io.tmpdir"), "ktsidle-contract.kts").absolutePath
+    /**
+     * One stable document for every run in this suite; `__FILE__` tests read it back.
+     *
+     * A property rather than a private helper because the process implementation has to
+     * restore it as a *precondition* between cases (ADR-0035): `reset()` deliberately keeps
+     * the run context (ADR-0024), so a case that switches documents would otherwise hand the
+     * next case a session bound to the wrong file.
+     */
+    val contractPath: String
+        get() = File(System.getProperty("java.io.tmpdir"), "ktsidle-contract.kts").absolutePath
 
     private fun otherDocumentPath(): String =
         File(System.getProperty("java.io.tmpdir"), "ktsidle-contract-other.kts").absolutePath
@@ -30,7 +37,7 @@ interface SessionContract {
     private fun KtsSession.runInContract(
         source: String,
         args: List<String> = emptyList()
-    ): ExecutionResult = executeScript(source, contractPath(), args)
+    ): ExecutionResult = executeScript(source, contractPath, args)
 
     @Test
     fun `contract - script output is returned`() {
@@ -109,7 +116,7 @@ interface SessionContract {
     fun `contract - file is the document that ran`() {
         val result = session.runInContract("println(__FILE__)")
 
-        assertEquals(contractPath(), result.stdout.trim())
+        assertEquals(contractPath, result.stdout.trim())
     }
 
     /** Ticket 07: arguments reach the script; the default is an empty array, not null. */
@@ -229,7 +236,7 @@ interface SessionContract {
                 val contractBad: Int = "not an int"
             """.trimIndent()
 
-            val errors = session.check(source, contractPath())
+            val errors = session.check(source, contractPath)
 
             assertTrue(
                 errors.any { "type mismatch" in it.message.lowercase() },
@@ -244,18 +251,18 @@ interface SessionContract {
     /** Line numbers survive the injected `@file:Repository` line, just as they do for a run. */
     @Test
     fun `contract - check keeps the user line number and the document path`() {
-        val errors = session.check("val ok = 1\nval contractBad: Int = \"nope\"", contractPath())
+        val errors = session.check("val ok = 1\nval contractBad: Int = \"nope\"", contractPath)
 
         val diagnostic = errors.firstOrNull { "type mismatch" in it.message.lowercase() }
         assertNotNull(diagnostic, "expected a type mismatch diagnostic, got $errors")
         assertEquals(2, diagnostic!!.line)
-        assertEquals(contractPath(), diagnostic.path)
+        assertEquals(contractPath, diagnostic.path)
     }
 
     /** A clean document says nothing at all: an empty list, not a success diagnostic. */
     @Test
     fun `contract - a sound document checks out with no diagnostics`() {
-        assertTrue(session.check("val contractFine = 1\nprintln(contractFine)", contractPath()).isEmpty())
+        assertTrue(session.check("val contractFine = 1\nprintln(contractFine)", contractPath).isEmpty())
     }
 
     /**
@@ -266,10 +273,10 @@ interface SessionContract {
     fun `contract - a check leaves the session alone`() {
         session.runInContract("val contractSurvivor = 7")
 
-        assertTrue(session.check("val other = 1", contractPath()).isEmpty())
+        assertTrue(session.check("val other = 1", contractPath).isEmpty())
         assertEquals("7", session.evaluate("contractSurvivor").value, "a passing check reset the session")
 
-        assertFalse(session.check("""val broken: Int = "nope"""", contractPath()).isEmpty())
+        assertFalse(session.check("""val broken: Int = "nope"""", contractPath).isEmpty())
         assertEquals("7", session.evaluate("contractSurvivor").value, "a failing check reset the session")
     }
 
@@ -282,7 +289,7 @@ interface SessionContract {
     fun `contract - checking a document does not change what running it means`() {
         val source = "val contractOnce = 41\nprintln(contractOnce + 1)"
 
-        assertTrue(session.check(source, contractPath()).isEmpty())
+        assertTrue(session.check(source, contractPath).isEmpty())
 
         val run = session.runInContract(source)
         assertEquals("42", run.stdout.trim())

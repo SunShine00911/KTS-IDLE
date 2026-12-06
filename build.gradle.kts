@@ -1,4 +1,5 @@
 import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
@@ -51,6 +52,20 @@ subprojects {
     }
     // No `detekt-formatting` on purpose: its ktlint rules demand one argument per line,
     // which fights this repo's compact call style. See ADR-0028 for the measurement.
+}
+
+// ADR-0035: the wall clock is what a feedback loop feels, and classes are the unit Gradle hands
+// out — one fork means `ProcessSessionTest` alone sets the floor. Four workers on this 16-core
+// box; floored at two because waiting on a child JVM still dominates on a 4-core runner, capped
+// at four because the per-class numbers do inflate under contention (5.3 s → 21.5 s measured),
+// and a big fork count on a small box would only buy that inflation.
+subprojects {
+    tasks.withType<Test>().configureEach {
+        maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(2, 4)
+        // A hung case must name itself instead of eating the task budget; a timeout only
+        // interrupts when the case has its own thread.
+        systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
+    }
 }
 
 // ADR-0021: the launch bundle is reproducible, so archives must not embed timestamps.

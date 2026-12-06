@@ -7,6 +7,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.condition.OS
  * "Still spinning" is read from a heartbeat file the script rewrites on every pass, not from
  * the pid: a pid that is present but wedged would pass a liveness check that means nothing.
  */
+@Tag("process")
 class OrphanTest {
 
     @Test

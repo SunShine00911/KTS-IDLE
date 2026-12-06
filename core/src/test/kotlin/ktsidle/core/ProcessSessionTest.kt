@@ -5,19 +5,24 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
  * The execution process (ADR-0023, ticket 01): a real child JVM, not a fake.
  *
- * The shared behaviour lives in [SessionContract]; what is asserted here is only what is
- * specific to running across a process boundary.
+ * Every case here is about process **identity or lifetime** — a cold start, a close, a context
+ * change that must spawn a replacement — so each one gets its own child and pays its own cold
+ * start. That is the subject, not overhead.
+ *
+ * The shared contract over the wire lives in [ProcessSessionContractTest], which reuses one
+ * child for the whole class (ADR-0035). Before the split both stories shared a class and 36
+ * cases paid 36 cold starts: 310 s, two thirds of the core suite.
  */
-class ProcessSessionTest : SessionContract {
+@Tag("process")
+class ProcessSessionTest {
 
     private val process = ProcessSession()
-
-    override val session: KtsSession get() = process
 
     @org.junit.jupiter.api.BeforeEach
     fun setUp() {

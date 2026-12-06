@@ -19,14 +19,31 @@ application {
     mainClass.set(providers.gradleProperty("ktsidle.mainClass").getOrElse("ktsidle.app.MainKt"))
 }
 
+/**
+ * ADR-0035, the same split as `:core` with a smaller payload: `test` runs everything, and
+ * [fastTest] drops [AcceptanceTest], which drives a whole scenario through real execution
+ * processes (57 s of this module's 72 s). Everything else is panel logic answered in a few
+ * seconds.
+ */
+val testSourceSet = sourceSets["test"]
+
 tasks.test {
     useJUnitPlatform()
-    // 49s measured on an idle machine, but AcceptanceTest carries a 180s per-step wait
-    // constant, so the task budget has to clear that with room to spare.
+    // 49s measured on an idle machine, but the task budget also has to clear the 180s per-step
+    // wait constant the acceptance scenario carries, with room to spare.
     timeout.set(Duration.ofMinutes(6))
     // The acceptance scenario drives five scripts end to end and carries its own 180s
     // per-step wait, so a 3m cap would kill a slow-but-working run before it could explain
     // itself. Ordinary cases finish in well under a second.
     systemProperty("junit.jupiter.execution.timeout.default", "5m")
-    systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
+}
+
+val fastTest = tasks.register<Test>("fastTest") {
+    group = "verification"
+    description = "The suite without the cases that own a real execution process (ADR-0035)."
+    testClassesDirs = testSourceSet.output.classesDirs
+    classpath = testSourceSet.runtimeClasspath
+    useJUnitPlatform { excludeTags("process") }
+    timeout.set(Duration.ofMinutes(6))
+    systemProperty("junit.jupiter.execution.timeout.default", "5m")
 }

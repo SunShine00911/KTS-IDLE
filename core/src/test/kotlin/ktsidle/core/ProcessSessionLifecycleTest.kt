@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -18,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * is blocked reading a response. Every test here either asserts that the blocked thread
  * comes back, or that the state the user is looking at is still true afterwards.
  */
+@Tag("process")
 class ProcessSessionLifecycleTest {
 
     private val session = ProcessSession()
