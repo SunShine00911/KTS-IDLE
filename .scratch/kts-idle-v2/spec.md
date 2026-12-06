@@ -22,6 +22,8 @@ v2 要同时处理这两类，并留下一个能反复量的东西：**一份把
 
 **改执行拓扑。** 每个窗口一个长活执行进程，界面进程不再加载编译器（ADR-0023）。这一改把 Stop、stdin、隔离、崩溃自愈、真实退出码五项一次买断；代价是 Stop 必然丢会话状态、值只能过文本、显式重启要 4.3 秒。
 
+> 2026-12-06 更正：stdin 只买断了一半——请求/响应分家成立，但输入线没接，五种标准读法一律永久挂起。批量输入补在 v0.1.x，交互式 stdin 与输出流式化留待下一个大版本，见 ADR-0037。
+
 **按矩阵补日常路径。** 报告表 1 的八个维度，每行指定一个 v2 判定（覆盖 / 部分覆盖 / 明确不跟）和一条可断言的验收场景。每完成一行，该行的判定改成「已覆盖（Sx 绿）」并附测试名——这份规格因此是活文档，不是一次性评分表。
 
 ## 覆盖矩阵
@@ -34,7 +36,7 @@ v2 要同时处理这两类，并留下一个能反复量的东西：**一份把
 | 2 | Shell 输入 | 底部单行 `JTextField`，历史只上/下翻，无续行 | 已覆盖（S1 绿）：多行与 `...` 续行、前缀历史、旧输入回填、8 行封顶（2026-12-04，`ReplInputTest` 13 条 + `--acceptance` 5 步） | S1 | — |
 | 3 | Shell 控制 | 只有 Reset；Reset 排在运行队列后，不能中断在跑的脚本 | 已覆盖（S2 绿）：Stop（杀+重建）、Restart、崩溃自愈（`ProcessSessionLifecycleTest` 10 条）、请求不设读超时且 I/O 失败先杀子进程（ADR-0027，`ProcessSessionLifecycleTest`「a failed exchange kills a child that is still running」）、运行分隔线与耗时（`RunBlocks`，`SessionControllerTest` 6 条，2026-12-05）、强杀父进程不留孤儿（Windows Job Object，`OrphanTest` 双向对照 + `JobObjectTest` 5 条，JNA 5.14.0，软失败，`-Dktsidle.jobObject=false` 可关） | S2 | ADR-0023 |
 | 4 | 编辑效率 | 高亮、行号、回车缩进、Tab/Shift+Tab | 已覆盖（S4 绿）：非模态查找条（全部匹配高亮 + `1/2` 计数，Esc 从输入框可达）、单次/全部替换（整体一次撤销）、区分大小写与整词、Ctrl+G 转到行、Ctrl+/ 整块注释、选区 Tab/Shift+Tab、保存去尾空格可关（2026-12-05，`SearchTest` 6 条 + `LineEditsTest` 9 条 + `KtsIdlePanelTest` 9 条 + `FindBarTest` 2 条 + `--acceptance` 4 步）；不跟 Find in Files、补全 | S4 | — |
-| 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 14 条，含 Windows 路径与 UNC 原样保留 + `KtsIdlePanelTest` 8 条 + `--acceptance` 5 步）、**参数属于文档**（ADR-0030：`RunArgumentsTest` 8 条 + `KtsIdlePanelTest` 5 条——两标签各归各、Save As 随迁、关标签再开回来、取消不改写）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）、预热不重置会话（ADR-0026，`SessionContract`「warming another document keeps the session」× 2 实现 + `ProcessSessionLifecycleTest`「preparing another document leaves the running child alone」）；不承诺 cwd | S5 | ADR-0024 / ADR-0030 |
+| 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 14 条，含 Windows 路径与 UNC 原样保留 + `KtsIdlePanelTest` 8 条 + `--acceptance` 5 步）、**参数属于文档**（ADR-0030：`RunArgumentsTest` 8 条 + `KtsIdlePanelTest` 5 条——两标签各归各、Save As 随迁、关标签再开回来、取消不改写）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）、预热不重置会话（ADR-0026，`SessionContract`「warming another document keeps the session」× 2 实现 + `ProcessSessionLifecycleTest`「preparing another document leaves the running child alone」）；标准输入按文档记忆、每次运行注入子进程、空输入立即 EOF（ADR-0037，工单 31，2026-12-06 完成：协议 v5 请求帧带 `stdin`，`SessionContract` 5 条 × 2 实现，`StandardInputTest` 7 条，`KtsIdlePanelTest` 3 条）；**不跟**交互式 stdin 与输出流式化（下一个 major，ADR-0036）；不承诺 cwd | S5 | ADR-0024 / ADR-0030 / ADR-0037 |
 | 6 | 错误与调试 | 编译错误有行列文本；运行异常只有消息，无类型、无帧、无跳转 | 已覆盖（S3 绿）：异常类型 + 过滤后的栈帧 + `file:line`/`行 L, 列 C` 点击跳转 + 编辑器逐行高亮（2026-12-04，`SessionContract` 3 条 + `DiagnosticTextTest` 7 条 + `ScriptEditorTest` 8 条 + `--acceptance` 7 步）；不跟 Debugger | S3 | ADR-0023（协议 v2 带 `frames`/`path`/`severity`） |
 | 7 | 文件工作流 | `writeText` 直写；无外部修改检测；无 Save Copy As | 已覆盖（S6 绿）：`(mtime,size)` 外部修改检测（切标签 + 窗口获焦）、临时文件 + 原子改名、失败弹窗不吞、Save Copy As 不改绑定、Recent Files 10 条（2026-12-05，`ScriptFilesTest` 7 条 + `RecentFilesTest` 6 条 + `KtsIdlePanelTest` 8 条） | S6 | — |
 | 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 已覆盖（S8 绿）：独立位置标签 `Ln L, Col C`（随光标、随标签）、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单剪切/复制/粘贴/转到行、Help → Kotlin Docs（无浏览器时给地址而非静默）（2026-12-05，`ScriptEditorTest` 6 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 项）；不跟主题/键位配置 | S8 | — |
@@ -121,10 +123,10 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 ## Open Decisions
 
-以下两项未定，且会影响工单范围。不阻塞 01–06，但 07 之后要看结果。
+以下两项：第 1 项已定；第 2 项仍开放，不阻塞 01–06，但 07 之后要看结果。
 
-1. **产品版本号是否与 Kotlin 脱钩**（建议 `1.0.0 (Kotlin 2.5.0)`，不要让产品版本跟随 Kotlin 的 6 个月节奏）。
-2. **Kotlin 2.5 的切换时机**（2.5.0 已 GA，2.5.20 计划 2027-03）。无论何时切，ADR-0010 的「锁定 2.4.21」都要改写成「跟随 language release，且每次升级必须先过一致性套件」。
+1. ~~**产品版本号是否与 Kotlin 脱钩**~~ → **已定（2026-12-06，ADR-0036）**：脱钩，`v0.1.x` 绑定 Kotlin 2.4 线，0.1.x 期间不做破坏性变更，破坏性改造集中到下一个 major。规格原建议的 `1.0.0 (Kotlin 2.5.0)` 未采纳。
+2. **Kotlin 2.5 的切换时机**（2.5.0 已于 2026-12-02 GA，2.5.20 计划 2027-03）。**2026-12-06 定为「先不切」**：v0.1.x 期间在 2.4 线上继续实验，等 2.4 线没有需要规避的问题了再切。已知约束：2.4 线的 JVM 标准库安全窗口到 **2027-12-03**，切换没有当下压力；换线不按补丁处理，需要新 ADR，且必须先过一致性套件。
 
 已定：**多标签落在 v2 内**，见 ADR-0025；运行上下文的形状见 ADR-0024。两项已转成工单 07–10，不再是开放项。
 
