@@ -369,6 +369,21 @@ class SessionControllerTest {
         assertTrue("变量已清空" in notice, notice)
     }
 
+    /** ADR-0039: the console says where the old session ended, and whose variables died. */
+    @Test
+    fun `a restart writes one banner naming the discarded document`() {
+        val session = FakeSession()
+        val console = RecordingConsole()
+        controller(session, console)
+
+        session.emit(SessionEvent.StateChanged(SessionState.Restarting, discarded = "demo.kts"))
+
+        val banner = console.entries.last().second
+        assertEquals("notice", console.entries.last().first, "the banner is a notice, not output")
+        assertTrue("重启 demo.kts" in banner, banner)
+        assertTrue("变量已清空" in banner, banner)
+    }
+
     @Test
     fun `session notices are forwarded to the console as notices`() {
         val session = FakeSession()

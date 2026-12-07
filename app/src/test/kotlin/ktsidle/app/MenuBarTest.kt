@@ -89,6 +89,42 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 41: the manual is inside the window, and About answers "which version". */
+    @Test
+    fun `help offers an offline manual and an about box`() {
+        val help = menus(panel().menuBar).first { it.text == "帮助" }
+        val labels = items(help).map { it.text }
+
+        assertTrue("使用说明" in labels, labels.toString())
+        assertTrue("关于 KTS IDLE" in labels, labels.toString())
+    }
+
+    /** Ticket 39: the key that turns a selection into a search. */
+    @Test
+    fun `ctrl-f3 searches the selection`() {
+        val edit = menus(panel().menuBar).first { it.text == "编辑" }
+        val entry = items(edit).firstOrNull { it.text == "查找选中文本" }
+
+        assertNotNull(entry, "the Edit menu has no find-selection entry: ${items(edit).map { it.text }}")
+        assertEquals(
+            keyText(KeyStroke.getKeyStroke(KeyEvent.VK_F3, KeyEvent.CTRL_DOWN_MASK)),
+            keyText(entry!!.accelerator!!)
+        )
+    }
+
+    /** Ticket 45: Alt+/ recycles the buffer's own words — the one completion-adjacent key. */
+    @Test
+    fun `edit offers expand word on alt slash`() {
+        val edit = menus(panel().menuBar).first { it.text == "编辑" }
+        val entry = items(edit).firstOrNull { it.text == "展开词" }
+
+        assertNotNull(entry, "the Edit menu has no expand-word entry: ${items(edit).map { it.text }}")
+        assertEquals(
+            keyText(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, java.awt.event.InputEvent.ALT_DOWN_MASK)),
+            keyText(entry!!.accelerator!!)
+        )
+    }
+
     @Test
     fun `the reference lists every accelerator the menus carry`() {
         val panel = panel()

@@ -20,6 +20,21 @@ application {
 }
 
 /**
+ * ADR-0036: the About box has to say which version this copy is, and the version lives in
+ * one place — the root `version`. Writing it into the manifest keeps `About.version` from
+ * being a second copy that drifts on release day; running from classes (tests, an IDE) has
+ * no manifest, and `About` reports "开发构建" there.
+ */
+tasks.jar {
+    manifest {
+        attributes(
+            "Implementation-Title" to "KTS IDLE",
+            "Implementation-Version" to project.version
+        )
+    }
+}
+
+/**
  * ADR-0035, the same split as `:core` with a smaller payload: `test` runs everything, and
  * [fastTest] drops [AcceptanceTest], which drives a whole scenario through real execution
  * processes (57 s of this module's 72 s). Everything else is panel logic answered in a few

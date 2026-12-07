@@ -33,6 +33,21 @@ class RecentFiles(
         save(list().filterNot { PathIdentity.same(it.absolutePath, path) })
     }
 
+    /**
+     * The entries that still exist on disk, with the dead ones written out of the store
+     * (ticket 40). Called when the menu is refreshed: a deleted script would otherwise keep
+     * a place in the ten forever and only fail when clicked.
+     *
+     * Deliberately not folded into [list]: that one is a pure read of the store, and the
+     * tests (and the ticket) treat ordering as its job, not existence.
+     */
+    fun prune(): List<File> {
+        val all = list()
+        val alive = all.filter { it.isFile }
+        if (alive.size != all.size) save(alive)
+        return alive
+    }
+
     private fun save(files: List<File>) {
         settings.put(KEY, files.take(limit).joinToString(SEPARATOR) { it.absolutePath })
     }

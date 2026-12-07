@@ -14,6 +14,7 @@ import java.awt.Font
 import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
 import java.awt.event.ActionEvent
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.io.File
 import java.util.concurrent.Executor
@@ -45,6 +46,9 @@ internal enum class OverwriteChoice { OVERWRITE, DISCARD, SAVE_AS }
 
 /** What to do when an idle tab's file changed on disk. */
 internal enum class ExternalChangeChoice { RELOAD, KEEP }
+
+/** What to do when an idle tab's file no longer exists (ticket 34). */
+internal enum class DeletedChoice { CLOSE, SAVE_AS, KEEP }
 
 /**
  * Main window content: tabbed editor on the left, console on the right, status bar at the
@@ -362,6 +366,21 @@ class KtsIdlePanel(
         showShortcutReference(this, entries)
     }
 
+    /**
+     * Help → 使用说明 (ticket 41). Offline by construction: the document is generated here,
+     * the only live part is the shortcut table read off the menu bar.
+     */
+    internal fun openHelp() = displayHelp(HelpText.html(shortcutEntries(), About.version))
+
+    internal var displayHelp: (String) -> Unit = { html -> showHelpWindow(this, html) }
+
+    /** Help → 关于 (ADR-0036): which version and which Kotlin line this copy is. */
+    internal fun openAbout() = displayAbout()
+
+    internal var displayAbout: () -> Unit = {
+        JOptionPane.showMessageDialog(this, About.text(), "关于 ${About.NAME}", JOptionPane.INFORMATION_MESSAGE)
+    }
+
     /** Closes [tab], asking first when it holds unsaved edits. Returns false on cancel. */
     internal fun closeTab(tab: EditorTab): Boolean {
         if (tab.isDirty) {
@@ -499,13 +518,27 @@ class KtsIdlePanel(
             open.editor.focus()
             return
         }
-        val source = ScriptFiles.read(file)
+        val loaded = try {
+            ScriptFiles.load(file)
+        } catch (notUtf8: ScriptFiles.NotUtf8Exception) {
+            // ADR-0038: refuse rather than decode with replacement characters. Opening it
+            // read-only would only postpone the moment its contents get overwritten.
+            statusLabel.text = "无法打开 ${file.name}：不是 UTF-8"
+            reportError("${notUtf8.message}\n\n先用别的工具转成 UTF-8，再打开。")
+            return
+        } catch (failure: Exception) {
+            statusLabel.text = "无法打开 ${file.name}：${failure.message ?: "未知原因"}"
+            reportError("无法读取 ${file.name}：${failure.message ?: "未知原因"}")
+            return
+        }
+        val source = loaded.text
         // The one empty untitled tab is a placeholder, not a document: opening a file into it
         // is what the user expects, and it keeps the tab bar from growing a blank page.
         val placeholder = documents.singleOrNull()
             ?.takeIf { it.file == null && !it.isDirty && it.editor.text().isEmpty() }
         val tab = placeholder ?: addTab()
         tab.file = file
+        tab.eol = loaded.eol
         tab.savedText = source
         tab.lastKnown = ScriptFiles.stamp(file)
         // ADR-0030: the argument line is part of the document's state, so opening a file
@@ -551,7 +584,13 @@ class KtsIdlePanel(
             // Strip before writing, not while writing: the document has to change so one
             // Ctrl+Z can put the spaces back (ticket 05).
             if (trimOnSave) tab.editor.trimTrailingWhitespace()
-            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text())
+            // ADR-0038: the file ends with a line break. What gets written is decided here,
+            // but the buffer only catches up after the write succeeded — a failed save must
+            // not leave the document modified.
+            val text = tab.editor.text()
+            val diskText = if (text.endsWith("\n")) text else text + "\n"
+            val outcome = ScriptFiles.writeAtomically(target, diskText, tab.eol)
+            if (diskText != text) tab.editor.ensureTrailingNewline()
             tab.file = target
             tab.savedText = tab.editor.text()
             tab.lastKnown = ScriptFiles.stamp(target)
@@ -608,7 +647,7 @@ class KtsIdlePanel(
         val chosen = chooseSaveTarget(tab.file) ?: return
         val target = ScriptFiles.withKtsExtension(chosen)
         try {
-            val outcome = ScriptFiles.writeCopy(target, tab.editor.text())
+            val outcome = ScriptFiles.writeCopy(target, tab.editor.text(), tab.eol)
             statusLabel.text = if (outcome.atomic) {
                 "已复制到 ${target.name}"
             } else {
@@ -631,7 +670,22 @@ class KtsIdlePanel(
         if (tab !in documents) return
         val file = tab.file ?: return
         val known = tab.lastKnown ?: return
-        val now = ScriptFiles.stamp(file) ?: return
+        val now = ScriptFiles.stamp(file)
+        if (now == null) {
+            // The file is gone (deleted or renamed behind the window). Saying nothing would
+            // let the next Ctrl+S silently recreate it (ticket 34).
+            when (fileDeletedPrompt(tab)) {
+                DeletedChoice.CLOSE -> closeTab(tab)
+                DeletedChoice.SAVE_AS -> {
+                    select(tab)
+                    if (tab in documents) saveDocumentAs(tab)
+                }
+                // Keeping the buffer means the question is settled: ask again only after the
+                // user saves, which is the point where the file gets recreated.
+                DeletedChoice.KEEP -> tab.lastKnown = null
+            }
+            return
+        }
         if (now == known) return
         when (externalChangePrompt(tab)) {
             ExternalChangeChoice.RELOAD -> reload(tab)
@@ -645,12 +699,14 @@ class KtsIdlePanel(
         // Reloading is destructive on its own terms, so a dirty buffer gets its own question
         // instead of being folded into the three-way prompt above.
         if (tab.isDirty && !confirmDiscardPrompt(tab)) return
-        val source = try {
-            ScriptFiles.read(file)
+        val loaded = try {
+            ScriptFiles.load(file)
         } catch (failure: Exception) {
             reportError("无法重新加载 ${file.name}：${failure.message ?: "未知原因"}")
             return
         }
+        val source = loaded.text
+        tab.eol = loaded.eol
         tab.editor.setText(source)
         tab.savedText = source
         tab.lastKnown = ScriptFiles.stamp(file)
@@ -663,7 +719,9 @@ class KtsIdlePanel(
 
     private fun refreshRecentMenu() {
         recentMenu.removeAll()
-        val files = recentFiles.list()
+        // Ticket 40: a script deleted outside the window must not keep a place in the menu;
+        // pruning happens here rather than in the store so `list()` stays a pure read.
+        val files = recentFiles.prune()
         if (files.isEmpty()) {
             recentMenu.add(JMenuItem("（暂无）").apply { isEnabled = false })
             return
@@ -866,6 +924,25 @@ class KtsIdlePanel(
         ScriptDialogs.chooseScriptToSave(this, current)
     }
 
+    /** The file vanished from disk while the tab held it (ticket 34). */
+    internal var fileDeletedPrompt: (EditorTab) -> DeletedChoice = { tab ->
+        val choice = JOptionPane.showOptionDialog(
+            this,
+            "「${tab.displayName}」在磁盘上已不存在（可能被删除或改名）。",
+            "文件已不存在",
+            JOptionPane.YES_NO_CANCEL_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+            null,
+            arrayOf("关闭标签", "另存为", "保留内容"),
+            "保留内容"
+        )
+        when (choice) {
+            0 -> DeletedChoice.CLOSE
+            1 -> DeletedChoice.SAVE_AS
+            else -> DeletedChoice.KEEP
+        }
+    }
+
     /** The file changed on disk while the tab was open. */
     internal var externalChangePrompt: (EditorTab) -> ExternalChangeChoice = { tab ->
         val reload = JOptionPane.showOptionDialog(
@@ -1062,6 +1139,15 @@ class KtsIdlePanel(
     val findAction: Action = action("查找…", KeyStroke.getKeyStroke(KeyEvent.VK_F, menuShortcut)) {
         showFind(replacing = false)
     }
+
+    /**
+     * S4: Edit → 展开词. It reuses words the buffer already holds, so it is not the
+     * "completion" ADR-0007 ruled out (ADR-0040).
+     */
+    val expandWordAction: Action = action(
+        "展开词",
+        KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, InputEvent.ALT_DOWN_MASK)
+    ) { currentTab().editor.expandWord() }
     val replaceAction: Action = action("替换…", KeyStroke.getKeyStroke(KeyEvent.VK_H, menuShortcut)) {
         showFind(replacing = true)
     }
@@ -1072,6 +1158,17 @@ class KtsIdlePanel(
         "查找上一个",
         KeyStroke.getKeyStroke(KeyEvent.VK_F3, KeyEvent.SHIFT_DOWN_MASK)
     ) { findNext(forward = false) }
+
+    /**
+     * `Ctrl+F3` (ticket 39): search for what is selected, with no trip through the clipboard.
+     *
+     * Focus stays in the editor — the user asked to look at the text, not to edit the query,
+     * so this deliberately does not go through [showFind] (which puts the caret in the box).
+     */
+    val findSelectionAction: Action = action(
+        "查找选中文本",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F3, menuShortcut)
+    ) { findSelection() }
     val goToLineAction: Action = action("转到行…", KeyStroke.getKeyStroke(KeyEvent.VK_G, menuShortcut)) {
         goToLine()
     }
@@ -1097,6 +1194,30 @@ class KtsIdlePanel(
         findIndex = -1
         currentTab().editor.showMatches(emptyList())
         currentTab().editor.focus()
+    }
+
+    /**
+     * Uses the selection as the query and jumps to the next match (ticket 39).
+     *
+     * A multi-line selection is refused rather than squeezed into the single-line field: the
+     * newline would either be dropped or quoted, and either way the user would be searching
+     * for something they did not select.
+     */
+    fun findSelection() {
+        val selected = currentTab().editor.selectedText()
+        if (selected.isBlank()) {
+            reportNotice("先选中要查找的文本")
+            return
+        }
+        if ('\n' in selected) {
+            reportNotice("选中的内容跨多行，查找框只接受单行")
+            return
+        }
+        findBar.setQuery(selected)
+        findBar.isVisible = true
+        findBar.showReplacing(findBar.isReplacing())
+        refreshMatches()
+        findNext(forward = true)
     }
 
     internal fun findBarView(): FindBar = findBar
@@ -1222,8 +1343,11 @@ class KtsIdlePanel(
             add(item(findAction))
             add(item(findNextAction))
             add(item(findPreviousAction))
+            add(item(findSelectionAction))
             add(item(replaceAction))
             add(item(goToLineAction))
+            addSeparator()
+            add(item(expandWordAction))
         }
 
         val formatMenu = JMenu("格式").apply {
@@ -1250,8 +1374,11 @@ class KtsIdlePanel(
         }
 
         val helpMenu = JMenu("帮助").apply {
+            add(item(action("使用说明", null) { openHelp() }))
             add(item(action("快捷键…", KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0)) { openShortcuts() }))
             add(item(action("Kotlin 文档", null) { openKotlinDocs() }))
+            addSeparator()
+            add(item(action("关于 KTS IDLE", null) { openAbout() }))
         }
 
         return JMenuBar().apply {
@@ -1342,6 +1469,10 @@ class KtsIdlePanel(
      */
     private fun showState(state: SessionState) {
         statusLabel.text = when (state) {
+            // ADR-0039: the window at rest. Nothing has been asked for, so there is nothing
+            // to report and no progress bar to spin — the four-second note belongs to
+            // Starting, which begins the instant a child is actually spawned.
+            SessionState.NotStarted -> "就绪"
             // The one wait with no output to watch. Naming the work and its usual cost is
             // the difference between "frozen" and "starting"; the bar says it is still going.
             SessionState.Starting -> "正在启动执行进程…（首次约 4 秒，编译器初始化）"

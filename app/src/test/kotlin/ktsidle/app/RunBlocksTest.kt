@@ -51,4 +51,24 @@ class RunBlocksTest {
         assertTrue(header.startsWith("—— 检查 demo.kts  23:53:07"), header)
         assertTrue("args=" !in header, header)
     }
+
+    /** ADR-0039: the line after which every variable from before is gone. */
+    @Test
+    fun `a restart banner names the document and the moment`() {
+        assertEquals("—— 重启 demo.kts  23:53:07 · 变量已清空 ——\n", RunBlocks.restart("demo.kts", at))
+    }
+
+    @Test
+    fun `a restart before any document was bound still marks the moment`() {
+        assertEquals("—— 重启 23:53:07 · 变量已清空 ——\n", RunBlocks.restart(null, at))
+    }
+
+    /**
+     * The console trims by whole blocks, matched on `RunBlocks.BLOCK_START`. A banner that
+     * matched would be trimmed on its own, taking the boundary away but leaving the output.
+     */
+    @Test
+    fun `a restart banner is not mistaken for an empty run block`() {
+        assertTrue(RunBlocks.BLOCK_START.findAll(RunBlocks.restart("demo.kts", at)).none())
+    }
 }

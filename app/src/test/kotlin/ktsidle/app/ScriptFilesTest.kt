@@ -110,4 +110,67 @@ class ScriptFilesTest {
         assertEquals("val a = 1", original.readText())
         assertEquals("val a = 2", copy.readText())
     }
+
+    // ---- ticket 32: strict decoding -----------------------------------------
+
+    @Test
+    fun `a gbk file is refused instead of decoded with replacement characters`() {
+        val file = File(dir, "gbk.kts")
+        file.writeBytes("// 中文注释".toByteArray(charset("GBK")))
+
+        val failure = assertThrows(ScriptFiles.NotUtf8Exception::class.java) { ScriptFiles.read(file) }
+
+        assertEquals("gbk.kts", failure.file.name)
+        assertTrue(failure.message!!.contains("UTF-8"), "the message has to name the encoding")
+    }
+
+    @Test
+    fun `a byte order mark is not part of the text`() {
+        val file = File(dir, "bom.kts")
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        file.writeBytes(bom + "val a = 1".toByteArray(Charsets.UTF_8))
+
+        assertEquals("val a = 1", ScriptFiles.read(file))
+    }
+
+    // ---- ticket 33: line endings --------------------------------------------
+
+    @Test
+    fun `crlf is normalised for the buffer and remembered for the save`() {
+        val file = File(dir, "crlf.kts").apply { writeText("val a = 1\r\nval b = 2\r\n") }
+
+        val loaded = ScriptFiles.load(file)
+
+        assertEquals("val a = 1\nval b = 2\n", loaded.text)
+        assertEquals(ScriptFiles.Eol.CRLF, loaded.eol)
+    }
+
+    @Test
+    fun `an lf file is read as lf`() {
+        val file = File(dir, "lf.kts").apply { writeText("val a = 1\n") }
+
+        assertEquals(ScriptFiles.Eol.LF, ScriptFiles.load(file).eol)
+    }
+
+    @Test
+    fun `a mixed file is treated as crlf so one save settles it`() {
+        assertEquals(ScriptFiles.Eol.CRLF, ScriptFiles.Eol.detect("a\nb\r\n"))
+        assertEquals(ScriptFiles.Eol.LF, ScriptFiles.Eol.detect("a\nb\n"))
+    }
+
+    @Test
+    fun `writing converts the buffer breaks exactly once`() {
+        assertEquals("a\r\nb\r\n", ScriptFiles.toDisk("a\nb\n", ScriptFiles.Eol.CRLF))
+        assertEquals("a\nb\n", ScriptFiles.toDisk("a\nb\n", ScriptFiles.Eol.LF))
+    }
+
+    @Test
+    fun `a crlf save round-trips through load`() {
+        val file = File(dir, "round-trip.kts")
+
+        ScriptFiles.writeAtomically(file, "val a = 1\n", ScriptFiles.Eol.CRLF)
+
+        assertEquals("val a = 1\r\n", file.readText())
+        assertEquals("val a = 1\n", ScriptFiles.read(file))
+    }
 }

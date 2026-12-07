@@ -7,10 +7,21 @@ package ktsidle.core
  * flight, because that is the only moment Stop has something to kill. A session that has
  * to warm the compiler up before its first request is [Starting] or [Restarting], so the
  * status bar can say so instead of looking frozen for four seconds.
+ *
+ * [NotStarted] and [Starting] are two different colds (ADR-0039). The window opens with
+ * [NotStarted] — nothing has been asked for, so nothing is happening, and saying "starting"
+ * would be a progress report for a process that does not exist. [Starting] appears in the
+ * instant before a child is spawned, which is the only moment the four seconds are real.
  */
 sealed interface SessionState {
 
-    /** No execution process yet; the first request pays for the spawn and the warm-up. */
+    /**
+     * No execution process and none being started: the window at rest, before any document
+     * is bound to disk (ADR-0024 spells out why start-up does not prewarm).
+     */
+    data object NotStarted : SessionState
+
+    /** The first child process is being spawned and warmed up; about four seconds. */
     data object Starting : SessionState
 
     /** Ready to accept a request. */
@@ -29,7 +40,12 @@ sealed interface SessionState {
 /** Pushed to the window so it never polls the session (ADR-0018 keeps work off the EDT). */
 sealed interface SessionEvent {
 
-    data class StateChanged(val state: SessionState) : SessionEvent
+    /**
+     * [discarded] names the document whose session is being thrown away, and is filled only
+     * for [SessionState.Restarting]: variables cannot survive a new process, and the console
+     * banner that marks the boundary has to say whose variables those were (ADR-0039).
+     */
+    data class StateChanged(val state: SessionState, val discarded: String? = null) : SessionEvent
 
     /** A change the user must be told about, such as the execution process dying. */
     data class Notice(val message: String) : SessionEvent

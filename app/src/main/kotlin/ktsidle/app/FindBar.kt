@@ -141,6 +141,9 @@ class FindBar : JPanel(BorderLayout()) {
         queryField.text = text
     }
 
+    /** Whether the replace row is on screen, so a caller can reopen the bar without hiding it. */
+    fun isReplacing(): Boolean = replaceRow.isVisible
+
     internal fun setReplacement(text: String) {
         replaceField.text = text
     }

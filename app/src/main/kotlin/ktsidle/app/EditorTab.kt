@@ -28,6 +28,13 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     var lastKnown: FileStamp? = null
 
     /**
+     * The line ending this document is written with (ADR-0038). The buffer only ever holds
+     * `\n`; this is what the save path converts to, so editing a CRLF file does not leave it
+     * with two conventions.
+     */
+    var eol: ScriptFiles.Eol = ScriptFiles.Eol.DEFAULT
+
+    /**
      * The argument line this document was last run with, as the user typed it (ADR-0030).
      *
      * Kept as text, not a parsed list: the dialog has to show the quotes and spaces the

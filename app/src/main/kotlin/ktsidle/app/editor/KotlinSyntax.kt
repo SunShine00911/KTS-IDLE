@@ -198,7 +198,18 @@ object KotlinSyntax {
     private fun Char.isBinaryDigit() = this == '0' || this == '1'
 }
 
-/** True when [offset] falls inside a string, char or comment token. */
-fun List<Token>.isInsideLiteralOrComment(offset: Int): Boolean = any {
-    offset in it.start until it.end && it.kind in setOf(TokenKind.STRING, TokenKind.CHAR, TokenKind.COMMENT)
+/**
+ * Marks every offset covered by a string, char literal or comment.
+ *
+ * Bracket pairing needs to know which parentheses are real code. Building the mask from the
+ * same [KotlinSyntax.tokenize] the highlighter uses is what keeps colouring, indentation and
+ * pairing from disagreeing about whether a `)` is text or syntax.
+ */
+fun literalMask(text: String): BooleanArray {
+    val mask = BooleanArray(text.length)
+    for (token in KotlinSyntax.tokenize(text)) {
+        if (token.kind != TokenKind.STRING && token.kind != TokenKind.CHAR && token.kind != TokenKind.COMMENT) continue
+        for (offset in token.start until minOf(token.end, mask.size)) mask[offset] = true
+    }
+    return mask
 }

@@ -34,6 +34,6 @@ status: accepted
 - **`ProcessSession` 增加 `RunContext(path, args)` 与 `contextMismatch(request)` 判定**；比对用规范化绝对路径（Windows 不区分大小写）加逐项参数比较，不做内容比较。
 - **`--selftest` 需要一个真实上下文**：用临时目录里的脚本文件，跑完删除。它因此顺带验证了"上下文进握手、`__FILE__` 落在正确路径"。
 - **ADR-0023 的"窗口可见即预热"被本 ADR 修正**，其余结论（长活进程、loopback TCP、Stop = 杀 + 重建）不变。
-- **不承诺 cwd**：JVM 没有 `chdir`，规格只要求 `__FILE__.parent` 能推出脚本目录。这一点在 ADR 里定死，避免以后有人拿 `System.setProperty("user.dir")` 去假装。
+- **不承诺 cwd**（理由于 2026-12-07 更正，决定暂不变）：原文写「JVM 没有 `chdir`」，**这条不成立**——执行进程由我们自己 spawn，`ProcessBuilder.directory(dir)` 直接决定子进程的初始工作目录，既不需要 JVM 提供 `chdir`，也不是本 ADR 反对的 `System.setProperty("user.dir")` 那种假装；IDLE 走的正是 `os.chdir`（`idlelib/runscript.py:172-183`）。真正的约束是三条：① cwd 与 `__FILE__`/`args` 同级，只能在 spawn 时确定，因此它属于运行上下文而不是请求；② 无名文档的 `runPath` 是 `~/.kts-idle/temp.kts`（ADR-0032），照搬「脚本目录」会把 cwd 变成 `~/.kts-idle`；③ `java.class.path` 里的 `lib/*` 通配符由子 JVM **相对它自己的 cwd** 展开，改 cwd 之前必须先把 classpath 绝对化。本版仍不设 cwd，改成待新 ADR 决策。
 
 **后续修订**：ADR-0026 把「预热」与「切换上下文」拆开——预热只填空闲会话，不再退役活着的执行进程。本 ADR 其余结论（进程不可变、不符即重建、重置必须可见）不变。

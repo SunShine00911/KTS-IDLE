@@ -73,7 +73,7 @@ class KtsIdlePanelTest {
         assertEquals("* demo.kts — KTS IDLE", panel.documentTitle())
 
         panel.saveScript()
-        assertEquals("println(2)", file.readText())
+        assertEquals("println(2)\n", file.readText())
         assertEquals("demo.kts — KTS IDLE", panel.documentTitle())
     }
 
@@ -99,7 +99,7 @@ class KtsIdlePanelTest {
         val target = File(dir, "scratch")
         panel.saveScriptTo(target)
 
-        assertEquals("val x = 1", File(dir, "scratch.kts").readText())
+        assertEquals("val x = 1\n", File(dir, "scratch.kts").readText())
         assertEquals("scratch.kts — KTS IDLE", panel.documentTitle())
     }
 
@@ -302,8 +302,8 @@ class KtsIdlePanelTest {
 
         panel.runCurrentScript()
 
-        assertEquals("val fresh = 1", file.readText(), "the document must reach disk before it runs")
-        assertEquals(listOf("val fresh = 1"), fake.scripts)
+        assertEquals("val fresh = 1\n", file.readText(), "the document must reach disk before it runs")
+        assertEquals(listOf("val fresh = 1\n"), fake.scripts)
     }
 
     @Test
@@ -406,8 +406,8 @@ class KtsIdlePanelTest {
         panel.checkCurrentScript()
 
         val target = File(dir, "checked.kts")
-        assertEquals("val checked = 1", target.readText())
-        assertEquals(listOf("val checked = 1" to target.absolutePath), fake.checks)
+        assertEquals("val checked = 1\n", target.readText())
+        assertEquals(listOf("val checked = 1\n" to target.absolutePath), fake.checks)
         assertTrue(fake.scripts.isEmpty(), "Check must not run the document: ${fake.scripts}")
         assertEquals(0, fake.resets, "Check must not reset the session")
     }
@@ -976,7 +976,7 @@ class KtsIdlePanelTest {
         }
         panel.runWithArguments()
 
-        assertEquals("val fresh = 1", onDiskAtPrompt)
+        assertEquals("val fresh = 1\n", onDiskAtPrompt)
     }
 
     @Test
@@ -1048,7 +1048,7 @@ class KtsIdlePanelTest {
         assertEquals("未命名 — KTS IDLE", panel.documentTitle())
         panel.selectTab(0)
         assertEquals("kept.kts — KTS IDLE", panel.documentTitle())
-        assertEquals("val kept = 1", panel.scriptText())
+        assertEquals("val kept = 1\n", panel.scriptText(), "the buffer now matches the file it was saved to")
     }
 
     @Test
@@ -1223,7 +1223,7 @@ class KtsIdlePanelTest {
 
         assertTrue(panel.closeCurrentTab())
 
-        assertEquals("val kept = 1", File(dir, "kept.kts").readText())
+        assertEquals("val kept = 1\n", File(dir, "kept.kts").readText())
         assertEquals(1, panel.tabCount(), "closing the only tab leaves an empty one behind")
         assertEquals("未命名 — KTS IDLE", panel.documentTitle())
     }
@@ -1400,7 +1400,7 @@ class KtsIdlePanelTest {
         assertTrue(panel.saveScript())
 
         assertTrue(asked, "a save that overwrites someone else's edit must ask")
-        assertEquals("val v = 1 // mine", file.readText())
+        assertEquals("val v = 1 // mine\n", file.readText())
     }
 
     @Test
@@ -1432,7 +1432,7 @@ class KtsIdlePanelTest {
         assertFalse(panel.saveScript(), "the original save path was abandoned")
 
         assertEquals("val v = 9 // theirs", file.readText())
-        assertEquals("val v = 1 // mine", elsewhere.readText())
+        assertEquals("val v = 1 // mine\n", elsewhere.readText())
         assertEquals("copy-target.kts — KTS IDLE", panel.documentTitle())
     }
 
@@ -1454,7 +1454,7 @@ class KtsIdlePanelTest {
         panel.saveScript()
 
         assertTrue(sawDeleted, "a missing file is a different question from a changed one")
-        assertEquals("val v = 1 // mine", replacement.readText())
+        assertEquals("val v = 1 // mine\n", replacement.readText())
         assertFalse(file.exists(), "the deleted file must not come back")
     }
 
@@ -1474,7 +1474,7 @@ class KtsIdlePanelTest {
         assertEquals("* bound.kts — KTS IDLE", panel.documentTitle(), "the buffer still has unsaved edits")
 
         panel.saveScript()
-        assertEquals("val a = 2", original.readText(), "a later save still goes to the bound file")
+        assertEquals("val a = 2\n", original.readText(), "a later save still goes to the bound file")
     }
 
     @Test
@@ -1640,5 +1640,178 @@ class KtsIdlePanelTest {
         panel.saveScript()
 
         assertEquals("a = 1   \n", file.readText())
+    }
+
+    // ---- ticket 32: a file that is not UTF-8 --------------------------------
+
+    @Test
+    fun `a non utf-8 file is refused instead of opened with replacement characters`() {
+        val file = File(dir, "gbk.kts")
+        file.writeBytes("// 中文注释".toByteArray(charset("GBK")))
+        val panel = KtsIdlePanel(session(), direct)
+        var reported = ""
+        panel.reportError = { reported = it }
+
+        panel.loadScript(file)
+
+        assertEquals(1, panel.tabCount(), "no tab may be created for a file that was not read")
+        assertEquals("", panel.scriptText())
+        assertTrue(reported.contains("UTF-8"), "the message has to name the problem: $reported")
+    }
+
+    // ---- ticket 33: line endings --------------------------------------------
+
+    @Test
+    fun `saving a crlf file keeps every break crlf`() {
+        val panel = panelWithText("val a = 1\r\nval b = 2\r\n", name = "crlf.kts")
+        val file = panel.currentTab().file!!
+
+        panel.setScriptText("val a = 1\nval b = 2\nval c = 3")
+        panel.saveScript()
+
+        assertEquals("val a = 1\r\nval b = 2\r\nval c = 3\r\n", file.readText())
+    }
+
+    @Test
+    fun `saving an lf file adds the missing final newline`() {
+        val panel = panelWithText("val a = 1", name = "lf.kts")
+        val file = panel.currentTab().file!!
+
+        panel.saveScript()
+
+        assertEquals("val a = 1\n", file.readText())
+        assertEquals("val a = 1\n", panel.scriptText(), "the buffer has to match what was written")
+    }
+
+    // ---- ticket 34: the file disappeared ------------------------------------
+
+    @Test
+    fun `a deleted file is reported instead of being silently recreated`() {
+        val panel = panelWithText("val a = 1\n", name = "gone.kts")
+        panel.currentTab().file!!.delete()
+        var asked = 0
+        panel.fileDeletedPrompt = { asked++; DeletedChoice.KEEP }
+
+        panel.checkExternalChanges()
+
+        assertEquals(1, asked)
+        assertEquals("val a = 1\n", panel.scriptText(), "keeping must not touch the buffer")
+
+        panel.checkExternalChanges()
+        assertEquals(1, asked, "keeping is an answer; do not ask again")
+    }
+
+    @Test
+    fun `closing a deleted file's tab does it without asking to save a clean document`() {
+        val panel = panelWithText("val a = 1\n", name = "gone.kts")
+        panel.currentTab().file!!.delete()
+        panel.fileDeletedPrompt = { DeletedChoice.CLOSE }
+
+        panel.checkExternalChanges()
+
+        assertEquals(1, panel.tabCount(), "the last tab is replaced by a blank one")
+        assertEquals("", panel.scriptText())
+    }
+
+    // ---- ticket 37: a window at rest is not starting -------------------------
+
+    /**
+     * ADR-0039. The status bar used to say "正在启动执行进程…" from the moment the window
+     * opened, because the core's initial state was `Starting`; with nothing to spawn there
+     * was never an event to clear it, so it stayed on screen until the user ran something.
+     */
+    @Test
+    fun `an untouched window reports ready, not a warm-up that never began`() {
+        val fake = session()
+        fake.currentState = SessionState.NotStarted
+        val panel = KtsIdlePanel(fake, direct)
+
+        assertEquals("就绪", panel.statusText())
+        assertFalse(panel.busyIndicatorVisible(), "nothing is being spawned, so nothing may spin")
+    }
+
+    // ---- ticket 39: find the selection --------------------------------------
+
+    @Test
+    fun `ctrl-f3 searches for the selected word and jumps to the next one`() {
+        val panel = panelWithText("alpha beta alpha")
+        panel.editorView().select(0 until 5)
+
+        panel.findSelection()
+
+        assertEquals("alpha", panel.findBarView().query())
+        assertTrue(panel.findBarView().isVisible, "the bar says what is being searched")
+        assertEquals(16, panel.editorView().caretOffset(), "the second occurrence is next")
+        assertEquals("alpha", panel.editorView().selectedText())
+    }
+
+    @Test
+    fun `ctrl-f3 without a selection says what to do instead of searching nothing`() {
+        val panel = panelWithText("alpha beta alpha")
+        var notice: String? = null
+        panel.reportNotice = { notice = it }
+
+        panel.findSelection()
+
+        assertTrue(notice != null && "选中" in notice, "the user needs a hint: $notice")
+        assertFalse(panel.findBarView().isVisible, "an empty search must not open the bar")
+        assertEquals("", panel.findBarView().query())
+    }
+
+    @Test
+    fun `ctrl-f3 refuses a selection that spans lines`() {
+        val panel = panelWithText("one\ntwo\n")
+        panel.editorView().select(0 until 7)
+        var notice: String? = null
+        panel.reportNotice = { notice = it }
+
+        panel.findSelection()
+
+        assertTrue(notice != null && "多行" in notice, "a single-line field cannot hold this: $notice")
+        assertEquals("", panel.findBarView().query())
+    }
+
+    // ---- ticket 40: a vanished script leaves the recent menu ----------------
+
+    @Test
+    fun `a vanished script is gone from the recent menu on the next window`() {
+        val settings = MemorySettings()
+        val first = File(dir, "first.kts").apply { writeText("1") }
+        panelWithStore(settings).loadScript(first)
+        assertTrue(first.delete())
+
+        val reopened = panelWithStore(settings)
+
+        assertTrue(
+            reopened.recentItems().none { it.text == "first.kts" },
+            "a deleted script must not keep a place: ${reopened.recentItems().map { it.text }}"
+        )
+    }
+
+    // ---- ticket 41: about and offline help ----------------------------------
+
+    @Test
+    fun `help is an offline document that carries the live shortcut list`() {
+        val panel = KtsIdlePanel(session(), direct)
+        var html: String? = null
+        panel.displayHelp = { html = it }
+
+        panel.openHelp()
+
+        val document = html.orEmpty()
+        assertTrue("快捷键" in document, "the document must have a shortcut section")
+        assertTrue("F5" in document, "a shortcut the menu binds must be in it: $document")
+        assertTrue("已知限制" in document, document)
+    }
+
+    @Test
+    fun `about goes through the dialog the panel was given`() {
+        val panel = KtsIdlePanel(session(), direct)
+        var shown = 0
+        panel.displayAbout = { shown++ }
+
+        panel.openAbout()
+
+        assertEquals(1, shown)
     }
 }

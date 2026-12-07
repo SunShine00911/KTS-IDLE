@@ -11,6 +11,7 @@ local.properties
 
 # Agent working memory (project skills in .workbuddy/skills stay tracked)
 .workbuddy/memory/
+.commandcode/
 
 # IDE
 .idea/

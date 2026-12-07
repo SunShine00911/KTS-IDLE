@@ -109,8 +109,10 @@ class ProcessSession(
     @Volatile
     private var currentContext: RunContext? = null
 
+    // ADR-0039: nothing has been asked for yet. `Starting` means a child is being spawned,
+    // and at construction there is no child to spawn.
     @Volatile
-    private var currentState: SessionState = SessionState.Starting
+    private var currentState: SessionState = SessionState.NotStarted
 
     @Volatile
     private var startupMillisValue = -1L
@@ -341,7 +343,10 @@ class ProcessSession(
             running?.deathHandled = true
             running
         }
-        setState(SessionState.Restarting)
+        // ADR-0039: the banner has to name the document that is losing its variables. Read
+        // here, where the context is still the old one — `currentContext` only moves after
+        // the replacement has warmed up.
+        setState(SessionState.Restarting, discarded = currentContext?.displayName)
         doomed?.kill()
         submitRecovery()
     }
@@ -381,7 +386,12 @@ class ProcessSession(
 
     private fun openChild(initial: Boolean, context: RunContext?) {
         val gen = synchronized(stateLock) { generation }
-        setState(if (initial) SessionState.Starting else SessionState.Restarting)
+        // On the way up the old context is still in the field, so this is also the document
+        // whose variables the replacement is about to discard (ADR-0039).
+        setState(
+            if (initial) SessionState.Starting else SessionState.Restarting,
+            discarded = if (initial) null else currentContext?.displayName
+        )
         val startedAt = System.nanoTime()
         val spawned = connect(context)
         synchronized(stateLock) {
@@ -475,7 +485,9 @@ class ProcessSession(
         }
         if (!owns) return
         notify(SessionEvent.Notice(message))
-        setState(SessionState.Restarting)
+        // A crashed child is a restart like any other: the banner marks the boundary between
+        // the output that belonged to the dead session and everything after it (ADR-0039).
+        setState(SessionState.Restarting, discarded = currentContext?.displayName)
         submitRecovery()
     }
 
@@ -540,13 +552,18 @@ class ProcessSession(
         return runCatching { target.process.exitValue() }.getOrDefault(-1)
     }
 
-    private fun setState(next: SessionState) {
+    /**
+     * Publishes a transition. [discarded] is the document whose session is going away, and
+     * only means anything for [SessionState.Restarting]; the console banner carries it so a
+     * reader can tell whose variables died on that line (ADR-0039).
+     */
+    private fun setState(next: SessionState, discarded: String? = null) {
         val previous = synchronized(stateLock) {
             val old = currentState
             currentState = next
             old
         }
-        if (previous != next) notify(SessionEvent.StateChanged(next))
+        if (previous != next) notify(SessionEvent.StateChanged(next, discarded))
     }
 
     private fun notify(event: SessionEvent) {

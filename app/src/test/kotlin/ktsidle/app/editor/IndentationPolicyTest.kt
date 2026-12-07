@@ -64,4 +64,52 @@ class IndentationPolicyTest {
 
         assertEquals("    ", IndentationPolicy.indentAfterNewline(text, 8))
     }
+
+    // ---- ticket 35: bracket pairing ----------------------------------------
+
+    @Test
+    fun `a multi-line argument list continues one level in`() {
+        assertEquals("    ", indentAfter("val list = listOf("))
+        assertEquals("        ", indentAfter("fun main() {\n    val list = listOf("))
+    }
+
+    @Test
+    fun `a bracket inside a string does not open a continuation`() {
+        assertEquals("", indentAfter("val s = \"listOf(\""))
+    }
+
+    @Test
+    fun `a closer on its own line falls back to the line that opened the block`() {
+        val text = "fun main() {\n    println(1)\n    "
+
+        assertEquals("", IndentationPolicy.indentForCloser(text, text.length, '}'))
+    }
+
+    @Test
+    fun `a closer inside a nested block uses its own opener`() {
+        val text = "fun main() {\n    if (ready) {\n        run()\n        "
+
+        assertEquals("    ", IndentationPolicy.indentForCloser(text, text.length, '}'))
+    }
+
+    @Test
+    fun `a closing parenthesis aligns with the call, not one level in`() {
+        val text = "val list = listOf(\n    1,\n    "
+
+        assertEquals("", IndentationPolicy.indentForCloser(text, text.length, ')'))
+    }
+
+    @Test
+    fun `a closer with nothing to pair with is left alone`() {
+        val text = "val a = 1\n    "
+
+        assertEquals(null, IndentationPolicy.indentForCloser(text, text.length, '}'))
+    }
+
+    @Test
+    fun `a closer typed after code on the line is left alone`() {
+        val text = "fun main() {\n    run("
+
+        assertEquals(null, IndentationPolicy.indentForCloser(text, text.length, '}'))
+    }
 }

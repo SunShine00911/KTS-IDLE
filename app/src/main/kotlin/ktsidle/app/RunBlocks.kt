@@ -93,6 +93,18 @@ object RunBlocks {
         Action.Check -> "—— 检查失败（$errors 个错误）  ${seconds(elapsed)} s ——\n"
     }
 
+    /**
+     * The restart banner (ADR-0039): the line after which every variable from before is gone.
+     *
+     * Stop, Restart, a crash and a context change all converge on the core's "restarting"
+     * state, so this one shape covers them all. [name] is null when no document had been
+     * bound yet — the banner then just marks the moment.
+     */
+    fun restart(name: String?, at: LocalTime = LocalTime.now()): String {
+        val who = if (name.isNullOrBlank()) "" else "$name  "
+        return "—— 重启 $who${clock.format(at)} · 变量已清空 ——\n"
+    }
+
     /** A run that never produced a result at all: crashed, or the executor refused it. */
     fun ended(elapsed: Duration): String = "—— 结束  ${seconds(elapsed)} s ——\n"
 

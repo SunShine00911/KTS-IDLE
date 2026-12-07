@@ -58,6 +58,14 @@ class ProcessSessionLifecycleTest {
         session.runScript("val a = 1")
         val before = session.childPid
         assertNotNull(before)
+        // ADR-0039: the console banner has to name whose variables are going away, and only
+        // the session knows the context it is about to drop.
+        val discarded = CopyOnWriteArrayList<String?>()
+        session.addListener { event ->
+            if (event is SessionEvent.StateChanged && event.state == SessionState.Restarting) {
+                discarded += event.discarded
+            }
+        }
 
         session.stop()
         awaitState(SessionState.Ready)
@@ -68,6 +76,7 @@ class ProcessSessionLifecycleTest {
             "variables must not survive a stop"
         )
         assertEquals("ok", session.runScript("""println("ok")""").stdout.trim())
+        assertEquals(listOf<String?>("lifecycle.kts"), discarded, "one banner, naming the script")
     }
 
     /**

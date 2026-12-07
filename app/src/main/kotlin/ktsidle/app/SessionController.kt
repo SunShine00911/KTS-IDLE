@@ -70,7 +70,16 @@ class SessionController(
     init {
         session.addListener { event ->
             when (event) {
-                is SessionEvent.StateChanged -> onStateChanged(event.state)
+                is SessionEvent.StateChanged -> {
+                    // The boundary marker for a session that just lost everything (ADR-0039).
+                    // Written here, not at the call sites: Stop, Restart, a crash and a
+                    // context change all reach this one transition, and a future fifth path
+                    // gets the banner for free.
+                    if (event.state == SessionState.Restarting) {
+                        console.appendNotice(RunBlocks.restart(event.discarded))
+                    }
+                    onStateChanged(event.state)
+                }
                 is SessionEvent.Notice -> console.appendNotice("— ${event.message} —\n")
             }
         }

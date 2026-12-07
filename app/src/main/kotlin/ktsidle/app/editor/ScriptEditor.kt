@@ -22,12 +22,14 @@ import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.event.UndoableEditListener
+import javax.swing.text.AbstractDocument
 import javax.swing.text.BadLocationException
 import javax.swing.text.DefaultEditorKit
 import javax.swing.text.DefaultHighlighter
 import javax.swing.text.Element
 import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
+import javax.swing.undo.UndoableEdit
 import ktsidle.core.ScriptDiagnostic
 
 /**
@@ -59,8 +61,15 @@ class ScriptEditor : JPanel(BorderLayout()) {
     private val gutter = LineNumberGutter(textPane)
     private val highlighter = KotlinHighlighter()
     private val undoManager = UndoManager()
-    private val undoListener = UndoableEditListener { undoManager.addEdit(it.edit) }
+    private val undoListener = UndoableEditListener { recordEdit(it.edit) }
     private val highlightTimer = Timer(HIGHLIGHT_DELAY_MS) { highlight() }
+
+    /**
+     * The run of single characters the user is currently typing (ticket 36). Swing records one
+     * edit per keystroke, so without this `Ctrl+Z` walks back a character at a time; merging
+     * consecutive characters of the same class makes one press undo one word.
+     */
+    private var typingRun: TypingRun? = null
 
     /** Background of a line a diagnostic points at, and of the line revealed by a click. */
     private val errorPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xE5, 0xE9))
@@ -69,6 +78,16 @@ class ScriptEditor : JPanel(BorderLayout()) {
     /** Every match of the current search (ticket 05); separate from error marks. */
     private val matchPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xF2, 0xB0))
     private val matchMarks = mutableListOf<Mark>()
+
+    /**
+     * The bracket pair next to the caret (ticket 44). A colour of its own so it cannot be
+     * confused with a search hit (yellow) or a diagnostic (pink).
+     */
+    private val bracketPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xDD, 0xE8, 0xF6))
+    private val bracketMarks = mutableListOf<Mark>()
+
+    /** State of the Alt+/ cycle (ticket 45); null between runs. */
+    private var expandCycle: WordExpander.Cycle? = null
 
     /**
      * Highlighter marks, never document edits: the undo history stays untouched. The range is
@@ -118,7 +137,10 @@ class ScriptEditor : JPanel(BorderLayout()) {
             override fun changedUpdate(e: DocumentEvent) = Unit
         })
 
-        textPane.addCaretListener { onCaretMoved(caretLine(), caretColumn()) }
+        textPane.addCaretListener {
+            onCaretMoved(caretLine(), caretColumn())
+            updateBracketMatch()
+        }
         installContextMenu()
         installZoom()
         bindKeys()
@@ -207,9 +229,15 @@ class ScriptEditor : JPanel(BorderLayout()) {
 
     fun hasFocusInEditor(): Boolean = textPane.hasFocus()
 
-    fun undo() = if (undoManager.canUndo()) undoManager.undo() else Unit
+    fun undo() {
+        typingRun = null
+        if (undoManager.canUndo()) undoManager.undo() else Unit
+    }
 
-    fun redo() = if (undoManager.canRedo()) undoManager.redo() else Unit
+    fun redo() {
+        typingRun = null
+        if (undoManager.canRedo()) undoManager.redo() else Unit
+    }
 
     /**
      * Inserts at the caret as a real document edit, so it lands in the undo history.
@@ -219,12 +247,43 @@ class ScriptEditor : JPanel(BorderLayout()) {
      */
     internal fun type(text: String) {
         val document = textPane.document
+        val at = textPane.caretPosition
         try {
-            document.insertString(textPane.caretPosition, text, null)
-            textPane.caretPosition += text.length
+            document.insertString(at, text, null)
         } catch (outside: BadLocationException) {
-            throw IllegalStateException("caret ${textPane.caretPosition} is outside the document", outside)
+            throw IllegalStateException("caret $at is outside the document", outside)
         }
+        // Not `caretPosition + length`: with a UI installed the caret has already moved to
+        // the end of the inserted text, so adding again would walk past the document.
+        textPane.caretPosition = at + text.length
+    }
+
+    /**
+     * Test seam: presses the key [char] is bound to, the way a keyboard would. Falls back to
+     * a plain insertion when nothing is bound, so it also works for ordinary characters.
+     */
+    internal fun pressKey(char: Char) {
+        val actionKey = textPane.inputMap.get(KeyStroke.getKeyStroke(char))
+        val action = actionKey?.let { textPane.actionMap.get(it) }
+        if (action == null) type(char.toString()) else action.actionPerformed(event())
+    }
+
+    /** Test seam: waits for a run to end the way a cursor move does. */
+    internal fun moveCaretTo(offset: Int) {
+        textPane.caretPosition = offset.coerceIn(0, textPane.document.length)
+    }
+
+    /**
+     * Test seam: presses a key that has no character of its own (Home, Backspace) through the
+     * pane's own bindings, so the test exercises the wiring rather than a copy of the rule.
+     */
+    internal fun pressKeyCode(code: Int, shift: Boolean = false, alt: Boolean = false, control: Boolean = false) {
+        var modifiers = 0
+        if (shift) modifiers = modifiers or KeyEvent.SHIFT_DOWN_MASK
+        if (alt) modifiers = modifiers or KeyEvent.ALT_DOWN_MASK
+        if (control) modifiers = modifiers or InputEvent.CTRL_DOWN_MASK
+        val actionKey = textPane.inputMap.get(KeyStroke.getKeyStroke(code, modifiers)) ?: return
+        textPane.actionMap.get(actionKey)?.actionPerformed(event())
     }
 
     // ---- search and region editing (ticket 05) -----------------------------
@@ -317,6 +376,23 @@ class ScriptEditor : JPanel(BorderLayout()) {
     fun trimTrailingWhitespace(): Boolean =
         applyTextEdit(LineEdits.trimTrailingWhitespace(text()), "去除行尾空白")
 
+    /**
+     * Ends the document with a line break before it goes to disk (ADR-0038).
+     *
+     * Done as a real edit rather than while writing, because the file and the buffer have to
+     * stay byte-identical: a document that is not what was saved would report itself dirty
+     * on the next external-change check.
+     */
+    fun ensureTrailingNewline(): Boolean {
+        if (text().endsWith("\n")) return false
+        try {
+            textPane.document.insertString(textPane.document.length, "\n", null)
+        } catch (outside: BadLocationException) {
+            return false
+        }
+        return true
+    }
+
     private fun applyTextEdit(newText: String, label: String): Boolean {
         if (newText == text()) return false
         replaceWholeText(newText, label)
@@ -335,16 +411,106 @@ class ScriptEditor : JPanel(BorderLayout()) {
     private fun replaceSilently(newText: String) {
         val document = textPane.document
         val caret = textPane.caretPosition.coerceAtMost(newText.length)
-        document.removeUndoableEditListener(undoListener)
-        try {
+        withoutRecording {
             document.remove(0, document.length)
             document.insertString(0, newText, null)
+        }
+        textPane.caretPosition = caret
+    }
+
+    /** Runs [block] with the undo listener detached, so a programmatic fix is not its own step. */
+    private fun withoutRecording(block: () -> Unit) {
+        val document = textPane.document
+        document.removeUndoableEditListener(undoListener)
+        try {
+            block()
         } catch (outside: BadLocationException) {
-            // The document was already empty: nothing to replace.
+            // The document changed under the programmatic edit; nothing to repair.
         } finally {
             document.addUndoableEditListener(undoListener)
         }
-        textPane.caretPosition = caret
+    }
+
+    // ---- undo granularity (ticket 36) --------------------------------------
+
+    /**
+     * Feeds every document edit to the undo manager, merging consecutive single characters
+     * of the same class into one step (IDLE's `Command.merge`).
+     *
+     * A run is broken by anything that is not one contiguous character insert — a paste, a
+     * region edit, a delete, or typing after the caret jumped somewhere else.
+     */
+    private fun recordEdit(edit: UndoableEdit) {
+        val run = typingRun
+        if (run != null && run.absorb(edit)) return
+        // The run *is* what goes into the undo manager: adding the raw document event and a
+        // separate run would leave the run extending an edit nobody can undo.
+        val next = typingRunStartingAt(edit)
+        typingRun = next
+        undoManager.addEdit(next ?: edit)
+    }
+
+    /** A run if [edit] is a single character insertion, otherwise null. */
+    private fun typingRunStartingAt(edit: UndoableEdit): TypingRun? {
+        val event = edit as? AbstractDocument.DefaultDocumentEvent ?: return null
+        if (event.type != DocumentEvent.EventType.INSERT || event.length != 1) return null
+        val char = insertedChar(event) ?: return null
+        return TypingRun(event.offset, CharKind.of(char), StringBuilder().append(char))
+    }
+
+    /**
+     * One undoable run of typed characters. The characters are already in the document when
+     * this is created, so undo simply deletes the range and redo puts the text back.
+     *
+     * Deletes are deliberately not merged: their text is gone by the time the listener runs,
+     * and catching it would mean a document filter — a global hook for a smaller annoyance.
+     */
+    private inner class TypingRun(
+        private val offset: Int,
+        private val kind: CharKind,
+        private val text: StringBuilder
+    ) : AbstractUndoableEdit() {
+
+        fun absorb(edit: UndoableEdit): Boolean {
+            val event = edit as? AbstractDocument.DefaultDocumentEvent ?: return false
+            if (event.type != DocumentEvent.EventType.INSERT || event.length != 1) return false
+            if (event.offset != offset + text.length) return false
+            val char = insertedChar(event) ?: return false
+            if (CharKind.of(char) != kind) return false
+            text.append(char)
+            return true
+        }
+
+        override fun undo() {
+            super.undo()
+            withoutRecording { textPane.document.remove(offset, text.length) }
+            textPane.caretPosition = offset.coerceAtMost(textPane.document.length)
+        }
+
+        override fun redo() {
+            super.redo()
+            withoutRecording { textPane.document.insertString(offset, text.toString(), null) }
+            textPane.caretPosition = (offset + text.length).coerceAtMost(textPane.document.length)
+        }
+    }
+
+    private fun insertedChar(event: AbstractDocument.DefaultDocumentEvent): Char? = try {
+        event.document.getText(event.offset, 1).firstOrNull()
+    } catch (outside: BadLocationException) {
+        null
+    }
+
+    /** IDLE's three-way split: a word, a line break, or a run of punctuation. */
+    private enum class CharKind {
+        ALPHANUMERIC, NEWLINE, OTHER;
+
+        companion object {
+            fun of(char: Char): CharKind = when {
+                char == '\n' -> NEWLINE
+                char.isLetterOrDigit() || char == '_' -> ALPHANUMERIC
+                else -> OTHER
+            }
+        }
     }
 
     private inner class WholeTextEdit(
@@ -556,6 +722,129 @@ class ScriptEditor : JPanel(BorderLayout()) {
                 else outdentCurrentLine()
             }
         })
+
+        // A closer at the start of a line belongs to the block it closes, not one level
+        // inside it (ticket 35). Only the three characters that can close a bracket are
+        // intercepted; everything else still goes through the default typed action.
+        listOf('}', ')', ']').forEach { closer -> bindCloser(closer) }
+
+        // Home toggles between the first non-blank column and the line start (ticket 42),
+        // and Backspace backs out one indent level (ticket 43). Ctrl+Home is left alone: it
+        // means "start of document" and Swing's default binding is already right.
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0), "ktsidle.home")
+        textPane.actionMap.put("ktsidle.home", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) = moveHome(extend = false)
+        })
+
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.homeExtend")
+        textPane.actionMap.put("ktsidle.homeExtend", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) = moveHome(extend = true)
+        })
+
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "ktsidle.backspace")
+        textPane.actionMap.put("ktsidle.backspace", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) {
+                // Everything this rule does not cover has to reach Swing's own action, or
+                // intercepting the key would silently break "delete one character".
+                if (!backspaceIndent()) {
+                    textPane.actionMap.get(DefaultEditorKit.deletePrevCharAction)?.actionPerformed(event())
+                }
+            }
+        })
+
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, InputEvent.ALT_DOWN_MASK), "ktsidle.expandWord")
+        textPane.actionMap.put("ktsidle.expandWord", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) {
+                expandWord()
+            }
+        })
+    }
+
+    /**
+     * Home, and Shift+Home as the same motion with the anchor held (ticket 42).
+     *
+     * Extending works from the anchor rather than by sorting both ends: moving the caret to
+     * the anchor first and then to the target leaves `mark` at the anchor, so the selection
+     * keeps the direction the user built it in. Two absolute [JTextPane.setCaretPosition]
+     * calls would flatten that, and the next Shift+Home would jump to the wrong side.
+     */
+    private fun moveHome(extend: Boolean) {
+        val caret = textPane.caretPosition
+        val target = CaretMotion.homeTarget(textPane.text, caret)
+        if (!extend) {
+            textPane.caretPosition = target
+        } else {
+            val start = textPane.selectionStart
+            val end = textPane.selectionEnd
+            val anchor = when {
+                start == end -> caret
+                caret == end -> start
+                else -> end
+            }
+            textPane.caretPosition = anchor
+            textPane.moveCaretPosition(target)
+        }
+        scrollCaretToView()
+    }
+
+    /**
+     * Deletes back to the previous indentation stop, in one undo step (ticket 43).
+     *
+     * One [javax.swing.text.Document.remove] call is one undoable edit, so Ctrl+Z puts the
+     * whole indent level back. Returns false when the default action should run instead.
+     */
+    private fun backspaceIndent(): Boolean {
+        if (textPane.selectionStart != textPane.selectionEnd) return false
+        val plan = CaretMotion.backspacePlan(textPane.text, textPane.caretPosition) ?: return false
+        return try {
+            textPane.document.remove(plan.from, plan.length)
+            textPane.caretPosition = plan.from
+            true
+        } catch (outside: BadLocationException) {
+            false
+        }
+    }
+
+    private fun scrollCaretToView() {
+        val rect = runCatching { textPane.modelToView2D(textPane.caretPosition) }.getOrNull() ?: return
+        textPane.scrollRectToVisible(rect.bounds)
+    }
+
+    private fun bindCloser(closer: Char) {
+        val action = "ktsidle.close$closer"
+        textPane.inputMap.put(KeyStroke.getKeyStroke(closer), action)
+        textPane.actionMap.put(action, object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) {
+                insertCloser(closer)
+            }
+        })
+    }
+
+    /**
+     * Inserts [closer], first moving the line to its block's column when the line holds only
+     * whitespace.
+     *
+     * The re-indent goes through [withoutRecording]: it is a correction of what Enter
+     * inserted, not something the user typed, and making it its own undo step would mean two
+     * presses to take back one keystroke. Undo therefore removes the character and leaves the
+     * line at the new indentation.
+     */
+    private fun insertCloser(closer: Char) {
+        val caret = textPane.caretPosition
+        val indent = IndentationPolicy.indentForCloser(textPane.text, caret, closer)
+        if (indent != null) {
+            val lineStart = textPane.document.defaultRootElement
+                .getElement(textPane.document.defaultRootElement.getElementIndex(caret)).startOffset
+            val current = textPane.text.substring(lineStart, caret)
+            if (current != indent) {
+                withoutRecording {
+                    textPane.document.remove(lineStart, current.length)
+                    textPane.document.insertString(lineStart, indent, null)
+                }
+                textPane.caretPosition = lineStart + indent.length
+            }
+        }
+        textPane.replaceSelection(closer.toString())
     }
 
     /** Shift+Tab removes one indent unit (or the equivalent spaces) from the caret's line. */
@@ -578,7 +867,16 @@ class ScriptEditor : JPanel(BorderLayout()) {
         }
     }
 
-    private fun event() = ActionEvent(this, ActionEvent.ACTION_PERFORMED, "")
+    /**
+     * The event handed to Swing's own text actions.
+     *
+     * The source must be the text pane, not this panel: `TextAction.getTextComponent` looks at
+     * the event source first and only falls back to the focused component, which is null
+     * whenever the window is not focused — in a headless test that is always. Forwarding the
+     * panel's own action event silently turned Cut/Paste (and the fallback in the smart
+     * Backspace) into no-ops.
+     */
+    private fun event() = ActionEvent(textPane, ActionEvent.ACTION_PERFORMED, "")
 
     // ---- diagnostics (ticket 04) --------------------------------------------
 
@@ -636,6 +934,54 @@ class ScriptEditor : JPanel(BorderLayout()) {
     private fun clearMatchMarks() {
         matchMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
         matchMarks.clear()
+    }
+
+    /**
+     * Repaints the pair of brackets next to the caret (ticket 44).
+     *
+     * Runs on every caret move, which is why [BracketMatch.pairAround] returns before doing
+     * any lexing unless the caret is actually sitting next to a bracket. An unpaired bracket
+     * shows nothing rather than ringing: mid-expression, most brackets are unpaired for a
+     * keystroke or two, and a bell on each of those would make typing noisy.
+     */
+    private fun updateBracketMatch() {
+        clearBracketMarks()
+        val pair = BracketMatch.pairAround(text(), textPane.caretPosition) ?: return
+        listOf(pair.first, pair.second).forEach { offset ->
+            runCatching {
+                val tag = textPane.highlighter.addHighlight(offset, offset + 1, bracketPainter)
+                bracketMarks += Mark(tag, offset until offset + 1)
+            }
+        }
+    }
+
+    private fun clearBracketMarks() {
+        bracketMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
+        bracketMarks.clear()
+    }
+
+    /** Test seam: the ranges currently painted as a bracket pair. */
+    internal fun bracketRanges(): List<IntRange> = bracketMarks.map { it.range }
+
+    /**
+     * Alt+/ : swap the word before the caret for the next word in the buffer sharing its
+     * prefix (ticket 45). Returns false when there is nothing to offer.
+     *
+     * Goes through [applyTextEdit] rather than `replaceSelection`: replacing three characters
+     * with five is two document edits in Swing, so it would take two Ctrl+Z presses to take
+     * one expansion back.
+     */
+    fun expandWord(): Boolean {
+        val expansion = WordExpander.expand(text(), textPane.caretPosition, expandCycle)
+        if (expansion == null) {
+            expandCycle = null
+            return false
+        }
+        val updated = text().replaceRange(expansion.from, expansion.to, expansion.word)
+        applyTextEdit(updated, "展开词")
+        textPane.caretPosition = expansion.from + expansion.word.length
+        expandCycle = expansion.next
+        return true
     }
 
     private fun scrollIntoView(start: Int, end: Int) {

@@ -77,4 +77,49 @@ class RecentFilesTest {
     fun `an empty store lists nothing`() {
         assertTrue(RecentFiles(settings).list().isEmpty())
     }
+
+    // ---- ticket 40: dead paths do not keep a place --------------------------
+
+    /** Wraps the in-memory store so a test can tell "read it again" from "wrote it back". */
+    private class CountingSettings(private val delegate: Settings = MemorySettings()) : Settings by delegate {
+        var writes = 0
+
+        override fun put(key: String, value: String) {
+            writes++
+            delegate.put(key, value)
+        }
+    }
+
+    @Test
+    fun `pruning drops the paths that no longer exist and writes the result back`() {
+        val store = CountingSettings()
+        val alive = existing("alive.kts")
+        val gone = existing("gone.kts")
+        RecentFiles(store).remember(alive)
+        RecentFiles(store).remember(gone)
+        assertTrue(gone.delete(), "the fixture has to be deletable to mean anything")
+        store.writes = 0
+
+        val pruned = RecentFiles(store).prune()
+
+        assertEquals(listOf(alive), pruned)
+        assertEquals(1, store.writes, "a pruned list has to be persisted, or the slot stays taken")
+        assertEquals(listOf(alive), RecentFiles(store).list(), "the store itself forgets")
+    }
+
+    @Test
+    fun `pruning an intact list does not touch the store`() {
+        val store = CountingSettings()
+        RecentFiles(store).remember(existing("here.kts"))
+        store.writes = 0
+
+        assertEquals(1, RecentFiles(store).prune().size)
+        assertEquals(0, store.writes, "nothing was dead, so nothing should be rewritten")
+    }
+
+    /** A path that really is on disk: `prune` is about existence, unlike the ordering cases. */
+    private fun existing(name: String): File = file(name).apply {
+        parentFile.mkdirs()
+        writeText("val a = 1")
+    }
 }
