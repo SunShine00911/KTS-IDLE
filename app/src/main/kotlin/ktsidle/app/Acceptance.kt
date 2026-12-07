@@ -194,8 +194,12 @@ object Acceptance {
         }
 
         // 1. 打开随包示例（与「文件 → 打开…」同一条路径）
+        // 比对的是「本程序读进来的文本」，不是磁盘上的原始字节：装载时 CRLF 归一到 LF、
+        // BOM 被剥掉（ADR-0038），所以拿 readText() 来比会随检出的行尾而变。Windows 上
+        // 全新检出是 CRLF，同一个提交在这里绿、在 CI 上红——差的正是这一个等号。
+        val expected = ScriptFiles.read(options.script)
         onEdt { panel.loadScript(options.script) }
-        if (onEdt { panel.scriptText() } == options.script.readText()) {
+        if (onEdt { panel.scriptText() } == expected) {
             out("acceptance: opened ${options.script.name}")
         } else {
             problem("editor does not hold the contents of ${options.script.name}")
