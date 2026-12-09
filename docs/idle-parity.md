@@ -112,7 +112,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | IDLE 的行为 | 出处 | 我们 | 判定 |
 | --- | --- | --- | --- |
 | **输出边跑边显示；运行中可向 stdin 送输入** | `run.py` + `redirector.py` + RPC：子进程 stdout 逐行经远程对象回传 | 协议 v6：输出成块回传（`ChunkedStream`，一行一块、残行 100 ms 兜底），脚本阻塞在 `readLine()` 时界面送一行、`Esc` 送 EOF（读请求握手）；预置 stdin 先消费 | 对齐（v6 流式 + 交互式输入，ADR-0046；`ChunkedStreamTest` 8 + `StdinChannelTest` 7 + `ProcessSessionTest` 22 + `SessionControllerTest` 40 + `ReplInputTest` + `--acceptance` 第 15/16 步） |
-| **超长输出折叠**（50 行以上折成一个可点按钮：双击展开、中键复制、右键开新窗） | `squeezer.py`，`[PyShell] auto-squeeze-min-lines=50` | 8 MB 才截断，且截断后不可恢复 | 补（中）：必须和流式化同批做——两者都在改控制台的追加模型，分两次等于改两遍 |
+| **超长输出折叠**（50 行以上折成一个可点按钮：双击展开、中键复制、右键开新窗） | `squeezer.py`，`[PyShell] auto-squeeze-min-lines=50` | 50 行以上折成「首行 + 提示 + 末 49 行」，点提示展开；右键菜单「复制全部 / 复制可见部分 / 折叠长输出」；8 MB 截断降级为兜底 | 对齐（ADR-0046 §6；`ConsoleBufferTest` 11 + `ConsoleViewTest` 10 + `--acceptance` 第 17 步）。偏离一处：头部只留 1 行而非首尾各半——读长输出读的是尾部 |
 | 中断执行后会话可继续（子进程收到 `KeyboardInterrupt`，变量还在） | `pyshell.interrupt_subprocess` + `run` 的 `SIGINT` 处理 | Stop = 杀进程重建，变量全丢（ADR-0023，GLOSSARY 已写明文案必须说清） | 不做硬承诺：JVM 没有向指定线程异步投递异常的原语（`Thread.stop` 已移除，`interrupt()` 只置标志位）。协作式取消要脚本配合，不是等价物 |
 | 撤销按字符类/词合并 | `undo.py` | 齐（ADR-0040） | 对齐 |
 | 智能退格 / 删词（Ctrl+Backspace、Ctrl+Delete） | `editor.smart_backspace_event`、`del_word_left/right` | 齐（退格退一个缩进档；删词用系统默认） | 对齐 |

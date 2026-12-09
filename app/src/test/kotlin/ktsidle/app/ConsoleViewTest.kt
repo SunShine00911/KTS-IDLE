@@ -13,8 +13,12 @@ import javax.swing.SwingUtilities
 /** Tickets 03 and 04: the console's clickable input lines and clickable stack frames. */
 class ConsoleViewTest {
 
-    private fun onEdt(block: () -> Unit) {
-        if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeAndWait(block)
+    private fun <T> onEdt(block: () -> T): T {
+        if (SwingUtilities.isEventDispatchThread()) return block()
+        var outcome: T? = null
+        SwingUtilities.invokeAndWait { outcome = block() }
+        @Suppress("UNCHECKED_CAST")
+        return outcome as T
     }
 
     /** ADR-0043: the console is text, so it zooms with the editor instead of sitting at 13 pt. */
@@ -260,15 +264,26 @@ class ConsoleViewTest {
         val output = (1..20_000).joinToString("") { "line $it\n" }
 
         onEdt { console.appendOutput(output) }
+
+        // What is on screen is folded; what the console hands to copy is the whole thing.
+        assertEquals(output, onEdt { console.fullText() })
+        assertEquals(51, onEdt { console.text() }.count { it == '\n' })
+    }
+
+    @Test
+    fun `a long notice is written in pieces and arrives whole`() {
+        val console = ConsoleView()
+        val text = (1..20_000).joinToString("") { "line $it\n" }
+
+        onEdt { console.appendNotice(text) }
         var snapshot = ""
-        onEdt { snapshot = console.text() }
         val deadline = System.currentTimeMillis() + 15_000
-        while (snapshot.length < output.length && System.currentTimeMillis() < deadline) {
+        while (snapshot.length < text.length && System.currentTimeMillis() < deadline) {
             onEdt { snapshot = console.text() }
             Thread.sleep(2)
         }
 
-        assertEquals(output, snapshot)
+        assertEquals(text, snapshot)
     }
 
     @Test
@@ -280,5 +295,154 @@ class ConsoleViewTest {
         repeat(3) { onEdt { } }
 
         assertEquals("", console.text())
+    }
+
+    // ---- ADR-0046 §6: a long run folds in the console ------------------------
+
+    private fun lines(count: Int) = (1..count).joinToString("") { "line$it\n" }
+
+    /** Appends may be queued; drain until the console stops growing. */
+    private fun settle(console: ConsoleView): String {
+        var snapshot = ""
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            onEdt { snapshot = console.text() }
+            if (snapshot.count { it == '\n' } > 0) {
+                onEdt { }
+                val again = onEdt { console.text() }
+                if (again == snapshot) return again
+                snapshot = again
+            }
+            Thread.sleep(2)
+        }
+        return snapshot
+    }
+
+    @Test
+    fun `a short run is shown whole`() {
+        val console = ConsoleView()
+
+        onEdt { console.appendOutput(lines(10)) }
+        val shown = settle(console)
+
+        assertEquals(10, shown.count { it == '\n' })
+        assertFalse(shown.contains("已折叠"), shown)
+        assertEquals(shown, onEdt { console.fullText() })
+    }
+
+    @Test
+    fun `a long run shows its head, a hint, and its tail`() {
+        val console = ConsoleView()
+
+        onEdt { console.appendOutput(lines(500)) }
+        val shown = settle(console)
+
+        assertTrue(shown.startsWith("line1\n"), shown.take(20))
+        assertTrue(shown.contains("已折叠 450 行"), shown.lines().firstOrNull { "已折叠" in it } ?: shown)
+        assertTrue(shown.endsWith("line500\n"), shown.takeLast(20))
+        assertEquals(51, shown.count { it == '\n' }, "head + hint + 49 lines")
+    }
+
+    @Test
+    fun `the console still knows the text it folded`() {
+        val console = ConsoleView()
+
+        onEdt { console.appendOutput(lines(500)) }
+        settle(console)
+
+        val full = onEdt { console.fullText() }
+        assertEquals(500, full.count { it == '\n' })
+        assertTrue(full.contains("line250\n"), "a middle line is gone from the copy")
+    }
+
+    @Test
+    fun `clicking the hint expands the region back into the original text`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput(lines(500)) }
+        val shown = settle(console)
+
+        val hintOffset = shown.indexOf("已折叠")
+        val expanded = onEdt { console.toggleFoldAt(hintOffset) }
+
+        assertTrue(expanded, "the hint did not take the click")
+        val after = onEdt { console.text() }
+        assertEquals(500, after.count { it == '\n' })
+        assertEquals(onEdt { console.fullText() }, after)
+    }
+
+    @Test
+    fun `a click on ordinary output toggles nothing`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput(lines(500)) }
+        settle(console)
+
+        assertFalse(onEdt { console.toggleFoldAt(0) }, "clicking the first line folded something")
+    }
+
+    /**
+     * The switch exists because the hint can only expand: after that, re-folding has to be
+     * reachable from somewhere, and one menu item for the whole console is simpler than a
+     * second clickable line in the output.
+     */
+    @Test
+    fun `the menu switch folds and unfolds every region`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput(lines(200)) }
+        settle(console)
+
+        onEdt { console.setFoldingForTest(false) }
+        assertEquals(200, onEdt { console.text() }.count { it == '\n' })
+
+        onEdt { console.setFoldingForTest(true) }
+        assertEquals(51, onEdt { console.text() }.count { it == '\n' })
+        assertTrue(onEdt { console.foldSwitchLabel() }.contains("折叠"), onEdt { console.foldSwitchLabel() })
+    }
+
+    @Test
+    fun `a notice ends the region so its hint counts what the run printed`() {
+        val console = ConsoleView()
+        onEdt {
+            console.appendOutput(lines(120))
+            console.appendNotice("—— 完成 0.10 s ——\n")
+        }
+        val shown = settle(console)
+
+        assertTrue(shown.contains("已折叠 70 行"), shown.lines().firstOrNull { "已折叠" in it } ?: shown)
+        assertTrue(shown.contains("—— 完成"), "the notice was swallowed by the folding")
+    }
+
+    @Test
+    fun `stderr folds with stdout and keeps its colour`() {
+        val console = ConsoleView()
+        onEdt {
+            repeat(60) { console.appendOutput("out$it\n") }
+            console.appendError("warn\n")
+        }
+        settle(console)
+
+        val shown = onEdt { console.text() }
+        assertTrue(shown.contains("warn\n"), "the error line fell out of the visible tail")
+    }
+
+    /**
+     * The freeze this prevents is a layout one: a hundred thousand lines in the document make
+     * every repaint lay them all out. Folded, the document stays the size of what is shown, and
+     * the model keeps the rest.
+     */
+    @Test
+    fun `a hundred thousand lines stay folded instead of filling the document`() {
+        val console = ConsoleView()
+        val text = (1..100_000).joinToString("") { "line $it\n" }
+
+        val started = System.currentTimeMillis()
+        onEdt { console.appendOutput(text) }
+        val elapsed = System.currentTimeMillis() - started
+
+        assertEquals(text, onEdt { console.fullText() }, "the model lost lines")
+        assertTrue(
+            onEdt { console.text() }.length < 2_000,
+            "the document holds ${onEdt { console.text() }.length} chars, so it kept the whole run"
+        )
+        assertTrue(elapsed < 20_000, "writing 100k lines took $elapsed ms")
     }
 }

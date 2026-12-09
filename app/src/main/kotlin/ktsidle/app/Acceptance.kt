@@ -699,7 +699,59 @@ object Acceptance {
                 expectOutput("the answer reached the script", console, "stdin-hello ada")
             }
         }
+
+        // 17. 长输出折叠（B3，ADR-0046 §6）
+        //
+        // The claim is not "the console is short" but "the console is short *and* nothing was
+        // thrown away": the hint is checked, a middle line is checked to be absent, and the
+        // same console is then expanded back to the full 200 lines.
+        useScratch("""for (i in 1..200) println("fold-line" + i)""")
+        runAction("acceptance-folding")
+        awaitConsole("folding run")?.let { console ->
+            // The console is shared by every step, so the count has to be this run's own
+            // block: after its header, and before anything later.
+            val block = console.substring(console.lastIndexOf(RUN_HEADER).coerceAtLeast(0))
+            val visible = block.count { it == '\n' }
+            if (visible <= ConsoleBuffer.FOLD_AFTER + 3) {
+                out("acceptance: 200 lines were shown as $visible lines")
+            } else {
+                problem("200 lines were shown as $visible lines, so nothing folded")
+            }
+            if ("fold-line200" in block) {
+                out("acceptance: the end of the output is still visible")
+            } else {
+                problem("the last line of the run is missing from the console")
+            }
+            if ("fold-line100" in block) {
+                problem("a line from the middle is on screen, so the region did not fold")
+            } else {
+                out("acceptance: the middle of the output is folded away")
+            }
+
+            // The newest hint is this run's; earlier steps printed too few lines to fold.
+            val hint = console.lastIndexOf(FOLD_HINT)
+            if (hint < 0) {
+                problem("no fold hint was written")
+            } else if (!onEdt { panel.consolePane().toggleFoldAt(hint) }) {
+                problem("the fold hint did not take a click")
+            } else {
+                val expanded = onEdt { panel.consoleText() }
+                val block = expanded.substring(expanded.lastIndexOf(RUN_HEADER).coerceAtLeast(0))
+                val lines = block.count { it == '\n' }
+                if (lines >= 200) {
+                    out("acceptance: expanding the hint restored $lines lines")
+                } else {
+                    problem("expanding the hint only brought back $lines lines")
+                }
+            }
+        }
     }
+
+    /** The separator `RunBlocks` writes before a run; the fold step measures from it. */
+    private const val RUN_HEADER = "—— 运行"
+
+    /** The folded middle's stand-in, as `ConsoleBuffer` writes it. */
+    private const val FOLD_HINT = "已折叠"
 
     /** Waits until the session reports it can accept work again. */
     private fun awaitState(panel: KtsIdlePanel, timeoutMs: Long): Boolean {

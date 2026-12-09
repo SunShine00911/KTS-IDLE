@@ -4,6 +4,8 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Font
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.InputEvent
@@ -11,8 +13,11 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import javax.swing.BorderFactory
+import javax.swing.JCheckBoxMenuItem
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
 import javax.swing.JTextPane
 import javax.swing.SwingUtilities
@@ -51,17 +56,33 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
     }
 
-    private val outputStyle = style(Color(0x1F1F1F))
-    private val errorStyle = style(Color(0xB3261E))
-    private val diagnosticStyle = style(Color(0xB3261E))
-    private val frameStyle = style(Color(0x6B6B6B))
-    private val frameLibraryStyle = style(Color(0x9A9A9A))
-    private val inputStyle = style(Color(0x1565C0))
-    private val noticeStyle = style(Color(0x6B6B6B))
+    private val styles = ConsoleStyles()
+
     private val scrollPane = JScrollPane(textPane)
 
+    /**
+     * The output regions, their fold state, and the document offsets they occupy
+     * (ADR-0046 §6). The surgery lives in [FoldedRegions]; this class decides what a click
+     * and the menu mean.
+     */
+    private val folded = FoldedRegions(textPane.styledDocument, styles::forLine) { scrollToBottom() }
+
+    private val popup = JPopupMenu()
+
+    /** The context-menu switch; its label says what is folded, its state says whether. */
+    private val foldItem: JCheckBoxMenuItem = JCheckBoxMenuItem(FOLD_LONG).apply {
+        isSelected = true
+        addActionListener { setFolding(!folded.folding) }
+    }
+
     /** One queued append, and how much of it has been written. */
-    private class PendingAppend(val text: String, val style: SimpleAttributeSet, val from: Int)
+    private class PendingAppend(
+        val text: String,
+        val style: SimpleAttributeSet,
+        val from: Int,
+        /** Null for text that is written as it came; otherwise the stream it belongs to. */
+        val stream: ConsoleLineStyle? = null
+    )
 
     /**
      * Appends waiting for the event thread, in arrival order. A large stdout arrives as one
@@ -94,9 +115,22 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         textPane.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (!SwingUtilities.isLeftMouseButton(e)) return
-                clickAt(textPane.viewToModel2D(e.point))
+                val offset = textPane.viewToModel2D(e.point)
+                if (folded.toggleAt(offset)) return
+                clickAt(offset)
             }
+
+            override fun mousePressed(e: MouseEvent) = maybePopup(e)
+
+            override fun mouseReleased(e: MouseEvent) = maybePopup(e)
         })
+
+        // Copy is the one place the folded middle must never go missing, so both verbs are
+        // offered rather than one clever default (ADR-0046 §6).
+        popup.add(menuItem(COPY_ALL) { copyToClipboard(fullText()) })
+        popup.add(menuItem(COPY_VISIBLE) { copyToClipboard(text()) })
+        popup.addSeparator()
+        popup.add(foldItem)
         // A hand cursor is the only cue that a fragment is clickable; without it the
         // underline alone looks like emphasis.
         textPane.addMouseMotionListener(object : MouseAdapter() {
@@ -109,19 +143,19 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         })
     }
 
-    override fun appendOutput(text: String) = append(text, outputStyle)
+    override fun appendOutput(text: String) = append(text, styles.output, ConsoleLineStyle.Output)
 
-    override fun appendError(text: String) = append(text, errorStyle)
+    override fun appendError(text: String) = append(text, styles.error, ConsoleLineStyle.Error)
 
-    override fun appendDiagnostic(text: String) = append(text, diagnosticStyle)
+    override fun appendDiagnostic(text: String) = append(text, styles.diagnostic)
 
     override fun appendDiagnostic(diagnostic: ScriptDiagnostic) {
         DiagnosticText.render(diagnostic).forEach { line -> append(line) }
     }
 
-    override fun appendInput(text: String) = append(text, inputStyle)
+    override fun appendInput(text: String) = append(text, styles.input)
 
-    override fun appendNotice(text: String) = append(text, noticeStyle)
+    override fun appendNotice(text: String) = append(text, styles.notice)
 
     /** Puts the REPL input line at the foot of the console. */
     fun attachInput(input: java.awt.Component) {
@@ -163,7 +197,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     internal fun jumpTargetAt(offset: Int): JumpTarget? {
         val document = textPane.styledDocument
         if (offset < 0 || offset >= document.length) return null
-        return document.getCharacterElement(offset).attributes.getAttribute(JUMP) as? JumpTarget
+        return document.getCharacterElement(offset).attributes.getAttribute(ConsoleStyles.JUMP) as? JumpTarget
     }
 
     /** Test seam for the click handler: same path a real mouse click takes. */
@@ -176,11 +210,46 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         inputLineAt(offset)?.let(listener)
     }
 
+    // ---- context menu (ADR-0046 §6) ------------------------------------------
+
+    private fun menuItem(label: String, body: () -> Unit) = JMenuItem(label).apply {
+        addActionListener { body() }
+    }
+
+    private fun maybePopup(event: MouseEvent) {
+        if (!event.isPopupTrigger) return
+        popup.show(textPane, event.x, event.y)
+    }
+
+    private fun copyToClipboard(text: String) {
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+    }
+
+    /**
+     * Turns folding on or off for the whole console, not one region: a reader who wants the
+     * long output folded once wants it folded everywhere, and a region expanded by hand keeps
+     * its own state until this moves.
+     */
+    private fun setFolding(enabled: Boolean) = runOnEdt {
+        foldItem.isSelected = enabled
+        folded.setFolding(enabled)
+    }
+
+    /** Test seam: the menu item the user would click. */
+    internal fun setFoldingForTest(enabled: Boolean) = setFolding(enabled)
+
+    /** Test seam: the label of the fold switch, so a UI change cannot silently mislabel it. */
+    internal fun foldSwitchLabel(): String = foldItem.text
+
+    /** Test seam: expand the fold whose hint contains [offset], exactly as a click would. */
+    internal fun toggleFoldAt(offset: Int): Boolean = folded.toggleAt(offset)
+
     override fun clear() = runOnEdt {
         // A queued chunk would otherwise repaint the console the user just cleared.
         pendingAppends.clear()
         draining = false
         textPane.document.remove(0, textPane.document.length)
+        folded.clear()
     }
 
     /**
@@ -199,17 +268,30 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
                 .map { it.range.first }
                 .toList()
             if (starts.size <= keep) return@runOnEdt
-            document.remove(0, starts[starts.size - keep])
+            val cut = starts[starts.size - keep]
+            document.remove(0, cut)
+            // Folded regions move with their text; the ones that were cut are gone with it.
+            folded.cutPrefix(cut)
         }
     }
 
-    /** Snapshot of everything shown so far. */
+    /** Snapshot of what is on screen: the console's own text, hints included. */
     fun text(): String = textPane.document.getText(0, textPane.document.length)
 
-    private fun append(text: String, style: SimpleAttributeSet) {
+    /** Everything, with each folded middle spliced back in — what copy and save hand over. */
+    fun fullText(): String = folded.fullText(text())
+
+    /**
+     * Appends one chunk, in order with everything else queued.
+     *
+     * [stream] marks text that belongs to a run's output: it is written line by line so it can
+     * be folded while the run is still printing (ADR-0046 §6). Notices, echoes and diagnostics
+     * keep the plain path and also close the current output region.
+     */
+    private fun append(text: String, style: SimpleAttributeSet, stream: ConsoleLineStyle? = null) {
         if (text.isEmpty()) return
         runOnEdt {
-            pendingAppends.addLast(PendingAppend(text, style, 0))
+            pendingAppends.addLast(PendingAppend(text, style, 0, stream))
             if (!draining) {
                 draining = true
                 appendNextChunk()
@@ -231,6 +313,13 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
             draining = false
             return
         }
+        if (head.stream != null) {
+            folded.append(head.text.substring(head.from), head.stream)
+            textPane.caretPosition = textPane.document.length
+            appendNextChunk()
+            return
+        }
+        folded.close()
         val document: StyledDocument = textPane.styledDocument
         var end = minOf(head.text.length, head.from + CHUNK_CHARS)
         // Never split a surrogate pair: half a character renders as a replacement box.
@@ -240,13 +329,12 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         document.insertString(document.length, head.text.substring(head.from, end), head.style)
         textPane.caretPosition = document.length
         if (end < head.text.length) {
-            pendingAppends.addFirst(PendingAppend(head.text, head.style, end))
+            pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
             // One piece per turn: this is the yield that lets the window repaint, scroll and
             // notice Stop while a huge run is still being written.
             SwingUtilities.invokeLater { appendNextChunk() }
         } else {
-            // Nothing left of this one; the next queued append starts now. A queued item that
-            // is itself large schedules its own yield, so this cannot become one long insert.
+            // Nothing left of this one; the next queued append starts now.
             appendNextChunk()
         }
     }
@@ -256,30 +344,11 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         runOnEdt {
             val document: StyledDocument = textPane.styledDocument
             line.segments.forEach { segment ->
-                document.insertString(document.length, segment.text, attributesFor(line, segment))
+                document.insertString(document.length, segment.text, styles.forSegment(line, segment))
             }
-            document.insertString(document.length, "\n", baseStyle(line))
+            document.insertString(document.length, "\n", styles.base(line))
             textPane.caretPosition = document.length
         }
-    }
-
-    private fun attributesFor(line: DiagnosticLine, segment: Segment): AttributeSet {
-        val attributes = SimpleAttributeSet(baseStyle(line))
-        val target = segment.target ?: return attributes
-        StyleConstants.setForeground(attributes, LINK)
-        StyleConstants.setUnderline(attributes, true)
-        attributes.addAttribute(JUMP, target)
-        return attributes
-    }
-
-    private fun baseStyle(line: DiagnosticLine): SimpleAttributeSet = when {
-        line.isLibrary -> frameLibraryStyle
-        line.isFrame -> frameStyle
-        else -> diagnosticStyle
-    }
-
-    private fun style(color: Color) = SimpleAttributeSet().apply {
-        StyleConstants.setForeground(this, color)
     }
 
     /** Point size the console is drawn at; the test seam for "did the console follow". */
@@ -333,9 +402,8 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
          */
         const val CHUNK_CHARS = 32 * 1024
 
-        val LINK = Color(0x1565C0)
-
-        /** Attribute key identifying a clickable fragment; invisible, never rendered. */
-        val JUMP = Any()
+        const val COPY_ALL = "复制全部（含折叠内容）"
+        const val COPY_VISIBLE = "复制可见部分"
+        const val FOLD_LONG = "折叠长输出"
     }
 }

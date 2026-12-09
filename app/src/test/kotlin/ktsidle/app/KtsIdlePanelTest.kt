@@ -649,8 +649,12 @@ class KtsIdlePanelTest {
         assertEquals("就绪", panel.statusText())
     }
 
-    private fun onEdt(block: () -> Unit) {
-        if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeAndWait(block)
+    private fun <T> onEdt(block: () -> T): T {
+        if (SwingUtilities.isEventDispatchThread()) return block()
+        var outcome: T? = null
+        SwingUtilities.invokeAndWait { outcome = block() }
+        @Suppress("UNCHECKED_CAST")
+        return outcome as T
     }
 
     // ---- ticket 03: multiline shell -----------------------------------------
@@ -2361,6 +2365,45 @@ class KtsIdlePanelTest {
         } finally {
             worker.shutdownNow()
         }
+    }
+
+    // ---- ADR-0046 §6: a long run folds, and the console keeps the text ------
+
+    @Test
+    fun `a run that prints 500 lines shows a folded view of it`() {
+        val fake = session(stdout = (1..500).joinToString("") { "line$it\n" })
+        val panel = KtsIdlePanel(fake, direct)
+        withFile(panel)
+
+        onEdt { panel.runCurrentScript() }
+        drainEdt()
+
+        val shown = panel.consoleText()
+        // Head + hint + 49 lines, plus the run header and the completion line.
+        assertEquals(ConsoleBuffer.FOLD_AFTER + 3, shown.count { it == '\n' }, shown)
+        assertTrue(shown.contains("line1\n"), "the first line is the one worth keeping above the fold")
+        assertTrue(shown.contains("line500\n"), "the end of the output has to stay visible")
+        assertFalse(shown.contains("line250\n"), "a middle line is on screen: not folded")
+        assertTrue(shown.contains("已折叠 450 行"), shown.lines().firstOrNull { "已折叠" in it } ?: shown)
+    }
+
+    @Test
+    fun `expanding the hint brings every line back`() {
+        val fake = session(stdout = (1..500).joinToString("") { "line$it\n" })
+        val panel = KtsIdlePanel(fake, direct)
+        withFile(panel)
+        onEdt { panel.runCurrentScript() }
+        drainEdt()
+
+        val console = panel.consolePane()
+        val hint = onEdt { console.text() }.indexOf("已折叠")
+        assertTrue(hint > 0, "no hint to click")
+        assertTrue(onEdt { console.toggleFoldAt(hint) }, "the hint did not take the click")
+
+        val expanded = onEdt { console.text() }
+        assertEquals(502, expanded.count { it == '\n' }, "500 lines plus the two separators")
+        assertTrue(expanded.contains("line250\n"))
+        assertEquals(onEdt { console.fullText() }, expanded, "an expanded view is the original text")
     }
 }
 

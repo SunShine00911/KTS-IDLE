@@ -1,0 +1,123 @@
+package ktsidle.app
+
+/**
+ * How one console line is drawn. The vocabulary lives here, next to the model, so the model
+ * can be tested without a text pane; [ConsoleView] maps each value to a colour (ADR-0046 §6).
+ */
+enum class ConsoleLineStyle {
+    Output,
+    Error,
+
+    /** The one line that stands in for the folded middle. */
+    Hint
+}
+
+/** One rendered line, newline included — a console model is a sequence of lines, not a blob. */
+data class ConsoleLine(val text: String, val style: ConsoleLineStyle)
+
+/**
+ * The model of one contiguous run of output, and the rule that decides how much of it is shown
+ * (ADR-0046 §6).
+ *
+ * `for (i in 1..100000) println(i)` produces a hundred thousand lines. The model keeps all of
+ * them — folding is a display decision, and a fold that threw the middle away could never be
+ * expanded back into the text the script actually wrote. What is *shown* is the first line, a
+ * hint, and the newest [FOLD_AFTER] − 1 lines.
+ *
+ * ## Why the head is one line and not half
+ *
+ * IDLE's `squeezer` keeps the first and last halves. Reading a long output means reading its
+ * **end** — compile logs, the tail of a loop — and the head is worth exactly one line: what
+ * did it start with. This is a deliberate departure from IDLE and is recorded as one.
+ *
+ * The threshold counts lines, not bytes: 8 MB per stream stays as the last resort in the
+ * execution core (ADR-0042), and the two never compete — one is typography, the other is the
+ * ceiling.
+ */
+class ConsoleBuffer(
+    private val foldAfter: Int = FOLD_AFTER,
+    private val headLines: Int = HEAD_LINES
+) {
+
+    init {
+        require(headLines >= 1) { "至少要保留首行，实际 $headLines" }
+        require(foldAfter > headLines + 1) { "阈值 $foldAfter 行容不下首行与尾部" }
+    }
+
+    private val lines = ArrayList<ConsoleLine>()
+
+    /** Set once the user asks to see everything; folding does not come back on its own. */
+    private var expanded = false
+
+    val size: Int get() = lines.size
+
+    val isEmpty: Boolean get() = lines.isEmpty()
+
+    /** True when this region is long enough to fold and the user has not expanded it. */
+    val folded: Boolean get() = !expanded && lines.size > foldAfter
+
+    /** Lines the hint stands in for; zero unless [folded]. */
+    val hiddenCount: Int get() = if (folded) lines.size - headLines - tailCount else 0
+
+    /** How many lines stay above the hint; the view needs it to find the hint in the document. */
+    val headLineCount: Int get() = headLines
+
+    /** How many of the newest lines stay visible under the hint. */
+    val tailCount: Int get() = foldAfter - headLines
+
+    fun add(line: ConsoleLine) {
+        lines += line
+    }
+
+    fun add(text: String, style: ConsoleLineStyle) = add(ConsoleLine(text, style))
+
+    /**
+     * What the console shows: the head, the hint, then the newest [tailCount] lines.
+     *
+     * Always a snapshot: the view diffs the previous answer against the next one, and handing
+     * out the live list would make every comparison "unchanged" because both sides are the
+     * same object.
+     */
+    fun visible(): List<ConsoleLine> {
+        if (!folded) return ArrayList(lines)
+        return buildList {
+            addAll(lines.subList(0, headLines))
+            add(ConsoleLine(hintText(hiddenCount), ConsoleLineStyle.Hint))
+            addAll(lines.subList(lines.size - tailCount, lines.size))
+        }
+    }
+
+    /** Everything, in the order the script wrote it — what copy and save must hand over. */
+    fun fullText(): String = lines.joinToString("") { it.text }
+
+    /** Only what is on screen right now, hint included. */
+    fun visibleText(): String = visible().joinToString("") { it.text }
+
+    /** The lines the hint hides. Empty unless [folded]. */
+    fun hiddenText(): String =
+        if (!folded) "" else lines.subList(headLines, lines.size - tailCount).joinToString("") { it.text }
+
+    /** @return true when this call changed the fold state. */
+    fun expand(): Boolean {
+        if (!folded) return false
+        expanded = true
+        return true
+    }
+
+    /** @return true when this call changed the fold state. */
+    fun collapse(): Boolean {
+        if (!expanded) return false
+        expanded = false
+        return true
+    }
+
+    internal companion object {
+        /** IDLE's `[PyShell] auto-squeeze-min-lines`. */
+        const val FOLD_AFTER = 50
+
+        /** One line of head, so a reader can tell what the output started with. */
+        const val HEAD_LINES = 1
+
+        fun hintText(hidden: Int): String = "…… 已折叠 $hidden 行，点击展开 ……\n"
+    }
+}

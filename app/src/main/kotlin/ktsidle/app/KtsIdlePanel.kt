@@ -1199,6 +1199,9 @@ class KtsIdlePanel(
     /** Test seams: the shell input and the console, so UI wiring can be asserted. */
     internal fun replInputArea(): ReplInput = replInput
 
+    /** Test seam: the console pane, so folding can be driven the way a reader drives it. */
+    internal fun consolePane(): ConsoleView = console
+
     internal fun consoleView(): ConsoleView = console
 
     internal fun editorView(): ScriptEditor = currentTab().editor

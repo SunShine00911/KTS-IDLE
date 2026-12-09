@@ -49,8 +49,12 @@ complexity:
     # of scenarios, and splitting one class into three would only scatter the setup.
     excludes: ['**/KtsIdlePanel.kt', '**/ScriptEditor.kt', '**/SessionContract.kt', '**/src/test/**']
 
+  # `Acceptance` is the scenario harness that proves the shipped zip works: one block per
+  # user-visible step, in order. Its size is the number of steps, and the file is read top to
+  # bottom as the scenario runs. Splitting it would scatter one sequence across files, which
+  # is why the same file is already excluded from `LongMethod` and `CyclomaticComplexMethod`.
   LargeClass:
-    excludes: ['**/KtsIdlePanel.kt', '**/KtsIdlePanelTest.kt']
+    excludes: ['**/KtsIdlePanel.kt', '**/KtsIdlePanelTest.kt', '**/Acceptance.kt']
 
   # A hand-written lexer is a state machine: `tokenize` and `scanNumber` branch on one
   # character at a time and carry an index plus a mode. Cutting them into smaller functions
