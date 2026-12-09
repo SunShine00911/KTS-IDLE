@@ -402,6 +402,45 @@ class KtsIdlePanel(
 
     internal var displayHelp: (String) -> Unit = { html -> showHelpWindow(this, html) }
 
+    /** Ticket 03: Shift+F1 looks up the word under the caret (IDLE's context help). */
+    val contextHelpAction: Action = action(
+        "查阅当前词",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F1, KeyEvent.SHIFT_DOWN_MASK)
+    ) { contextHelp() }
+
+    /**
+     * The selection wins when there is one — the user already said which text they mean — and
+     * otherwise the word under the caret. No word is a status line, not a dialog: nothing went
+     * wrong, the caret is just sitting somewhere uninteresting.
+     */
+    fun contextHelp() {
+        val tab = currentTab()
+        val selection = tab.editor.selectedText().takeIf { it.isNotBlank() && '\n' !in it }
+        val word = selection ?: Words.at(tab.editor.text(), tab.editor.caretOffset())
+        if (word == null) {
+            statusLabel.text = "光标下没有可查的词"
+            return
+        }
+        openInBrowser(ContextHelp.uri(word), "已在浏览器搜索 $word（kotlinlang.org）")
+    }
+
+    /**
+     * S8's rule applies here too: a menu item that silently does nothing reads as a broken
+     * build, so a missing browser prints the address for the user to copy.
+     */
+    internal fun openInBrowser(uri: java.net.URI, success: String) {
+        try {
+            openBrowser(uri)
+            statusLabel.text = success
+        } catch (failure: Exception) {
+            // A modal dialog for "I could not open a browser" is worse than the address itself:
+            // the address is what the user needs, and the console is where addresses live.
+            console.appendNotice(
+                "无法打开浏览器，请手动访问 $uri（${failure.message ?: failure::class.simpleName}）"
+            )
+        }
+    }
+
     /** Help → 关于 (ADR-0036): which version and which Kotlin line this copy is. */
     internal fun openAbout() = displayAbout()
 
@@ -1530,6 +1569,7 @@ class KtsIdlePanel(
             add(item(action("使用说明", null) { openHelp() }))
             add(item(action("快捷键…", KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0)) { openShortcuts() }))
             add(item(action("Kotlin 文档", null) { openKotlinDocs() }))
+            add(item(contextHelpAction))
             addSeparator()
             add(item(action("关于 KTS IDLE", null) { openAbout() }))
         }

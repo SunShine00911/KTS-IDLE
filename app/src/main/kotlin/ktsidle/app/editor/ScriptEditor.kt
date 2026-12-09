@@ -315,6 +315,15 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
 
     fun caretOffset(): Int = textPane.caretPosition
 
+    /**
+     * Test seam: puts the caret at [offset] without selecting anything. [reveal] always selects
+     * to the end of the line, which is right for "jump here" and wrong for asking what the
+     * caret is on.
+     */
+    internal fun placeCaret(offset: Int) {
+        textPane.caretPosition = offset.coerceIn(0, textPane.document.length)
+    }
+
     /** Reveals 1-based [line] and reports whether it exists; the find bar relies on both. */
     fun goToLine(line: Int, column: Int? = null): Boolean {
         if (line < 1 || line > lineCount()) return false

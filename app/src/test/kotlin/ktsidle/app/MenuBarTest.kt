@@ -131,6 +131,21 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 03: Shift+F1 is IDLE's context help; the label says 查阅, not 文档. */
+    @Test
+    fun `help offers a lookup for the word under the caret`() {
+        val help = menus(panel().menuBar).first { it.text == "帮助" }
+        val entry = items(help).firstOrNull { it.text == "查阅当前词" }
+
+        assertNotNull(entry, "the Help menu has no lookup entry: ${items(help).map { it.text }}")
+        assertEquals(
+            keyText(
+                KeyStroke.getKeyStroke(KeyEvent.VK_F1, java.awt.event.InputEvent.SHIFT_DOWN_MASK)
+            ),
+            keyText(entry!!.accelerator!!)
+        )
+    }
+
     /** Ticket 41: the manual is inside the window, and About answers "which version". */
     @Test
     fun `help offers an offline manual and an about box`() {

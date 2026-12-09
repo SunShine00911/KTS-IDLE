@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## 现象
 
@@ -38,3 +38,15 @@ IDLE 里这是 `Shift+F1`：对着词按一下，pydoc 直接给出该对象的�
 - 不做离线文档索引（几十 MB 的 API 文档打进包，与「解压即用、包要小」冲突）。
 - 不做「按符号查定义位置」（需要编译器分析，与补全同一类成本，见台账延后项）。
 - 不查运行时对象（没有 REPL 里的对象可反射；Shell 里的值另说，不在本工单）。
+
+## Comments
+
+交付（2026-12-09）。`ContextHelp.uri(word)` 是纯函数，面板只负责取词与处理浏览器缺失；取词复用 A1 的 `Words`，因此「搜索框预填的词」与「Shift+F1 查的词」是同一个。
+
+一处与工单原文不同的实现判断，写在这里以免下次重新查：
+
+- **没有可用的站内搜索 URL**。实测 `kotlinlang.org/docs/search.html?q=…` 返回 404，站点搜索框是纯客户端 JavaScript，没有可拼的地址。按工单「不接受就退回」的要求，改成了**站内限定搜索** `bing.com/search?q=site:kotlinlang.org+<词>`（DuckDuckGo 在本地网络不可达，实测 000）。菜单文案因此写「查阅当前词」而不是「API 文档」——打开的是搜索结果页，不是定义页。
+- **无词不弹窗**：状态栏一句话即可，弹窗会把「光标停在了空白处」升级成一次打断。
+- **无浏览器写控制台**，不是弹模态框：用户需要的是那个地址，而地址本来就该在控制台里。
+
+测试：`ContextHelpTest` 3 条（站点限定、带点名字、非 ASCII 编码）、`KtsIdlePanelTest` 4 条（取词、空白、纯数字、无浏览器）、`MenuBarTest` 1 条。另给 `ScriptEditor` 加了 `placeCaret` 测试接缝：`reveal` 总是选到行尾，没法用它测「光标停在词上」。

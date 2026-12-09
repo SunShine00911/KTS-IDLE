@@ -1984,4 +1984,64 @@ class KtsIdlePanelTest {
         assertEquals("one\ntwo", panel.scriptText())
         assertTrue(panel.positionText().startsWith("Ln 2"), panel.positionText())
     }
+
+    // ---- ticket 03: context help ---------------------------------------------
+
+    @Test
+    fun `shift-f1 looks up the word under the caret`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val greeting = 1")
+        panel.editorView().placeCaret(8)
+        var opened: java.net.URI? = null
+        panel.openBrowser = { opened = it }
+
+        panel.contextHelp()
+
+        assertTrue(opened != null, "nothing was opened")
+        assertTrue("greeting" in opened.toString(), opened.toString())
+        assertTrue("greeting" in panel.statusText(), panel.statusText())
+    }
+
+    @Test
+    fun `shift-f1 on whitespace says so instead of opening anything`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val a = 1")
+        // Column 8 sits on a space with a non-word character on both sides; the caret adjacent
+        // to an identifier still counts as being on it (that is the point of the anchor rule).
+        panel.editorView().placeCaret(7)
+        var opened = false
+        panel.openBrowser = { opened = true }
+
+        panel.contextHelp()
+
+        assertEquals(false, opened)
+        assertTrue("没有可查的词" in panel.statusText(), panel.statusText())
+    }
+
+    @Test
+    fun `a bare number is not looked up`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val a = 42")
+        panel.editorView().placeCaret(9)
+        var opened = false
+        panel.openBrowser = { opened = true }
+
+        panel.contextHelp()
+
+        assertEquals(false, opened)
+    }
+
+    @Test
+    fun `a missing browser prints the address instead of failing silently`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val greeting = 1")
+        panel.editorView().placeCaret(8)
+        panel.openBrowser = { throw UnsupportedOperationException("没有浏览器") }
+
+        panel.contextHelp()
+        drainEdt()
+
+        assertTrue("无法打开浏览器" in panel.consoleText(), panel.consoleText())
+        assertTrue("kotlinlang.org" in panel.consoleText(), panel.consoleText())
+    }
 }

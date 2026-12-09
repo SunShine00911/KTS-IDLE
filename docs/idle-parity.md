@@ -102,7 +102,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | About IDLE | `help_about.py` | 关于（多显示 Kotlin 运行时版本） | 对齐 |
 | IDLE Doc（离线 HTML） | `help.html` + `help.py` | 使用说明（离线 HTML，快捷键表从菜单生成） | 对齐 |
 | Python Docs | `pyshell.python_docs` | Kotlin 文档 | 对齐 |
-| 上下文帮助（Shift+F1，对选中词查 pydoc） | `pyshell.python_context_help` | 无 | 补（小）：取光标下词 → 打开 kotlinlang 搜索页；无浏览器时给地址 |
+| 上下文帮助（Shift+F1，对选中词查 pydoc） | `pyshell.python_context_help` | 无 | 对齐（A3 绿，2026-12-09）：取光标下词（或选区）→ 站内限定搜索；无浏览器时地址写控制台。kotlinlang 没有可拼的站内搜索页（实测 404），见工单 Comments（`ContextHelpTest` 3 + `KtsIdlePanelTest` 4 + `MenuBarTest` 1） |
 | 自定义帮助源（`[HelpFiles]` 列表） | `config-main.def` | 无 | 延后：跟设置对话框一起 |
 
 ## 2. 非菜单能力
@@ -131,7 +131,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 
 | 事件 | IDLE 的默认键与作用 | 我们 | 判定 |
 | --- | --- | --- | --- |
-| `python-context-help` | Shift+F1 查光标下的词 | 无 | 补（A3） |
+| `python-context-help` | Shift+F1 查光标下的词 | Shift+F1 查阅当前词 | 对齐（A3） |
 | `smart-backspace` | BackSpace 按缩进档退 | 齐（ADR-0040） | 对齐 |
 | `smart-indent` | Tab 缩进到档位 | 齐（`TabStops`） | 对齐 |
 | `newline-and-indent` | Return 换行 + 缩进 | 齐 | 对齐 |
