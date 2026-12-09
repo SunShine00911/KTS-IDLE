@@ -51,3 +51,4 @@
 - [0043 字号是应用级设置：一个正文字号，所有文本面跟着变](./0043-one-font-size-for-the-whole-window.md)
 - [0044 范围由 IDLE 源码决定：一张台账 + 一个可重跑的枚举](./0044-idle-source-is-the-scope-oracle.md)
 - [0045 缩进宽度默认 4，可配置为 2/4/8](./0045-indent-width-is-configurable.md)
+- [0046 执行协议 v6：输出成块、stdin 显式握手、折叠在显示层](./0046-protocol-v6-streaming-and-stdin.md)
