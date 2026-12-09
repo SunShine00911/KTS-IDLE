@@ -2055,4 +2055,27 @@ class KtsIdlePanelTest {
 
         assertEquals("", panel.scriptText())
     }
+
+    // ---- ticket 02: the block-context strip ----------------------------------
+
+    @Test
+    fun `the context strip is on before anyone asks`() {
+        assertTrue(KtsIdlePanel(session(), direct).codeContextVisible())
+    }
+
+    @Test
+    fun `turning the context strip off applies to every tab and survives a restart`() {
+        val store = MemorySettings()
+        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        val file = File(dir, "first.kts").apply { writeText("val a = 1") }
+        onEdt { panel.loadScript(file) }
+        panel.newScript()
+
+        panel.setCodeContext(false)
+
+        assertFalse(panel.codeContextVisible())
+        panel.selectTab(0)
+        assertFalse(panel.codeContextVisible(), "the background tab kept its strip")
+        assertFalse(KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store)).codeContextVisible())
+    }
 }

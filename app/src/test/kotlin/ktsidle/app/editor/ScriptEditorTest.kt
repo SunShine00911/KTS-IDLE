@@ -17,6 +17,13 @@ class ScriptEditorTest {
         if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeAndWait(block)
     }
 
+    private fun <T> onEdtGet(block: () -> T): T {
+        var result: T? = null
+        onEdt { result = block() }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+
     @Test
     fun `colouring never enters the undo history`() {
         val editor = ScriptEditor()
@@ -564,5 +571,41 @@ class ScriptEditorTest {
 
         assertEquals("variable pri", editor.text())
         assertTrue(!editor.canUndo(), "a no-op must not add an undo step")
+    }
+
+    // ---- ticket 02: the block-context strip ----------------------------------
+
+    @Test
+    fun `the strip lists the enclosing blocks of the caret line`() {
+        val editor = ScriptEditor()
+
+        onEdt { editor.setText("fun a() {\n    if (b) {\n        x()\n    }\n}") }
+        onEdt { editor.placeCaret(editor.text().indexOf("x()")) }
+
+        val shown = onEdtGet { editor.codeContextText() }
+        assertEquals("fun a()\n if (b)", shown)
+    }
+
+    @Test
+    fun `the strip disappears on a top-level line`() {
+        val editor = ScriptEditor()
+
+        onEdt { editor.setText("val a = 1\nval b = 2") }
+        onEdt { editor.placeCaret(0) }
+
+        assertEquals("", onEdtGet { editor.codeContextText() })
+    }
+
+    @Test
+    fun `turning the strip off hides it and keeps it off as the caret moves`() {
+        val editor = ScriptEditor()
+
+        onEdt { editor.setText("fun a() {\n    x()\n}") }
+        onEdt { editor.placeCaret(editor.text().indexOf("x()")) }
+        onEdt { editor.setCodeContextVisible(false) }
+        onEdt { editor.placeCaret(editor.text().indexOf("a()")) }
+
+        assertEquals("", onEdtGet { editor.codeContextText() })
+        assertEquals(false, onEdtGet { editor.codeContextVisible() })
     }
 }

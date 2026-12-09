@@ -169,6 +169,16 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 02: code context is a view switch, next to the line numbers. */
+    @Test
+    fun `view carries the code context switch, on by default`() {
+        val view = menus(panel().menuBar).first { it.text == "视图" }
+        val entry = items(view).firstOrNull { it.text == "显示代码上下文" }
+
+        assertNotNull(entry, "the View menu has no code-context switch: ${items(view).map { it.text }}")
+        assertTrue((entry as JCheckBoxMenuItem).isSelected, "code context ships off, which nobody asked for")
+    }
+
     /** Ticket 05: Alt+2 is IDLE's zoom height, and it must not collide with the tab keys. */
     @Test
     fun `view offers zoom height on alt 2`() {

@@ -16,6 +16,7 @@ import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
+import javax.swing.JTextArea
 import javax.swing.JTextPane
 import javax.swing.KeyStroke
 import javax.swing.Timer
@@ -65,6 +66,21 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
 
     private val scrollPane = JScrollPane(textPane)
     private val gutter = LineNumberGutter(textPane)
+    /**
+     * Ticket 02: the enclosing block headers, pinned above the text. Read-only and never focused:
+     * it is a hint, not a place to type.
+     */
+    private val contextStrip = JTextArea().apply {
+        isEditable = false
+        isFocusable = false
+        lineWrap = false
+        isOpaque = true
+        background = java.awt.Color(0xF4F4F4)
+        foreground = java.awt.Color(0x6B6B6B)
+        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
+        border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
+        isVisible = false
+    }
     private val highlighter = KotlinHighlighter()
     private val undoManager = UndoManager()
     private val undoListener = UndoableEditListener { recordEdit(it.edit) }
@@ -136,6 +152,41 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     /** Test seam: whether the column is currently drawn. */
     internal fun lineNumbersVisible(): Boolean = lineNumbersVisible
 
+    private var codeContextVisible = true
+
+    /** Shows or hides the block-context strip (ticket 02). Width-independent by design. */
+    fun setCodeContextVisible(visible: Boolean) {
+        codeContextVisible = visible
+        refreshCodeContext()
+    }
+
+    internal fun codeContextVisible(): Boolean = codeContextVisible
+
+    /** Test seam: what the strip currently says, one header per line. */
+    internal fun codeContextText(): String = if (contextStrip.isVisible) contextStrip.text else ""
+
+    /**
+     * Recomputes the strip from the caret's line. One space per level (the outermost block sits
+     * flush left) rather than a real indent: the strip is a hint about nesting, and reproducing
+     * a four-space indent four levels deep would push the header text off a narrow editor.
+     */
+    private fun refreshCodeContext() {
+        if (!codeContextVisible) {
+            contextStrip.isVisible = false
+            return
+        }
+        val headers = CodeContext.headers(textPane.text, lineOf(textPane.caretPosition))
+        if (headers.isEmpty()) {
+            contextStrip.isVisible = false
+            return
+        }
+        contextStrip.text = headers.joinToString("\n") { " ".repeat((it.depth - 1).coerceIn(0, 8)) + it.text }
+        contextStrip.preferredSize = Dimension(0, contextStrip.getFontMetrics(contextStrip.font).height * headers.size + 6)
+        contextStrip.isVisible = true
+        contextStrip.revalidate()
+        revalidate()
+    }
+
     /**
      * Declared up here rather than next to [installContextMenu]: Kotlin runs property
      * initialisers and `init` blocks in source order, so a field declared after the `init`
@@ -147,7 +198,9 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         highlightTimer.isRepeats = false
         scrollPane.setRowHeaderView(gutter)
         scrollPane.verticalScrollBar.unitIncrement = 18
+        add(contextStrip, BorderLayout.NORTH)
         add(scrollPane, BorderLayout.CENTER)
+        refreshCodeContext()
 
         textPane.document.addUndoableEditListener(undoListener)
         textPane.document.addDocumentListener(object : DocumentListener {
@@ -160,6 +213,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         textPane.addCaretListener {
             onCaretMoved(caretLine(), caretColumn())
             updateBracketMatch()
+            refreshCodeContext()
         }
         installContextMenu()
         installZoom()
@@ -630,6 +684,8 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     private fun applyFontSize(size: Int) {
         textPane.font = Font(Font.MONOSPACED, Font.PLAIN, size)
         gutter.followFont(textPane.font)
+        contextStrip.font = Font(Font.MONOSPACED, Font.PLAIN, (size - 1).coerceAtLeast(1))
+        refreshCodeContext()
         textPane.revalidate()
         textPane.repaint()
     }
@@ -714,6 +770,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     )
 
     private fun onTextEdited() {
+        refreshCodeContext()
         clearTemporaryMark()
         onModified()
         highlightTimer.restart()

@@ -90,7 +90,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Configure IDLE → Highlighting（4 套主题 + 自定义） | `config-highlight.def` | 一套硬编码 | 延后：主题要重写整套 `KotlinSyntax` 的取色路径，收益偏观感，排在下个版本节点 |
 | Configure IDLE → Keys（4 套键位集） | `config-keys.def` | 硬编码 | 延后：同上；ADR-0043 之后字号已能落盘，键位是最后一块 |
 | Configure IDLE → Extensions / Help sources | `config-extensions.def`、`[HelpFiles]` | 无 | 延后：绑在扩展机制上的，先有扩展机制才有意义 |
-| Show Code Context | `codecontext.py` + `sidebar.py`：顶部一条显示外层块首行，最多 15 行 | 无 | 补（中）：`.kts` 用花括号栈算上下文，比 IDLE 的缩进/关键字启发式更准 |
+| Show Code Context | `codecontext.py` + `sidebar.py`：顶部一条显示外层块首行，最多 15 行 | 无 | 对齐（A2 绿，2026-12-09）：花括号栈算外层链，编辑器顶部一条只读栏，超 15 层折叠最外层；形态是顶部条而非 IDLE 的左侧栏（`CodeContextTest` 10 + `ScriptEditorTest` 3） |
 | Show Line Numbers（开关） | `editor.toggle_line_numbers_event` | 常开，无开关 | 对齐（A4 绿，2026-12-09）：视图菜单勾选、落盘、作用于所有标签（`EditorPreferencesTest` 5 + `MenuBarTest` 3 + `KtsIdlePanelTest` 3） |
 | Zoom Height（Alt+2） | `zoomheight.py` | 无 | 对齐（A5 绿，2026-12-09）：只改高度与 y，宽度不动；回来时的矩形只存内存（`ZoomHeightTest` 4 + `KtsIdlePanelTest` 1 + `MenuBarTest` 1） |
 
@@ -162,7 +162,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `squeezer.py` | 长输出折叠 | 无（8 MB 截断） | 补（0.2） |
 | `statusbar.py` | Ln/Col | 齐 | 对齐 |
 | `outwin.py` | 独立输出窗口（IDLE 的遗留物，菜单里已无入口） | 无 | 不做：IDLE 自己废弃的东西 |
-| `codecontext.py`、`sidebar.py` | 代码上下文条 | 无 | 补（A2） |
+| `codecontext.py`、`sidebar.py` | 代码上下文条 | `CodeContext` + 编辑器顶部条 | 对齐（A2） |
 | `autocomplete.py`、`autocomplete_w.py` | 补全候选与弹窗 | 无 | 延后 |
 | `calltip.py`、`calltip_w.py` | 调用提示 | 无 | 延后 |
 | `autoexpand.py` | Expand Word | `WordExpander` | 对齐 |

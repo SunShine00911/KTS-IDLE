@@ -48,6 +48,16 @@ class EditorPreferencesTest {
     }
 
     @Test
+    fun `code context is on by default and can be turned off`() {
+        assertTrue(preferences.codeContext)
+
+        preferences.codeContext = false
+
+        assertFalse(preferences.codeContext)
+        assertFalse(EditorPreferences(store).codeContext)
+    }
+
+    @Test
     fun `an empty update is not an error`() {
         assertTrue(store.get("view/line-numbers") == null)
         assertEquals(true, preferences.lineNumbers)

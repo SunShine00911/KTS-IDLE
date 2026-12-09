@@ -283,7 +283,10 @@ class KtsIdlePanel(
 
     private fun addTab(): EditorTab {
         val tab = EditorTab(
-            ScriptEditor(textSize).apply { setLineNumbersVisible(editorPreferences.lineNumbers) }
+            ScriptEditor(textSize).apply {
+                setLineNumbersVisible(editorPreferences.lineNumbers)
+                setCodeContextVisible(editorPreferences.codeContext)
+            }
         )
         tab.editor.onModified = { tabEdited(tab) }
         // Both callbacks read the *current* tab at fire time rather than capturing this one:
@@ -1489,6 +1492,27 @@ class KtsIdlePanel(
     /** Test seam: the column state of the tab in front. */
     internal fun lineNumbersVisible(): Boolean = currentTab().editor.lineNumbersVisible()
 
+    /**
+     * Ticket 02: the block-context strip. Same door as the line numbers: write the preference,
+     * then apply to every tab, because it is a window preference.
+     */
+    fun setCodeContext(visible: Boolean) {
+        editorPreferences.codeContext = visible
+        documents.forEach { it.editor.setCodeContextVisible(visible) }
+        codeContextItem?.isSelected = visible
+        statusLabel.text = if (visible) "已显示代码上下文" else "已隐藏代码上下文"
+    }
+
+    internal fun codeContextVisible(): Boolean = currentTab().editor.codeContextVisible()
+
+    private var codeContextItem: JCheckBoxMenuItem? = null
+
+    private fun codeContextItem(): JCheckBoxMenuItem =
+        JCheckBoxMenuItem("显示代码上下文", editorPreferences.codeContext).apply {
+            addActionListener { setCodeContext(isSelected) }
+            codeContextItem = this
+        }
+
     private fun lineNumbersItem(): JCheckBoxMenuItem =
         JCheckBoxMenuItem("显示行号", editorPreferences.lineNumbers).apply {
             addActionListener { setLineNumbers(isSelected) }
@@ -1591,6 +1615,7 @@ class KtsIdlePanel(
         // 格式, which is about changing the text. IDLE keeps the same split in Options.
         val viewMenu = JMenu("视图").apply {
             add(lineNumbersItem())
+            add(codeContextItem())
             add(zoomHeightItem())
             addSeparator()
             add(item(zoomInAction))

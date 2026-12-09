@@ -23,8 +23,14 @@ class EditorPreferences(private val settings: Settings) {
         get() = settings.get(KEY_LINE_NUMBERS) != FALSE
         set(value) = settings.put(KEY_LINE_NUMBERS, if (value) TRUE else FALSE)
 
+    /** Whether the block-context strip above the text is drawn (ticket 02). On by default. */
+    var codeContext: Boolean
+        get() = settings.get(KEY_CODE_CONTEXT) != FALSE
+        set(value) = settings.put(KEY_CODE_CONTEXT, if (value) TRUE else FALSE)
+
     private companion object {
         const val KEY_LINE_NUMBERS = "view/line-numbers"
+        const val KEY_CODE_CONTEXT = "view/code-context"
         const val TRUE = "true"
         const val FALSE = "false"
     }

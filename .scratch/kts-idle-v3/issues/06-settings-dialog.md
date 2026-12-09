@@ -26,7 +26,6 @@
 - [ ] `IndentStyle(width)` 值对象（默认 4）：`unit = " ".repeat(width)`。把现在各写一遍的五处收进来——`IndentationPolicy.INDENT_UNIT`、`TabStops.WIDTH`、`LineEdits.indent/dedent`、`ScriptEditor` 的 Tab 与退格、`CaretMotion` 的上一档。`TabStops` 由 `object` 改为按宽度参数化。
 - [ ] `SettingsDialog.kt`：四项控件 + 应用/取消；字号用 spinner（同 `TextSize` 的 8–32 区间），缩进宽度三档下拉，两个复选框。
 - [ ] 双向同步：`TextSize.onChange`、格式菜单勾选、视图菜单勾选都写回同一 `EditorPreferences`；对话框打开时读当前值。
-- [ ] `CodeContext`（A2）的前缀折算改读同一个 `IndentStyle`（A2 先合时按默认 4 写，A6 合入时接线）。
 - [ ] 台账 `New Indent Width` 行判定由 `补（A6）` 改为 `对齐` 并附测试名。
 - [ ] `Alt+,`（或平台惯用的 `Ctrl+,`）绑定 + 视图菜单入口；快捷键表自动收录。
 
