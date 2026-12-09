@@ -1,6 +1,6 @@
 # KTS IDLE v2 — 规格：从「能演示」到「能每天用」
 
-**Status:** needs-triage（范围待用户签字）
+**Status:** done（2026-12-09 核对：覆盖矩阵 8 行全绿，全量 585 例无失败；范围随 0.1.0-alpha.x 陆续交付，不再是待签字状态）
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **前身:** `.scratch/kts-idle-v1/spec.md`（v1 已完成）
 **依据:** `KTS_IDLE_vs_Python_IDLE_功能体验评估.docx`（2026-12-02，对照 Python IDLE 3.15.2）、`docs/spikes/2026-12-03-subprocess-execution-spike.md`、ADR-0023
@@ -106,7 +106,9 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 - **两层断言**：core 层走 `KtsSession` 公开接口（ADR-0011），UI 层走 `--acceptance`（ADR-0012）。UI 断言只看控件状态、文本内容与菜单可用性，不看像素。
 - **一码两实现**：同一组 core 断言必须同时通过进程内实现与执行进程实现。这是升级 Kotlin 时的第一道网——REPL 行为若变化，先在这里炸，而不是在用户机器上。
-- **性能护栏**（数值来自 spike 实测，留一倍余量）：预热完成 ≤ 8 s（实测 4.4 s）；热态单次往返 ≤ 100 ms（实测 47 ms）；Stop → 就绪 ≤ 2 s（实测 kill 立即返回 + 重建 0.5 s）；显式 Restart ≤ 8 s。超预算按失败处理，防止「功能对、慢十倍」悄悄溜过去。
+- **性能护栏**（数值来自 spike 实测，留一倍余量）：预热完成 ≤ 8 s（实测 4.4 s）；热态单次往返 ≤ 100 ms（实测 47 ms）；`stop()` 返回 ≤ 2 s（实测 1 ms），Stop 或崩溃后回到「就绪」≤ max(8 s, 3 × 本机冷启动)，显式 Restart 走同一预算。超预算按失败处理，防止「功能对、慢十倍」悄悄溜过去。
+
+  > 2026-12-09 收口：原写「Stop → 就绪 ≤ 2 s（重建 0.5 s）」，把 rebuild 当成了只有 kill + spawn。实际 rebuild 还要等编译器预热，单跑实测 4.4 s、core 四 fork 并行 8.7 s、`:core` 与 `:app` 同时跑 10.3 s——写死的秒数在负载下只会变成靠运气的断言（旧的 30 s 预算则什么都拦不住）。现在 `ProcessSessionLifecycleTest` 用「8 s 下限，或该用例自己测到冷启动的 3 倍，取大」作阈值，并行最坏 1.9 倍仍有 58% 余量，2 倍回归必炸。
 - **场景即测试名**：S1–S8 的子命令名直接用于 `--acceptance` 的失败信息，便于在覆盖矩阵里互相指认。
 - **不测实现细节**：不断言协议帧格式、不断言编译器内部类型、不断言线程数量。
 

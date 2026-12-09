@@ -4,7 +4,7 @@
 
 **Blocked by:** 01（执行核心的脚本执行闭环）
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-09 核对：清单四条全部勾选，`DependencyResolutionTest` 9 例 + 验收里「复用缓存不重写」一步）
 
 - [x] 合法坐标解析成功后，脚本可引用该库中的类型
 - [x] 同一坐标第二次执行不重复下载

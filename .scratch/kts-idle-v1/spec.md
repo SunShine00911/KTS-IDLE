@@ -1,6 +1,6 @@
 # KTS IDLE v1 — 规格
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-09 核对：v1 闭环已由 v2 沿用并扩展，见 `.scratch/kts-idle-v2/spec.md`）
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 
 ## Problem Statement

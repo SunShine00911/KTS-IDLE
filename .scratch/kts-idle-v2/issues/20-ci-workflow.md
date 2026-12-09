@@ -4,7 +4,7 @@
 
 **Blocked by:** 18、19
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-09 核对：`.github/workflows/ci.yml` 已随 f1f0c52 交付，`build :distribution:bundle :distribution:checkBundle` 与手动触发的 acceptance job 都在）
 
 ## 任务
 

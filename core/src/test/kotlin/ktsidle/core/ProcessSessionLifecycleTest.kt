@@ -24,13 +24,22 @@ class ProcessSessionLifecycleTest {
 
     private val session = ProcessSession()
 
+    /** What one cold start cost on this run; measured in [setUp], used by [rebuildBudget]. */
+    private var coldStartMillis = -1L
+
     /** ADR-0024: a run needs a document path; the value only has to be stable per session. */
     private val scriptPath = java.io.File("build/tmp/ktsidle-test/lifecycle.kts").absolutePath
 
     private fun KtsSession.runScript(source: String) = executeScript(source, scriptPath)
 
     @BeforeEach
-    fun setUp() = session.start()
+    fun setUp() {
+        session.start()
+        // The rest of this class only ever pays for *rebuilds*; the cold start measured here
+        // is the yardstick they are compared against, so the budget follows the machine
+        // instead of being a number picked on someone else's box.
+        coldStartMillis = session.startupMillis
+    }
 
     @AfterEach
     fun tearDown() = session.close()
@@ -208,7 +217,7 @@ class ProcessSessionLifecycleTest {
         worker.join(5_000)
 
         // Whatever the worker produced must not be observable as a normal result later.
-        assertEquals(SessionState.Ready, awaitState(SessionState.Ready, 12_000))
+        assertEquals(SessionState.Ready, awaitState(SessionState.Ready))
         assertTrue(
             seen.indexOf(SessionState.Busy.toString()) < seen.lastIndexOf(SessionState.Restarting.toString()),
             "expected Busy before Restarting, got $seen"
@@ -231,13 +240,16 @@ class ProcessSessionLifecycleTest {
         assertEquals(1, alive, "exactly one of $pids may still be alive")
     }
 
-    private fun awaitState(expected: SessionState, timeoutMs: Long = RESTART_BUDGET_MS): SessionState =
+    private fun rebuildBudget(): Long =
+        maxOf(RESTART_BUDGET_MS, REBUILD_SLACK * coldStartMillis.coerceAtLeast(0))
+
+    private fun awaitState(expected: SessionState, timeoutMs: Long = rebuildBudget()): SessionState =
         awaitState(session, expected, timeoutMs)
 
     private fun awaitState(
         target: KtsSession,
         expected: SessionState,
-        timeoutMs: Long = RESTART_BUDGET_MS
+        timeoutMs: Long = rebuildBudget()
     ): SessionState {
         val startedAt = System.currentTimeMillis()
         val deadline = startedAt + timeoutMs
@@ -246,12 +258,14 @@ class ProcessSessionLifecycleTest {
             Thread.sleep(20)
         }
         // A child that never becomes Ready again is not slow, it is stuck: the lifecycle
-        // thread that rebuilds it only ever moves the state forward on its own. Saying so
-        // saves the next reader from wondering whether the box was merely busy.
+        // thread that rebuilds it only ever moves the state forward on its own. Saying so,
+        // with the wall clock in the message, saves the next reader from wondering whether
+        // the box was merely busy.
+        val waited = System.currentTimeMillis() - startedAt
         assertEquals(
             expected,
             target.state,
-            "state did not settle within $timeoutMs ms (waited ${System.currentTimeMillis() - startedAt} ms); " +
+            "state did not settle within $timeoutMs ms (waited $waited ms); " +
                 "a state that never leaves ${SessionState.Restarting} means the rebuild stalled, " +
                 "not that the machine was slow"
         )
@@ -260,15 +274,24 @@ class ProcessSessionLifecycleTest {
 
     private companion object {
         /**
-         * How long a stop / crash may take to produce a usable replacement.
+         * Floor for a rebuild budget, straight from Testing Decisions: 8 s for an explicit
+         * Restart.
          *
-         * This is not a fraction-of-measured value on purpose. Rebuilding costs a JVM spawn
-         * plus the compiler warm-up, measured at ~4.0 s alone and observed past 10 s when the
-         * whole 90-case suite spawns children back to back — the first budget here (10 s) was
-         * a coin flip under that load and cost a full-suite rerun to explain. It is still far
-         * below [ProcessSession]'s own 60 s startup timeout and the 3 min per-case limit, so a
-         * genuine deadlock is reported by this message rather than by a JUnit timeout.
+         * A flat 8 s cannot hold in this class. A rebuild is a child spawn plus the compiler
+         * warm-up, and the suite runs four forks at once (ADR-0035). Measured on one machine:
+         * 4.4 s with this class alone, 8.7 s with the core classes competing, and ~10.3 s once
+         * `:app:test` runs beside it. A flat assertion would be measuring Gradle's fork count —
+         * which is how the previous 10 s budget became a coin flip, and why the 30 s one that
+         * replaced it caught nothing at all.
+         *
+         * So the budget is the larger of [RESTART_BUDGET_MS] and [REBUILD_SLACK] × the cold
+         * start measured in this very test. The contention observed here costs at most 1.9× a
+         * cold start, so 3× absorbs the fork count while still failing a rebuild that really
+         * regressed. The failure message prints the wall clock, so a timeout names the cost.
          */
-        const val RESTART_BUDGET_MS = 30_000L
+        const val RESTART_BUDGET_MS = 8_000L
+
+        /** Regression threshold against a cold start on the same machine, with fork slack. */
+        const val REBUILD_SLACK = 3L
     }
 }

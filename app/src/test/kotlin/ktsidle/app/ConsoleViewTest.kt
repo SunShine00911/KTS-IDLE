@@ -248,6 +248,11 @@ class ConsoleViewTest {
     /**
      * The document is written in pieces, so the whole text only exists after the event queue
      * drains. Pumping it here is the same thing a repaint would do between pieces.
+     *
+     * Every read goes through the event thread. Reading the document from the test thread
+     * while a chunk is being inserted is a race the test used to lose under a loaded suite
+     * (one observed failure: the snapshot came back with the output followed by the gap's
+     * padding). Reading on the EDT serialises the snapshot with the insert it is waiting for.
      */
     @Test
     fun `a large output is appended in pieces without losing any of it`() {
@@ -255,13 +260,15 @@ class ConsoleViewTest {
         val output = (1..20_000).joinToString("") { "line $it\n" }
 
         onEdt { console.appendOutput(output) }
+        var snapshot = ""
+        onEdt { snapshot = console.text() }
         val deadline = System.currentTimeMillis() + 15_000
-        while (console.text().length < output.length && System.currentTimeMillis() < deadline) {
-            onEdt { }
+        while (snapshot.length < output.length && System.currentTimeMillis() < deadline) {
+            onEdt { snapshot = console.text() }
             Thread.sleep(2)
         }
 
-        assertEquals(output, console.text())
+        assertEquals(output, snapshot)
     }
 
     @Test

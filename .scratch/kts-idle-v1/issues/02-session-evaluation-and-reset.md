@@ -4,7 +4,7 @@
 
 **Blocked by:** 01（执行核心的脚本执行闭环）
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-09 核对：清单四条全部勾选，`KtsSessionTest` / `SessionControllerTest` 覆盖，验收脚本里有「Reset 后变量不可见、缓存仍在」一步）
 
 - [x] 表达式求值返回结果值及其类型
 - [x] 先运行脚本再求值表达式时，脚本声明的变量可见
