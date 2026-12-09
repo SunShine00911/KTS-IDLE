@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,6 +15,42 @@ class ConsoleViewTest {
 
     private fun onEdt(block: () -> Unit) {
         if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeAndWait(block)
+    }
+
+    /** ADR-0043: the console is text, so it zooms with the editor instead of sitting at 13 pt. */
+    @Test
+    fun `the console follows the shared size`() {
+        val size = TextSize()
+        val console = ConsoleView(size)
+        assertEquals(TextSize.DEFAULT - 1, console.fontSize())
+
+        size.adjust(4)
+
+        assertEquals(TextSize.DEFAULT + 3, console.fontSize())
+    }
+
+    @Test
+    fun `ctrl wheel zooms the console, a plain wheel only scrolls`() {        val console = ConsoleView()
+        val start = console.fontSize()
+
+        onEdt { console.dispatchWheel(rotation = -1, control = false) }
+        assertEquals(start, console.fontSize(), "a plain wheel must scroll, not zoom")
+
+        onEdt { console.dispatchWheel(rotation = -1, control = true) }
+        assertEquals(start + 1, console.fontSize(), "Ctrl+wheel up must enlarge the output")
+    }
+
+    /** A zoom that only reached new output would leave the console half resized. */
+    @Test
+    fun `output already on screen is redrawn at the new size`() {
+        val size = TextSize()
+        val console = ConsoleView(size)
+        onEdt { console.appendOutput("hello\n") }
+        assertEquals(TextSize.DEFAULT - 1, console.firstRunSize())
+
+        size.adjust(4)
+
+        assertEquals(TextSize.DEFAULT + 3, console.firstRunSize())
     }
 
     @Test
@@ -204,5 +241,37 @@ class ConsoleViewTest {
         assertTrue(text.startsWith(RunBlocks.CHECK_PREFIX), "the check should be the oldest survivor: $text")
         assertTrue(text.contains("run2"), text)
         assertFalse(text.contains("run1"), "the oldest block should be gone: $text")
+    }
+
+    // ---- ADR-0042: a huge output must not become one EDT freeze -----------------
+
+    /**
+     * The document is written in pieces, so the whole text only exists after the event queue
+     * drains. Pumping it here is the same thing a repaint would do between pieces.
+     */
+    @Test
+    fun `a large output is appended in pieces without losing any of it`() {
+        val console = ConsoleView()
+        val output = (1..20_000).joinToString("") { "line $it\n" }
+
+        onEdt { console.appendOutput(output) }
+        val deadline = System.currentTimeMillis() + 15_000
+        while (console.text().length < output.length && System.currentTimeMillis() < deadline) {
+            onEdt { }
+            Thread.sleep(2)
+        }
+
+        assertEquals(output, console.text())
+    }
+
+    @Test
+    fun `clearing drops pieces that are still queued`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("x".repeat(200_000)) }
+        onEdt { console.clear() }
+        // Any queued piece would repaint the console the user just cleared.
+        repeat(3) { onEdt { } }
+
+        assertEquals("", console.text())
     }
 }

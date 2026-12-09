@@ -517,12 +517,21 @@ object Acceptance {
         }
 
         val fontSizeBefore = onEdt { panel.editorView().fontSize }
+        val consoleBefore = onEdt { panel.consoleFontSize() }
         onEdt { panel.editorView().dispatchWheel(rotation = -1, control = true) }
         val fontSizeAfter = onEdt { panel.editorView().fontSize }
         if (fontSizeAfter > fontSizeBefore) {
             out("acceptance: Ctrl+wheel enlarged the text to $fontSizeAfter pt")
         } else {
             problem("Ctrl+wheel left the font at $fontSizeBefore pt")
+        }
+
+        // ADR-0043: the zoom is the window's, not the editor instance's.
+        val consoleAfter = onEdt { panel.consoleFontSize() }
+        if (consoleAfter > consoleBefore) {
+            out("acceptance: the console followed the zoom to $consoleAfter pt")
+        } else {
+            problem("the console stayed at $consoleBefore pt while the editor grew to $fontSizeAfter pt")
         }
 
         val missingItems = listOf("剪切", "复制", "粘贴", "转到行…")

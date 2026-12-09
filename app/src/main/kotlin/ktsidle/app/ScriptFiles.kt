@@ -18,8 +18,14 @@ data class FileStamp(val modifiedMillis: Long, val size: Long)
 /** Whether a save could be committed by renaming over the target or had to overwrite it. */
 data class SaveOutcome(val atomic: Boolean)
 
-/** A file decoded strictly as UTF-8, plus the line ending it was written with (ADR-0038). */
-data class LoadedScript(val text: String, val eol: ScriptFiles.Eol)
+/**
+ * A file decoded strictly as UTF-8, plus the line ending it was written with (ADR-0038).
+ *
+ * [mixedEol] is true when the file used both conventions. It is reported rather than
+ * silently resolved because saving normalises the whole file: the status bar is the only
+ * place the user can learn that a save will show up as every line in `git diff`.
+ */
+data class LoadedScript(val text: String, val eol: ScriptFiles.Eol, val mixedEol: Boolean = false)
 
 /** File handling for `.kts` scripts; UI-independent so it can be tested headless. */
 object ScriptFiles {
@@ -33,9 +39,17 @@ object ScriptFiles {
      * U+FFFD — a replacement is invisible on screen and becomes permanent on the next save
      * (ADR-0038). Only UTF-8 is supported; picking an encoding is a decision this build does
      * not make on the user's behalf.
+     *
+     * [detail] names what the bytes actually look like. It matters because the failure is not
+     * always the decoder's: UTF-16 written without a BOM and containing only ASCII characters
+     * is *valid* UTF-8 byte by byte, and only the NUL after every character gives it away
+     * (ADR-0038).
      */
-    class NotUtf8Exception(val file: File, cause: Throwable? = null) :
-        Exception("${file.name} 不是 UTF-8（疑似 GBK/GB18030），本版只支持 UTF-8", cause)
+    class NotUtf8Exception(
+        val file: File,
+        cause: Throwable? = null,
+        val detail: String = "疑似 GBK/GB18030"
+    ) : Exception("${file.name} 不是 UTF-8（$detail），本版只支持 UTF-8", cause)
 
     /** The line ending a file was written with. The buffer itself only ever holds `\n`. */
     enum class Eol(val separator: String) {
@@ -72,7 +86,36 @@ object ScriptFiles {
             throw NotUtf8Exception(file, invalid)
         }
         val raw = if (decoded.startsWith('\uFEFF')) decoded.substring(1) else decoded
-        return LoadedScript(raw.replace("\r\n", "\n"), Eol.detect(raw))
+        // A UTF-16 file that happens to hold only ASCII characters encodes to `v\0a\0l\0…`,
+        // which is valid UTF-8: every byte passes, and the result is text with a NUL between
+        // every character. Opening it and saving once would rewrite the file as UTF-8 plus
+        // those NULs. Kotlin source never contains U+0000, so its presence is the evidence
+        // that this is not a UTF-8 text file (ADR-0038).
+        if (raw.indexOf('\u0000') >= 0) {
+            throw NotUtf8Exception(file, detail = "内容含 U+0000，疑似 UTF-16（无 BOM）")
+        }
+        return LoadedScript(raw.replace("\r\n", "\n"), Eol.detect(raw), hasMixedEol(raw))
+    }
+
+    /**
+     * Whether the file used more than one line-ending convention: a CRLF and an LF that is
+     * not part of one, a lone CR, or a lone CR next to an LF. Both `\r\n` and `\n` are
+     * normalised to `\n` on load, so without this check the mixed origin is unknowable later.
+     */
+    private fun hasMixedEol(raw: String): Boolean {
+        var crlf = false
+        var bareLf = false
+        var bareCr = false
+        var index = 0
+        while (index < raw.length) {
+            when (raw[index]) {
+                '\r' -> if (index + 1 < raw.length && raw[index + 1] == '\n') crlf = true else bareCr = true
+                '\n' -> if (index == 0 || raw[index - 1] != '\r') bareLf = true
+            }
+            index++
+        }
+        val conventions = listOf(crlf, bareLf, bareCr).count { it }
+        return conventions > 1
     }
 
     /** The buffer's text for [file]; most callers want [load] because it also reports the EOL. */

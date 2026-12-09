@@ -1,6 +1,7 @@
 package ktsidle.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -133,6 +134,23 @@ class ScriptFilesTest {
         assertEquals("val a = 1", ScriptFiles.read(file))
     }
 
+    /**
+     * A UTF-16 file holding only ASCII is byte-for-byte valid UTF-8: every code unit has a
+     * zero high byte, which the strict decoder happily accepts. The result is text with an
+     * invisible NUL between every character, and one save would write those NULs back as
+     * UTF-8. Kotlin source never contains U+0000, so its presence is the tell.
+     */
+    @Test
+    fun `utf-16 without a bom is refused instead of opened with nul characters`() {
+        val file = File(dir, "utf16.kts")
+        file.writeBytes("val a = 1".toByteArray(Charsets.UTF_16LE))
+
+        val failure = assertThrows(ScriptFiles.NotUtf8Exception::class.java) { ScriptFiles.read(file) }
+
+        assertTrue(failure.message!!.contains("U+0000"), failure.message!!)
+        assertTrue(failure.message!!.contains("UTF-16"), failure.message!!)
+    }
+
     // ---- ticket 33: line endings --------------------------------------------
 
     @Test
@@ -143,6 +161,7 @@ class ScriptFilesTest {
 
         assertEquals("val a = 1\nval b = 2\n", loaded.text)
         assertEquals(ScriptFiles.Eol.CRLF, loaded.eol)
+        assertFalse(loaded.mixedEol, "one convention is not a mixed file")
     }
 
     @Test
@@ -150,6 +169,23 @@ class ScriptFilesTest {
         val file = File(dir, "lf.kts").apply { writeText("val a = 1\n") }
 
         assertEquals(ScriptFiles.Eol.LF, ScriptFiles.load(file).eol)
+    }
+
+    @Test
+    fun `a file with both conventions is reported as mixed`() {
+        val file = File(dir, "mixed.kts").apply { writeText("val a = 1\nval b = 2\r\n") }
+
+        val loaded = ScriptFiles.load(file)
+
+        assertTrue(loaded.mixedEol, "the status bar can only warn if load notices")
+        assertEquals(ScriptFiles.Eol.CRLF, loaded.eol)
+    }
+
+    @Test
+    fun `a lone carriage return also counts as mixed`() {
+        val file = File(dir, "old-mac.kts").apply { writeText("val a = 1\rval b = 2\r\n") }
+
+        assertTrue(ScriptFiles.load(file).mixedEol)
     }
 
     @Test

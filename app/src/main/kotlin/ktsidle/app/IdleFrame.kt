@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
 import java.awt.Dimension
 import java.awt.event.WindowAdapter
@@ -11,7 +12,12 @@ import javax.swing.JFrame
 /** The single application window (ADR-0015): menu bar, editor, console, status bar. */
 class IdleFrame(session: KtsSession) : JFrame() {
 
-    val panel = KtsIdlePanel(session)
+    /**
+     * The one place the font size is connected to disk (ADR-0043). Everywhere else — tests,
+     * `--acceptance` — the panel gets an in-memory `TextSize`, so nothing writes the real
+     * registry behind the user's back.
+     */
+    val panel = KtsIdlePanel(session, textSize = TextSize(PrefsSettings))
 
     init {
         title = panel.documentTitle()

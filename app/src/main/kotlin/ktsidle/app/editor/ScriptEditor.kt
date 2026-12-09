@@ -27,17 +27,23 @@ import javax.swing.text.BadLocationException
 import javax.swing.text.DefaultEditorKit
 import javax.swing.text.DefaultHighlighter
 import javax.swing.text.Element
+import javax.swing.text.StyleConstants
 import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
 import javax.swing.undo.UndoableEdit
+import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 
 /**
  * The script editor pane: syntax highlighting, auto-indent, line numbers and undo.
  * Deliberately dumb about files and execution — those live in the panel and the run
  * controller (ADR-0007).
+ *
+ * The font size is not the editor's own: [textSize] is shared with the console, the REPL
+ * input and every other tab, so a zoom is a window-wide setting rather than a property of
+ * whichever editor happened to have the focus (ADR-0043).
  */
-class ScriptEditor : JPanel(BorderLayout()) {
+class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderLayout()) {
 
     private val textPane = object : JTextPane() {
         // Never wrap (a script line is a line), but fill the viewport so the whole
@@ -51,7 +57,7 @@ class ScriptEditor : JPanel(BorderLayout()) {
             return preferred
         }
     }.apply {
-        font = Font(Font.MONOSPACED, Font.PLAIN, 14)
+        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.size)
         background = java.awt.Color(0xFDFDFD)
         caretColor = java.awt.Color(0x1F1F1F)
         border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
@@ -111,10 +117,8 @@ class ScriptEditor : JPanel(BorderLayout()) {
      */
     var onGoToLine: () -> Unit = {}
 
-    private var fontSizeValue = DEFAULT_FONT_SIZE
-
-    /** Current point size; Ctrl+wheel changes it, the gutter follows (ticket 11). */
-    val fontSize: Int get() = fontSizeValue
+    /** Current point size; Ctrl+wheel changes it, the gutter follows (ADR-0043). */
+    val fontSize: Int get() = textSize.size
 
     /**
      * Declared up here rather than next to [installContextMenu]: Kotlin runs property
@@ -144,6 +148,9 @@ class ScriptEditor : JPanel(BorderLayout()) {
         installContextMenu()
         installZoom()
         bindKeys()
+        // A zoom anywhere — this editor's wheel, the console's wheel, the Format menu — lands
+        // here too, otherwise the tabs would drift apart one Ctrl+wheel at a time.
+        textSize.onChange(::applyFontSize)
         // The revealed line is a hint, not a state: the moment the user goes back to editing
         // or moves the mouse over the text, it has served its purpose.
         textPane.addMouseMotionListener(object : MouseAdapter() {
@@ -582,21 +589,24 @@ class ScriptEditor : JPanel(BorderLayout()) {
     /**
      * Grows or shrinks the text by [delta] points, clamped to a readable range.
      *
-     * The gutter follows: its font is derived from the editor's, so leaving it behind would
-     * keep the numbers at the old size while the lines they label grew — and since the y of
-     * each number comes from the text view, the labels would stay aligned but look wrong.
+     * The size itself lives in the shared [textSize], so this changes every text surface in
+     * the window, not just this editor; [applyFontSize] does the local part.
      *
      * Returns the size actually applied, so the caller can tell a clamped no-op from a step.
      */
-    fun adjustFontSize(delta: Int): Int {
-        val next = (fontSizeValue + delta).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
-        if (next == fontSizeValue) return fontSizeValue
-        fontSizeValue = next
-        textPane.font = Font(Font.MONOSPACED, Font.PLAIN, next)
+    fun adjustFontSize(delta: Int): Int = textSize.adjust(delta)
+
+    /**
+     * The gutter follows the text: its font is derived from the editor's, so leaving it
+     * behind would keep the numbers at the old size while the lines they label grew — and
+     * since the y of each number comes from the text view, the labels would stay aligned but
+     * look wrong.
+     */
+    private fun applyFontSize(size: Int) {
+        textPane.font = Font(Font.MONOSPACED, Font.PLAIN, size)
         gutter.followFont(textPane.font)
         textPane.revalidate()
         textPane.repaint()
-        return next
     }
 
     internal fun hasContextMenuItem(label: String): Boolean =
@@ -1007,14 +1017,15 @@ class ScriptEditor : JPanel(BorderLayout()) {
     /** Test seam: text currently selected, so a caller can prove which region was revealed. */
     internal fun selectedText(): String = textPane.selectedText ?: ""
 
+    /**
+     * Test seam: the size the first run is *drawn* at, not the component's font. A zoom has
+     * to reach text that was already loaded, and that only happens while the runs carry no
+     * size of their own.
+     */
+    internal fun firstRunSize(): Int =
+        StyleConstants.getFontSize(textPane.styledDocument.getCharacterElement(0).attributes)
+
     private companion object {
         const val HIGHLIGHT_DELAY_MS = 250
-
-        /** Matches the font chosen in the constructor, so the first Ctrl+wheel step is a step. */
-        const val DEFAULT_FONT_SIZE = 14
-
-        /** Small enough to fit a lot of code, large enough that a step is still readable. */
-        const val MIN_FONT_SIZE = 8
-        const val MAX_FONT_SIZE = 40
     }
 }

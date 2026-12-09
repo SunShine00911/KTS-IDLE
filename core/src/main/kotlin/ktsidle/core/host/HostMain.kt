@@ -9,6 +9,7 @@ import java.net.Socket
 import ktsidle.core.DefaultKtsSession
 import ktsidle.core.ExecutionResult
 import ktsidle.core.RunContext
+import ktsidle.core.protocol.Capture
 import ktsidle.core.protocol.EvalResponse
 import ktsidle.core.protocol.Frames
 import ktsidle.core.protocol.Hello
@@ -147,9 +148,12 @@ private fun answer(requestId: Long, result: ExecutionResult): EvalResponse = Eva
         result.errors.isEmpty() -> ResponseStatus.Ok
         else -> ResponseStatus.Error
     },
-    stdout = result.stdout,
-    stderr = result.stderr,
-    value = result.value,
+    // Capped here, on the side that owns the text, so an oversized run still produces a
+    // response the parent can read: the frame ceiling is 64 MB and three uncapped streams
+    // could cross it, turning "输出太多" into "通信中断" (ADR-0042).
+    stdout = Capture.limit(result.stdout),
+    stderr = Capture.limit(result.stderr),
+    value = result.value?.let { Capture.limit(it, Capture.MAX_VALUE_BYTES) },
     valueType = result.valueType,
     diagnostics = result.errors.map { diagnostic ->
         WireDiagnostic(

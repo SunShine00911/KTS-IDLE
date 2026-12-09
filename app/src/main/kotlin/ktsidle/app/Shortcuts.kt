@@ -29,6 +29,8 @@ internal fun keyText(stroke: KeyStroke): String {
 
 private fun keyName(code: Int): String = when (code) {
     KeyEvent.VK_SLASH -> "/"
+    KeyEvent.VK_EQUALS -> "="
+    KeyEvent.VK_MINUS -> "-"
     else -> KeyEvent.getKeyText(code)
 }
 

@@ -1,6 +1,7 @@
 package ktsidle.core
 
 import java.io.File
+import ktsidle.core.protocol.Capture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -202,6 +203,23 @@ class ProcessSessionTest {
         }
 
         assertTrue(alive.isEmpty(), "children still alive after close: $alive")
+    }
+
+    /**
+     * ADR-0042. The frame ceiling used to be hit by the response itself: the child threw,
+     * the parent read it as a broken pipe and killed the session, and the window said
+     * "通信中断" — losing every byte of a run whose only fault was printing too much.
+     */
+    @Test
+    fun `an oversized output is truncated and announced instead of killing the session`() {
+        val result = process.evaluate("""print("x".repeat(9 * 1024 * 1024))""")
+
+        val bytes = result.stdout.toByteArray(Charsets.UTF_8).size
+        assertTrue(result.stdout.startsWith("……"), "the truncation has to be visible: ${result.stdout.take(80)}")
+        assertTrue(result.stdout.contains("已省略开头"), "the marker must say what happened")
+        assertTrue(bytes <= Capture.MAX_STREAM_BYTES + 256, "the response still outgrew the cap: $bytes bytes")
+        assertTrue(bytes > Capture.MAX_STREAM_BYTES / 2, "the tail was dropped instead of kept: $bytes bytes")
+        assertNotNull(process.childPid, "the session must survive its own output")
     }
 
     private fun isAlive(pid: Long): Boolean =

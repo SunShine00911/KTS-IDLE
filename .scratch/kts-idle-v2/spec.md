@@ -39,7 +39,7 @@ v2 要同时处理这两类，并留下一个能反复量的东西：**一份把
 | 5 | 运行语义 | `args.size` 恒为 0；`__FILE__` 恒为 `session.kts`；无 Check、无参数 | 已覆盖（S5 绿）：真实 `__FILE__` 与 `args`（协议 v3 握手）、Run with Arguments（`ArgumentsTest` 14 条，含 Windows 路径与 UNC 原样保留 + `KtsIdlePanelTest` 8 条 + `--acceptance` 5 步）、**参数属于文档**（ADR-0030：`RunArgumentsTest` 8 条 + `KtsIdlePanelTest` 5 条——两标签各归各、Save As 随迁、关标签再开回来、取消不改写）、Check 只编译不执行（协议 v4 `Request.Check`，每次编译用一次性编译器状态，`SessionContract` 6 条 × 2 实现 + `KtsIdlePanelTest` 4 条 + `SessionControllerTest` 4 条 + `--acceptance` 6 项，2026-12-05）、预热不重置会话（ADR-0026，`SessionContract`「warming another document keeps the session」× 2 实现 + `ProcessSessionLifecycleTest`「preparing another document leaves the running child alone」）；标准输入按文档记忆、每次运行注入子进程、空输入立即 EOF（ADR-0037，工单 31，2026-12-06 完成：协议 v5 请求帧带 `stdin`，`SessionContract` 5 条 × 2 实现，`StandardInputTest` 7 条，`KtsIdlePanelTest` 3 条）；**不跟**交互式 stdin 与输出流式化（下一个 major，ADR-0036）；不承诺 cwd | S5 | ADR-0024 / ADR-0030 / ADR-0037 |
 | 6 | 错误与调试 | 编译错误有行列文本；运行异常只有消息，无类型、无帧、无跳转 | 已覆盖（S3 绿）：异常类型 + 过滤后的栈帧 + `file:line`/`行 L, 列 C` 点击跳转 + 编辑器逐行高亮（2026-12-04，`SessionContract` 3 条 + `DiagnosticTextTest` 7 条 + `ScriptEditorTest` 8 条 + `--acceptance` 7 步）；不跟 Debugger | S3 | ADR-0023（协议 v2 带 `frames`/`path`/`severity`） |
 | 7 | 文件工作流 | `writeText` 直写；无外部修改检测；无 Save Copy As | 已覆盖（S6 绿）：`(mtime,size)` 外部修改检测（切标签 + 窗口获焦）、临时文件 + 原子改名、失败弹窗不吞、Save Copy As 不改绑定、Recent Files 10 条（2026-12-05，`ScriptFilesTest` 7 条 + `RecentFilesTest` 6 条 + `KtsIdlePanelTest` 8 条）；**ticket 32–34（2026-12-07，ADR-0038）**：非 UTF-8 拒绝打开（严格解码 + BOM 剥离）、行尾按文件原样保留并在保存时补末尾换行、文件被外部删除时三选一提示（`ScriptFilesTest` 7 条 + `KtsIdlePanelTest` 5 条）；**ticket 40（2026-12-07）**：刷新最近菜单时剔除磁盘上已不存在的路径并写回存储，名单不被死条目占位（`RecentFilesTest` 2 条 + `KtsIdlePanelTest` 1 条） | S6 | ADR-0038 |
-| 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 已覆盖（S8 绿）：独立位置标签 `Ln L, Col C`（随光标、随标签）、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单剪切/复制/粘贴/转到行、Help → Kotlin Docs（无浏览器时给地址而非静默）（2026-12-05，`ScriptEditorTest` 6 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 项）；不跟主题/键位配置；**ticket 41（2026-12-07）**：帮助 → 使用说明（离线 HTML，快捷键表从菜单生成）+ 关于（产品版本读 jar 清单、Kotlin 运行时版本、MIT），补上 ADR-0036 一直没落地的那条（`HelpTextTest` 4 条 + `AboutTest` 3 条 + `KtsIdlePanelTest` 2 条 + `MenuBarTest` 1 条） | S8 | ADR-0036 |
+| 8 | 配置与帮助 | 颜色字体硬编码；状态栏只有「就绪/运行中」；无 Help、无右键 | 已覆盖（S8 绿）：独立位置标签 `Ln L, Col C`（随光标、随标签）、Ctrl+滚轮字号（行号栏跟随；**ticket 52 / ADR-0043 起改为全窗口共享并落盘**）、编辑器右键菜单剪切/复制/粘贴/转到行、Help → Kotlin Docs（无浏览器时给地址而非静默）（2026-12-05，`ScriptEditorTest` 6 条 + `KtsIdlePanelTest` 5 条 + `--acceptance` 5 项）；不跟主题/键位配置；**ticket 41（2026-12-07）**：帮助 → 使用说明（离线 HTML，快捷键表从菜单生成）+ 关于（产品版本读 jar 清单、Kotlin 运行时版本、MIT），补上 ADR-0036 一直没落地的那条（`HelpTextTest` 4 条 + `AboutTest` 3 条 + `KtsIdlePanelTest` 2 条 + `MenuBarTest` 1 条） | S8 | ADR-0036 |
 
 维护方式：一行补完 → 判定改为「已覆盖（Sx 绿）」→ 在行尾追加测试名与日期。若某行改成「不跟」，必须写理由，不能默默降级。
 
@@ -73,7 +73,7 @@ Ctrl+F 搜索并回车选中首个匹配，F3 到下一个，Alt+Enter 选中全
 Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「未保存」标记；关闭有未保存内容的标签时提示保存；打开第三个文件不替换前两个。
 
 **S8 — 状态栏与入口。**
-状态栏随光标显示 `Ln 12, Col 5`（1 基）；Ctrl+滚轮调整字号并在当前会话生效；编辑器右键菜单含 Cut/Copy/Paste/Go to Line；Help → Kotlin Docs 打开浏览器，无浏览器环境下给出提示而非无反应。
+状态栏随光标显示 `Ln 12, Col 5`（1 基）；Ctrl+滚轮（或 格式 → 放大/缩小/重置字号，Ctrl+= / Ctrl+- / Ctrl+0）调整字号，**对窗口内所有文本面生效并持久化**（编辑器、行号栏、控制台、REPL 输入，ADR-0043）；编辑器右键菜单含 Cut/Copy/Paste/Go to Line；Help → Kotlin Docs 打开浏览器，无浏览器环境下给出提示而非无反应。
 
 ## User Stories
 
@@ -116,7 +116,7 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 - **补全与 Calltip**：编译器级补全有机会超过 IDLE，但与本轮「日常手感」目标不同轴，单独立项。
 - **多窗口（每文件一个 JFrame）**：见 ADR-0025 的取舍。
 - **Find in Files**：v2 没有工程/目录模型，Recent Files 不等于工程。等有「打开文件夹」再谈。
-- **主题、字体、键位配置对话框**：只做 Ctrl+滚轮即时缩放，配置文件化留后。
+- **主题与键位配置对话框**：字号已经是应用级设置（持久化 + 菜单 + 快捷键，ADR-0043），但仍然没有配置对话框；主题、字体族、键位自定义依旧界外。
 - **Print、autosave、编码选择**：低价值或平台相关。
 - **Notebook、多光标、LSP 全量补全**：不是 IDLE 的强项，也不是当前缺口。
 - **Tk 式内联可编辑 Shell**：保留「只读控制台 + 多行输入区」，用更低成本拿到同样体验。
@@ -225,7 +225,7 @@ Ctrl+T 开新标签，两个标签各自保留光标位置、undo 历史与「�
 
 - 30 已交付：`SessionContract` 的 23 例搬进 `ProcessSessionContractTest`（`PER_CLASS`，整类共用一个子进程，每例前 `executeScript("Unit", contractPath)` + `reset()` 恢复前提）；`ProcessSessionTest` 只留 13 例身份/生命周期用例，仍每例新起进程。四类真进程测试打 `@Tag("process")`，新增 `fastTest` 任务排除它们；`test` 与 `build` 仍是全量闸门。root 统一 `maxParallelForks = 核数/4`（2–4）。实测全量 3m5s（原 7m30s）、快档 37s、契约类 78.5s（原 23 例各付一次冷启动约 99s）。不做「`test` 只跑快档 + `processTest`」（漏覆盖且更慢）、不做方法级并行（固定临时文件名会互踩）。
 
-- 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。
+- 11 已交付：状态栏位置标签、Ctrl+滚轮字号（行号栏跟随）、编辑器右键菜单、Help → Kotlin Docs。**字号部分已被 52 取代**：改为应用级设置，见 ADR-0043。
 - 12 已交付：Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），父进程被强杀时由内核收掉执行进程；唯一新增依赖 JNA 5.14.0（1.8 MB，自动进启动包）。软失败：拿不到 job 只失去强杀保护，不影响启动；`-Dktsidle.jobObject=false` 用于构造对照。`OrphanTest` 两个方向都断言——只证「没有孤儿」的测试在子进程根本没起来时也是绿的。
 - 13 已交付：Check 只编译不执行，协议 v4 加 `Request.Check`。工单原设想引 `KJvmCompiler` 拿 `CompilationError`，实际发现会话里 `compile` 与 `eval` 本来就是两次调用，于是直接复用编译路径、跳过求值——见该工单 Comments。**唯一残余**：Check 用一次性编译器状态，所以引用 REPL 变量的文档会被报未解析；那是「作为独立脚本能否编译」的正确答案，不是缺陷。
 - 建议顺序：07 先合（08 与 09 都依赖它），09 之后 10；05、06 与 11 随时可动。

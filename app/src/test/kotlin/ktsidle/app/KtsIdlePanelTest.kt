@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextSize
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
 import ktsidle.core.ScriptDiagnostic
@@ -490,6 +491,68 @@ class KtsIdlePanelTest {
         onEdt { panel.selectTab(0) }
 
         assertEquals("Ln 2, Col 4", panel.positionText(), "the first tab kept its own caret")
+    }
+
+    /**
+     * ADR-0043: the zoom was per-editor, so a new tab silently went back to 14 pt while the
+     * one the user had adjusted stayed big.
+     */
+    @Test
+    fun `a new tab opens at the size the window was left at`() {
+        val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
+
+        onEdt { panel.zoomBy(2) }
+        val zoomed = panel.editorView().fontSize
+        onEdt { panel.newScript() }
+
+        assertEquals(zoomed, panel.editorView().fontSize, "the new tab fell back to the default size")
+        assertEquals(16, zoomed)
+    }
+
+    @Test
+    fun `zooming one tab resizes every other tab`() {
+        val panel = KtsIdlePanel(session(), direct)
+        withFile(panel)
+        onEdt { panel.newScript() }
+
+        onEdt { panel.selectTab(0) }
+        onEdt { panel.zoomBy(3) }
+        onEdt { panel.selectTab(1) }
+
+        assertEquals(17, panel.editorView().fontSize, "the tab in the background kept the old size")
+    }
+
+    @Test
+    fun `the console follows the zoom and stays one point under the text`() {
+        val panel = KtsIdlePanel(session(), direct)
+        assertEquals(13, panel.consoleFontSize(), "the console used to be a fixed 13 pt")
+
+        onEdt { panel.zoomBy(2) }
+
+        assertEquals(15, panel.consoleFontSize())
+        assertEquals(panel.editorView().fontSize - 1, panel.consoleFontSize())
+    }
+
+    @Test
+    fun `zooming says the size and reset puts it back`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        onEdt { panel.zoomBy(1) }
+        assertEquals("字号 15 pt", panel.statusText())
+
+        onEdt { panel.resetFontSize() }
+        assertEquals("字号 14 pt", panel.statusText())
+        assertEquals(14, panel.editorView().fontSize)
+    }
+
+    @Test
+    fun `a stored size is applied to the tab and the console it opens with`() {
+        val stored = TextSize(MemorySettings(mapOf(TextSize.KEY to "18")))
+        val panel = KtsIdlePanel(session(), direct, textSize = stored)
+
+        assertEquals(18, panel.editorView().fontSize)
+        assertEquals(17, panel.consoleFontSize())
     }
 
     @Test
@@ -1813,5 +1876,28 @@ class KtsIdlePanelTest {
         panel.openAbout()
 
         assertEquals(1, shown)
+    }
+
+    // ---- ADR-0038: a mixed file says so before the save rewrites every line ----
+
+    @Test
+    fun `opening a file with mixed line endings says so in the status bar`() {
+        val file = File(dir, "mixed.kts").apply { writeText("val a = 1\nval b = 2\r\n") }
+        val panel = KtsIdlePanel(session(), direct)
+
+        onEdt { panel.loadScript(file) }
+
+        assertTrue("混合行尾" in panel.statusText(), panel.statusText())
+        assertTrue("CRLF" in panel.statusText(), "the message must name what a save will write")
+    }
+
+    @Test
+    fun `a file with one convention opens without a line-ending warning`() {
+        val file = File(dir, "lf.kts").apply { writeText("val a = 1\n") }
+        val panel = KtsIdlePanel(session(), direct)
+
+        onEdt { panel.loadScript(file) }
+
+        assertEquals("已打开 lf.kts", panel.statusText())
     }
 }

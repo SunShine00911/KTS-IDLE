@@ -11,6 +11,12 @@ import kotlin.system.exitProcess
 private const val EXIT_ALREADY_RUNNING = 3
 
 /**
+ * Keeps the console attached instead of `start javaw`. The batch launcher routes it to its
+ * console branch; the application ignores it, so the flag never becomes a document path.
+ */
+private const val CONSOLE_FLAG = "--console"
+
+/**
  * Entry point. Usage: `kts-idle [script.kts]` — with a path, the script opens in
  * the editor (like `idle file.py`); without one the editor starts empty.
  *
@@ -23,8 +29,30 @@ private const val EXIT_ALREADY_RUNNING = 3
  * single-instance guard of ADR-0034 *here*: the self-check never touches the home, and the
  * acceptance driver makes a home of its own, so neither can collide with a window that is
  * already open.
+ *
+ * Logging is installed before anything else can fail, and a start-up failure ends in a
+ * dialog naming the log: the launcher hides stderr, so "no window and no message" was the
+ * whole symptom a user could report (ADR-0041).
  */
-fun main(args: Array<String>) {
+fun main(rawArgs: Array<String>) {
+    // `--console` is a launcher switch, not an application argument; dropping it here keeps
+    // it from being mistaken for a script path below.
+    val args = rawArgs.filterNot { it == CONSOLE_FLAG }
+    // The two self-check modes promise not to touch the home (ADR-0034) and are read from a
+    // real terminal, so a log file there would be both a side effect and a second copy.
+    if (args.none { it == "--selftest" || it == "--acceptance" }) {
+        AppLog.install()
+    }
+    AppLog.installUncaughtHandler()
+    try {
+        launch(args)
+    } catch (error: Throwable) {
+        AppLog.report("main failed", error)
+        throw error
+    }
+}
+
+private fun launch(args: List<String>) {
     if (args.firstOrNull() == "--selftest") {
         val session = ProcessSession()
         val code = try {
@@ -36,7 +64,7 @@ fun main(args: Array<String>) {
     }
 
     val acceptance = try {
-        AcceptanceOptions.parse(args.toList())
+        AcceptanceOptions.parse(args)
     } catch (invalid: IllegalArgumentException) {
         System.err.println("参数错误：${invalid.message}")
         exitProcess(2)
@@ -51,7 +79,34 @@ fun main(args: Array<String>) {
         exitProcess(code)
     }
 
-    SwingUtilities.invokeLater { startWindow(args.toList()) }
+    SwingUtilities.invokeLater {
+        runCatching { startWindow(args) }.onFailure(::reportStartupFailure)
+    }
+}
+
+/**
+ * The window never appeared, so the only way to say why is a dialog. It carries the log
+ * path: a user can paste that, and a stack they cannot see is worthless.
+ */
+private fun reportStartupFailure(error: Throwable) {
+    AppLog.report("start-up failed", error)
+    val log = AppLog.location
+    val message = buildString {
+        append("KTS Idle 没能启动：")
+        append(error.message ?: error::class.java.simpleName)
+        append("\n\n")
+        if (log != null) {
+            append("日志：${log.absolutePath}\n把这份日志发出来可以定位原因。")
+        } else {
+            append("日志文件没能创建；用 bin\\kts-idle.bat --console 启动可以看到控制台输出。")
+        }
+    }
+    runCatching {
+        JOptionPane.showMessageDialog(null, message, "KTS Idle 启动失败", JOptionPane.ERROR_MESSAGE)
+    }.onFailure { dialogFailure ->
+        // If the look-and-feel is what broke, the dialog cannot open either; the log can.
+        AppLog.report("start-up dialog failed", dialogFailure)
+    }
 }
 
 /**

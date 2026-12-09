@@ -3,6 +3,7 @@ package ktsidle.app
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.editor.Search
 import ktsidle.app.repl.ReplInput
+import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
 import ktsidle.core.SessionState
 import java.awt.BorderLayout
@@ -63,10 +64,16 @@ class KtsIdlePanel(
     executor: Executor = defaultRunExecutor(),
     private val runArguments: RunArguments = RunArguments(),
     private val standardInput: StandardInput = StandardInput(),
-    private val recentFiles: RecentFiles = RecentFiles()
+    private val recentFiles: RecentFiles = RecentFiles(),
+    /**
+     * Shared by every text surface in this window (ADR-0043). The default is an in-memory
+     * instance so tests and `--acceptance` never write the real registry; `IdleFrame` passes
+     * the stored one.
+     */
+    private val textSize: TextSize = TextSize()
 ) : JPanel(BorderLayout()) {
 
-    private val console = ConsoleView()
+    private val console = ConsoleView(textSize)
     private val controller = SessionController(
         session,
         console,
@@ -74,7 +81,7 @@ class KtsIdlePanel(
         onRunningChanged = { running -> runOnEdt { setRunning(running) } },
         onStateChanged = { state -> runOnEdt { showState(state) } }
     )
-    private val replInput = ReplInput().apply { onSubmit = { submitRepl(it) } }
+    private val replInput = ReplInput(textSize).apply { onSubmit = { submitRepl(it) } }
     private val findBar = FindBar().apply { isVisible = false }
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
@@ -186,6 +193,15 @@ class KtsIdlePanel(
         KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuShortcut)
     ) { sendSelectionToRepl() }
     val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
+    val zoomInAction: Action = action("放大字号", KeyStroke.getKeyStroke(KeyEvent.VK_EQUALS, menuShortcut)) {
+        zoomBy(1)
+    }
+    val zoomOutAction: Action = action("缩小字号", KeyStroke.getKeyStroke(KeyEvent.VK_MINUS, menuShortcut)) {
+        zoomBy(-1)
+    }
+    val resetZoomAction: Action = action("重置字号", KeyStroke.getKeyStroke(KeyEvent.VK_0, menuShortcut)) {
+        resetFontSize()
+    }
     val newTabAction: Action = action("新建标签", KeyStroke.getKeyStroke(KeyEvent.VK_T, menuShortcut)) { newScript() }
     val closeTabAction: Action = action("关闭标签", KeyStroke.getKeyStroke(KeyEvent.VK_W, menuShortcut)) { closeCurrentTab() }
     val saveCopyAction: Action = action(
@@ -256,7 +272,7 @@ class KtsIdlePanel(
     // ---- tabs ---------------------------------------------------------------
 
     private fun addTab(): EditorTab {
-        val tab = EditorTab()
+        val tab = EditorTab(ScriptEditor(textSize))
         tab.editor.onModified = { tabEdited(tab) }
         // Both callbacks read the *current* tab at fire time rather than capturing this one:
         // a background document still emits caret events after the user switched away, and
@@ -555,7 +571,20 @@ class KtsIdlePanel(
         // not also pay the compiler start-up. ADR-0026: only if the session is idle — opening
         // a file must never move the session away from the document that last ran.
         controller.prepare(file.absolutePath)
+        // ADR-0038 promised a note when a file mixes CRLF and LF, because the next save
+        // rewrites every line: the status bar is where the user can still decide not to.
+        statusLabel.text = openedStatus(file, loaded)
         tab.editor.focus()
+    }
+
+    /** What the status bar says after an open; mixed line endings are the only surprise. */
+    private fun openedStatus(file: File, loaded: LoadedScript): String {
+        val convention = loaded.eol.name
+        return if (loaded.mixedEol) {
+            "已打开 ${file.name} · 混合行尾，保存时会统一为 $convention"
+        } else {
+            "已打开 ${file.name}"
+        }
     }
 
     /** Saves the current tab, asking for a name when there is none yet. */
@@ -712,7 +741,11 @@ class KtsIdlePanel(
         tab.lastKnown = ScriptFiles.stamp(file)
         refreshTabTitles()
         notifyTitle()
-        statusLabel.text = "已重新加载 ${file.name}"
+        statusLabel.text = "已重新加载 ${file.name}" + if (loaded.mixedEol) {
+            " · 混合行尾，保存时会统一为 ${loaded.eol.name}"
+        } else {
+            ""
+        }
     }
 
     // ---- recent files -------------------------------------------------------
@@ -1314,6 +1347,28 @@ class KtsIdlePanel(
         JOptionPane.showInputDialog(this, "行号（或 行:列）", initial)
     }
 
+    // ---- font size (ADR-0043) ----------------------------------------------
+
+    /**
+     * One step of zoom, from the wheel or the Format menu. The size lives in [textSize] and
+     * every text surface listens to it, so this needs no per-tab loop: a tab that is created
+     * after this call is built at the new size.
+     */
+    fun zoomBy(delta: Int) = showTextSize(textSize.adjust(delta))
+
+    fun resetFontSize() = showTextSize(textSize.reset())
+
+    /**
+     * The wheel has no other feedback, and the menu item closes without a dialog: without
+     * this line a user cannot tell "one point bigger" from "already at the limit".
+     */
+    private fun showTextSize(size: Int) {
+        statusLabel.text = "字号 $size pt"
+    }
+
+    /** Test seam: what the console is actually drawn at. */
+    internal fun consoleFontSize(): Int = console.fontSize()
+
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
@@ -1358,6 +1413,10 @@ class KtsIdlePanel(
             add(javax.swing.JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
                 addActionListener { trimOnSave = isSelected }
             })
+            addSeparator()
+            add(item(zoomInAction))
+            add(item(zoomOutAction))
+            add(item(resetZoomAction))
         }
 
         val runMenu = JMenu("运行").apply {

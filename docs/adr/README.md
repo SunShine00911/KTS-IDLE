@@ -46,3 +46,6 @@
 - [0038 只支持 UTF-8 文件；行尾按文件原样保留；保存补末尾换行](./0038-utf8-only-and-eol-preservation.md)
 - [0039 构造时的会话是「未启动」，重启要在控制台留一条带时间的横幅](./0039-session-not-started-and-restart-banner.md)
 - [0040 编辑器的四件手感：Home 切换、退格按档、括号配对高亮、展开词不是补全](./0040-editor-typing-aids.md)
+- [0041 启动失败必须留痕：日志文件、全局异常处理、启动失败弹窗](./0041-startup-failures-must-leave-a-trace.md)
+- [0042 单次输出超限是截断并在文本里说明，不是「通信中断」](./0042-oversized-output-is-truncated-not-fatal.md)
+- [0043 字号是应用级设置：一个正文字号，所有文本面跟着变](./0043-one-font-size-for-the-whole-window.md)

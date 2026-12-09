@@ -1,5 +1,6 @@
 package ktsidle.app.repl
 
+import ktsidle.app.ui.TextSize
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -185,5 +186,17 @@ class ReplInputTest {
         input.pressEnter()
 
         assertEquals(emptyList<String>(), submitted)
+    }
+
+    /** ADR-0043: the prompt and the field are text, so they follow the shared size. */
+    @Test
+    fun `the input follows the window font size and stays one point under it`() {
+        val size = TextSize()
+        val shell = ReplInput(size)
+        assertEquals(TextSize.DEFAULT - 1, shell.fontSize())
+
+        size.adjust(4)
+
+        assertEquals(TextSize.DEFAULT + 3, shell.fontSize())
     }
 }

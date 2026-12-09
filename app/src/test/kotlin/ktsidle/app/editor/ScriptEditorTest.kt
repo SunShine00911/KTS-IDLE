@@ -1,5 +1,6 @@
 package ktsidle.app.editor
 
+import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -176,6 +177,40 @@ class ScriptEditorTest {
             editor.dispatchWheel(rotation = -1, control = true)
         }
         assertEquals(start + 1, editor.fontSize, "Ctrl+wheel up must enlarge the text")
+    }
+
+    /** ADR-0043: the point size belongs to the window, not to this editor instance. */
+    @Test
+    fun `two editors sharing a size zoom together`() {
+        val size = TextSize()
+        val first = ScriptEditor(size)
+        val second = ScriptEditor(size)
+
+        first.adjustFontSize(2)
+
+        assertEquals(TextSize.DEFAULT + 2, second.fontSize, "a zoom in one tab must reach the others")
+        assertEquals(first.fontSize, second.fontSize)
+    }
+
+    @Test
+    fun `an editor created after a zoom opens at that size`() {
+        val size = TextSize()
+        size.adjust(3)
+
+        assertEquals(TextSize.DEFAULT + 3, ScriptEditor(size).fontSize)
+    }
+
+    /** The text was highlighted before the zoom; it still has to grow (ADR-0043). */
+    @Test
+    fun `text already in the buffer is redrawn at the new size`() {
+        val size = TextSize()
+        val editor = ScriptEditor(size)
+        editor.setText("val answer = 42\nprintln(answer)\n")
+        assertEquals(TextSize.DEFAULT, editor.firstRunSize())
+
+        size.adjust(5)
+
+        assertEquals(TextSize.DEFAULT + 5, editor.firstRunSize())
     }
 
     @Test

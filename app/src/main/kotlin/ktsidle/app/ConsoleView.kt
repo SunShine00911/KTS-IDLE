@@ -6,8 +6,10 @@ import java.awt.Cursor
 import java.awt.Font
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
+import java.awt.event.InputEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import javax.swing.BorderFactory
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -18,6 +20,7 @@ import javax.swing.text.AttributeSet
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
+import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 
 /**
@@ -30,7 +33,7 @@ import ktsidle.core.ScriptDiagnostic
  * (ticket 04). The link is an attribute on the text, not a hyperlink component: making the
  * whole line clickable would turn the console into a field of invisible buttons.
  */
-class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
+class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLayout()), StructuredConsoleSink {
 
     /**
      * Called when the user clicks an echoed `>>>` line; the text is loaded back into the
@@ -43,7 +46,7 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
 
     private val textPane = JTextPane().apply {
         isEditable = false
-        font = Font(Font.MONOSPACED, Font.PLAIN, 13)
+        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
         background = Color(0xFBFBFB)
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
     }
@@ -57,6 +60,17 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
     private val noticeStyle = style(Color(0x6B6B6B))
     private val scrollPane = JScrollPane(textPane)
 
+    /** One queued append, and how much of it has been written. */
+    private class PendingAppend(val text: String, val style: SimpleAttributeSet, val from: Int)
+
+    /**
+     * Appends waiting for the event thread, in arrival order. A large stdout arrives as one
+     * string but is written in [CHUNK_CHARS] pieces, one per event-loop turn; queueing keeps
+     * an error printed meanwhile from jumping ahead of the stdout it followed (ADR-0042).
+     */
+    private val pendingAppends = ArrayDeque<PendingAppend>()
+    private var draining = false
+
     init {
         add(
             JLabel("控制台").apply {
@@ -67,6 +81,15 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
             BorderLayout.NORTH
         )
         add(scrollPane, BorderLayout.CENTER)
+
+        // The console zooms with everything else, and its own wheel zooms too: an editor that
+        // grows while the output it produced stays at 13 pt is the split this fixes (ADR-0043).
+        textSize.onChange { applyTextSize() }
+        textPane.addMouseWheelListener { event ->
+            if (!event.isControlDown) return@addMouseWheelListener
+            event.consume()
+            textSize.adjust(if (event.wheelRotation < 0) 1 else -1)
+        }
 
         textPane.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
@@ -154,6 +177,9 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
     }
 
     override fun clear() = runOnEdt {
+        // A queued chunk would otherwise repaint the console the user just cleared.
+        pendingAppends.clear()
+        draining = false
         textPane.document.remove(0, textPane.document.length)
     }
 
@@ -183,9 +209,45 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
     private fun append(text: String, style: SimpleAttributeSet) {
         if (text.isEmpty()) return
         runOnEdt {
-            val document: StyledDocument = textPane.styledDocument
-            document.insertString(document.length, text, style)
-            textPane.caretPosition = document.length
+            pendingAppends.addLast(PendingAppend(text, style, 0))
+            if (!draining) {
+                draining = true
+                appendNextChunk()
+            }
+        }
+    }
+
+    /**
+     * Writes the next [CHUNK_CHARS] of the oldest queued append.
+     *
+     * A single `insertString` of a whole run's output makes the event thread lay out the
+     * entire document before it can paint again: a 16 MB stdout froze the window for
+     * seconds, which reads exactly like the process being killed. Chunking leaves the queue
+     * between pieces, so repaint, scroll and Stop all stay responsive.
+     */
+    private fun appendNextChunk() {
+        val head = pendingAppends.removeFirstOrNull()
+        if (head == null) {
+            draining = false
+            return
+        }
+        val document: StyledDocument = textPane.styledDocument
+        var end = minOf(head.text.length, head.from + CHUNK_CHARS)
+        // Never split a surrogate pair: half a character renders as a replacement box.
+        if (end < head.text.length && end - 1 > head.from && Character.isHighSurrogate(head.text[end - 1])) {
+            end--
+        }
+        document.insertString(document.length, head.text.substring(head.from, end), head.style)
+        textPane.caretPosition = document.length
+        if (end < head.text.length) {
+            pendingAppends.addFirst(PendingAppend(head.text, head.style, end))
+            // One piece per turn: this is the yield that lets the window repaint, scroll and
+            // notice Stop while a huge run is still being written.
+            SwingUtilities.invokeLater { appendNextChunk() }
+        } else {
+            // Nothing left of this one; the next queued append starts now. A queued item that
+            // is itself large schedules its own yield, so this cannot become one long insert.
+            appendNextChunk()
         }
     }
 
@@ -220,9 +282,56 @@ class ConsoleView : JPanel(BorderLayout()), StructuredConsoleSink {
         StyleConstants.setForeground(this, color)
     }
 
+    /** Point size the console is drawn at; the test seam for "did the console follow". */
+    internal fun fontSize(): Int = textPane.font.size
+
+    /**
+     * Test seam: the size the first run is *drawn* at. Text already on screen follows the
+     * component font because the run carries no size of its own, and that is worth pinning:
+     * a refactor that stamps an explicit size into the runs would leave old output behind
+     * while new output arrived at the new size.
+     */
+    internal fun firstRunSize(): Int =
+        StyleConstants.getFontSize(textPane.styledDocument.getCharacterElement(0).attributes)
+
+    /**
+     * Delivers a wheel event as the platform would, so the Ctrl check in the listener is
+     * exercised rather than re-implemented by the test.
+     */
+    internal fun dispatchWheel(rotation: Int, control: Boolean) {
+        val modifiers = if (control) InputEvent.CTRL_DOWN_MASK else 0
+        textPane.dispatchEvent(
+            MouseWheelEvent(
+                textPane,
+                MouseEvent.MOUSE_WHEEL,
+                System.currentTimeMillis(),
+                modifiers,
+                0,
+                0,
+                0,
+                false,
+                MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                1,
+                rotation
+            )
+        )
+    }
+
+    private fun applyTextSize() {
+        textPane.font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
+        textPane.revalidate()
+        textPane.repaint()
+    }
+
     private companion object {
         /** Echo prefix for a submitted shell line; continuation lines use `...` and are skipped. */
         const val INPUT_PREFIX = ">>> "
+
+        /**
+         * Chars per event-loop turn. Large enough that ordinary output is still one insert,
+         * small enough that the EDT gets a chance to paint between the pieces of a huge one.
+         */
+        const val CHUNK_CHARS = 32 * 1024
 
         val LINK = Color(0x1565C0)
 

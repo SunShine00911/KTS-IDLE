@@ -20,7 +20,7 @@ internal object HelpText {
         "输出是整块回来的：脚本跑完才显示，所以「先打印菜单再等输入」的交互式程序在这里看不到菜单。",
         "标准输入只能一次性给完（Ctrl+F5 里填的那段就是全部），中途没有下一行。",
         "相对路径按启动器的目录解析，不是脚本目录。要读同目录文件，用 <tt>__FILE__</tt> 拼绝对路径。",
-        "单次输出上限 64 MB，超了会终止会话。"
+        "单次输出每路 8 MB，超出会截断并说明省略了多少，会话继续可用。"
     )
 
     fun html(entries: List<ShortcutEntry>, version: String): String = buildString {
@@ -28,6 +28,10 @@ internal object HelpText {
         append("<h1>KTS IDLE</h1>")
         append("<p><b>").append(escape(version))
         append("</b> · 解压即用、能跑 .kts 也能当 Shell 用的 Kotlin 开发环境。</p>")
+
+        append("<p>字号：<tt>Ctrl+滚轮</tt>，或 格式 → 放大/缩小/重置字号")
+        append("（<tt>Ctrl+=</tt> / <tt>Ctrl+-</tt> / <tt>Ctrl+0</tt>）。")
+        append("改一次，编辑器、行号、控制台和以后新建的标签都跟着变，下次启动还是这个字号。</p>")
 
         append("<h2>三步跑起来</h2><ol>")
         append("<li>文件 → 打开…（Ctrl+O）选一个 .kts；也可以直接写，第一次运行会先要文件名。</li>")

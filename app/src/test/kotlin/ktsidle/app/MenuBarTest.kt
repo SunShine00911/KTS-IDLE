@@ -31,6 +31,19 @@ class MenuBarTest {
     private fun items(menu: JMenu): List<JMenuItem> =
         (0 until menu.menuComponentCount).mapNotNull { menu.getMenuComponent(it) as? JMenuItem }
 
+    /** ADR-0043: zoom must be reachable without a wheel, and undoable without restarting. */
+    @Test
+    fun `format offers zoom in out and reset`() {
+        val format = menus(panel().menuBar).first { it.text == "格式" }
+        val zoom = items(format).filter { it.text?.endsWith("字号") == true }
+            .associate { it.text to it.accelerator?.let(::keyText) }
+
+        assertEquals(
+            mapOf("放大字号" to "Ctrl+=", "缩小字号" to "Ctrl+-", "重置字号" to "Ctrl+0"),
+            zoom
+        )
+    }
+
     @Test
     fun `no menu item is blank`() {
         val blank = menus(panel().menuBar).flatMap { menu ->

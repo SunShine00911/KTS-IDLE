@@ -470,10 +470,12 @@ fun windowsLauncher(mainClass: String): String = """
     |    pause
     |    exit /b 1
     |)
-    |rem Console modes (--selftest, --acceptance) stay in this window: their output and
-    |rem exit code are the result, and javaw would swallow both.
+    |rem Console modes (--selftest, --acceptance, --console) stay in this window: their output
+    |rem and exit code are the result, and javaw would swallow both. --console is the escape
+    |rem hatch when the window does not appear at all (ADR-0041).
     |if /i "%~1"=="--selftest" goto console
     |if /i "%~1"=="--acceptance" goto console
+    |if /i "%~1"=="--console" goto console
     |rem javaw keeps a console from flashing; this batch file returns immediately.
     |start "KTS IDLE" "%JAVA%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
     |exit /b 0

@@ -21,7 +21,9 @@ import ktsidle.core.protocol.EvalRequest
 import ktsidle.core.protocol.EvalResponse
 import ktsidle.core.protocol.Frames
 import ktsidle.core.protocol.Hello
+import ktsidle.core.protocol.MAX_FRAME_BYTES
 import ktsidle.core.protocol.PROTOCOL_VERSION
+import ktsidle.core.protocol.ProtocolException
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
 import ktsidle.core.windows.ChildJob
@@ -65,7 +67,13 @@ class ProcessSession(
      * (ADR-0027). The positive form exists so a test can provoke a failed exchange in
      * seconds instead of five minutes.
      */
-    private val requestTimeoutMs: Int = 0
+    private val requestTimeoutMs: Int = 0,
+    /**
+     * Where the session's own diagnostics go — a listener that threw, the child's stderr, a
+     * spawn that failed. Separate from script output on purpose, and replaceable so the
+     * window can send it to `~/.kts-idle/logs/app.log` (ADR-0041).
+     */
+    private val log: (String) -> Unit = { line -> Log.write(line) }
 ) : KtsSession, AutoCloseable {
 
     private class Child(
@@ -92,6 +100,14 @@ class ProcessSession(
     private val requestLock = ReentrantLock()
     private val listeners = CopyOnWriteArrayList<(SessionEvent) -> Unit>()
     private val requestIds = AtomicLong(0)
+
+    /**
+     * The classpath the child is started with, resolved once. The launcher hands us a
+     * wildcard entry, which only means anything relative to the directory we were started in;
+     * a child started somewhere else would not find its own main class (ADR-0023, ticket 51).
+     */
+    private val childClasspath: String by lazy { Classpath.absolutize(classpath) }
+
     private val lifecycle: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "kts-session-lifecycle").apply { isDaemon = true }
     }
@@ -278,6 +294,18 @@ class ProcessSession(
     private fun onExchangeFailure(target: Child, gen: Long, failure: Exception): Nothing {
         if (synchronized(stateLock) { generation } != gen) {
             throw SessionReplacedException("执行进程已被替换：${failure.message}")
+        }
+        if (failure is ProtocolException) {
+            // The child is alive and speaking; it sent a frame we refuse. The stream is
+            // desynced either way, so the pipe has to go — but calling this "通信中断"
+            // reports a cause that did not happen and hides the real one, which is that a
+            // single response outgrew the protocol's ceiling (ADR-0042).
+            val survived = target.isAlive
+            if (survived) target.kill()
+            val notice = "本次结果超过协议单帧上限（${MAX_FRAME_BYTES / (1024 * 1024)} MB），" +
+                "已丢弃该次结果并重置会话"
+            onChildExit(target, exitCodeOf(target), notice)
+            throw SessionCrashedException(notice, failure)
         }
         if (failure is IOException) {
             // The pipe is gone either way: a dead child cannot answer, and a live one whose
@@ -501,7 +529,7 @@ class ProcessSession(
                 javaExecutable.absolutePath,
                 "-Dfile.encoding=UTF-8",
                 "-cp",
-                classpath,
+                childClasspath,
                 mainClass,
                 "--port",
                 server.localPort.toString(),
@@ -540,6 +568,10 @@ class ProcessSession(
             connection.soTimeout = startupTimeoutMs.toInt()
             return Child(started, connection, source, sink)
         } catch (failure: Exception) {
+            // The launcher that needs this most hides stderr (`start javaw`), so the reason a
+            // spawn failed has to reach the log before the exception is rethrown (ADR-0041).
+            log("[session] cannot start the execution process: ${failure::class.java.name}: ${failure.message}")
+            failure.stackTrace.take(LOG_FRAMES).forEach { frame -> log("[session]     at $frame") }
             runCatching { process?.destroyForcibly() }
             throw IllegalStateException("无法启动执行进程：${failure.message}", failure)
         } finally {
@@ -569,16 +601,21 @@ class ProcessSession(
     private fun notify(event: SessionEvent) {
         listeners.forEach { listener ->
             runCatching { listener(event) }.onFailure { failure ->
-                System.err.println("[session] listener failed: $failure")
+                log("[session] a listener failed: ${failure::class.java.name}: ${failure.message}")
+                failure.stackTrace.take(LOG_FRAMES).forEach { frame -> log("[session]     at $frame") }
             }
         }
     }
 
+    /**
+     * The child's stderr is diagnostics about the host itself, never user output. It goes to
+     * the same place as everything else: with `javaw` there is no console to print to.
+     */
     private fun drainChildError(childProcess: Process) {
         val thread = Thread({
             runCatching {
                 childProcess.errorStream.bufferedReader().forEachLine { line ->
-                    if (line.isNotBlank()) System.err.println("[host] $line")
+                    if (line.isNotBlank()) log("[host] $line")
                 }
             }
         }, "kts-host-stderr")
@@ -589,6 +626,9 @@ class ProcessSession(
     private companion object {
         /** One automatic retry per crash; a second failure surfaces as [SessionState.Unavailable]. */
         const val MAX_RECOVERY_ATTEMPTS = 2
+
+        /** A spawn failure's stack is short; the point is the exception chain, not every frame. */
+        const val LOG_FRAMES = 12
 
         fun defaultJavaExecutable(): File {
             val home = System.getProperty("java.home")
