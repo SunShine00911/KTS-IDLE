@@ -35,7 +35,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Undo / Redo | `undo.py` 按字符类合并 | 齐（ADR-0040） | 对齐 |
 | Select All / Cut / Copy / Paste | 标准绑定 | 齐 | 对齐 |
 | Find… / Find Again / Find Selection | `search.py` | 齐（查找条、计数、Ctrl+F3 用选区） | 对齐 |
-| Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | 无 | 补（小—中）：扫目录 + 增量结果，双击跳转 |
+| Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | 无 | 对齐（A1 绿，2026-12-09）：目录 + 通配 + 区分大小写/整词，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 14 + `KtsIdlePanelTest` 3 + `MenuBarTest` 1） |
 | Replace… | `replace.py` | 齐（单次/全部，整体一次撤销） | 对齐 |
 | Go to Line… | `editor.goto_line_event` | 齐（Ctrl+G） | 对齐 |
 | Show Completions（Ctrl+Space，闲置 2000 ms 自动弹） | `autocomplete.py` + `autocomplete_w.py` | 无 | 延后：需要 K2 分析 API 拿到符号集；与调试器并列为两个最大单项 |
@@ -156,7 +156,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `undo.py` | 撤销分组 | 齐（按字符类合并，ADR-0040） | 对齐 |
 | `filelist.py`、`window.py` | 窗口/文档登记，IDLE 多窗口的中心 | `documents` + `JTabbedPane` | 对齐（形态见 ADR-0025） |
 | `search.py`、`searchbase.py`、`searchengine.py`、`replace.py`、`query.py` | 查找、替换、对话框基类 | `Search`、`FindBar`、`ScriptDialogs` | 对齐 |
-| `grep.py` | 文件内搜索（A1 的参照物） | 无 | 补（A1） |
+| `grep.py` | 文件内搜索 | `SearchInFiles` + `FindInFilesWindow` | 对齐（A1） |
 | `history.py` | Shell 历史环 | `SubmissionHistory` | 对齐 |
 | `pyshell.py` | Shell：提示符、中断、重启、跳转 | `ConsoleView` + `ReplInput` + `SessionController` | 对齐（底栏输入，ADR-0019） |
 | `squeezer.py` | 长输出折叠 | 无（8 MB 截断） | 补（0.2） |

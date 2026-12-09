@@ -1,0 +1,200 @@
+package ktsidle.app
+
+import ktsidle.core.Log
+import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.PathMatcher
+import java.util.regex.Pattern
+
+/** One matching line, in the terms the editor can jump to (1-based line and column). */
+internal data class FileHit(
+    val file: File,
+    val line: Int,
+    val column: Int,
+    val preview: String
+)
+
+/**
+ * What a search produced. Every non-hit count is here because silently returning fewer results
+ * is the one failure a search tool must not have: "no matches" and "I could not read 12 files"
+ * mean different things to the person deciding where the function they deleted went.
+ */
+internal data class SearchOutcome(
+    val hits: List<FileHit> = emptyList(),
+    val truncated: Boolean = false,
+    val skippedFiles: Int = 0,
+    val scannedFiles: Int = 0,
+    val cancelled: Boolean = false
+)
+
+/**
+ * Ticket 01: search the text of every file under a directory (IDLE's `grep.py`).
+ *
+ * Deliberately not a project index. The directory is whatever the user points at, the pattern
+ * is a glob on the file name, and nothing is cached between runs — a `.kts` is small enough
+ * that re-reading is cheaper than owning a cache that goes stale.
+ */
+internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
+
+    /**
+     * Runs the search on the calling thread; [onBatch] receives hits file by file so a caller
+     * on a worker thread can fill its list without waiting for the whole walk.
+     *
+     * [cancel] is polled before each file. It cannot interrupt a read in progress, which is
+     * why the granularity is a file rather than a line: a single file read is milliseconds.
+     */
+    fun run(
+        root: File,
+        glob: String,
+        query: String,
+        caseSensitive: Boolean,
+        wholeWord: Boolean,
+        cancel: () -> Boolean = { false },
+        onBatch: (List<FileHit>) -> Unit = {}
+    ): SearchOutcome {
+        if (query.isBlank()) return SearchOutcome()
+        val matcher = matcherFor(glob)
+        val pattern = patternFor(query, caseSensitive, wholeWord)
+
+        val hits = mutableListOf<FileHit>()
+        var skipped = 0
+        var scanned = 0
+
+        for (file in candidates(root, matcher)) {
+            // Polling instead of interrupting: a read is milliseconds, so the next file is a
+            // fine place to notice a cancel.
+            if (cancel()) return outcome(hits, skipped, scanned, truncated = false, cancelled = true)
+            val text = read(file)
+            if (text == null) {
+                skipped++
+            } else {
+                scanned++
+                val batch = hitsIn(file, text, pattern)
+                val room = limit - hits.size
+                if (batch.size > room) {
+                    hits += batch.take(room)
+                    return outcome(hits, skipped, scanned, truncated = true, cancelled = false)
+                }
+                if (batch.isNotEmpty()) {
+                    onBatch(batch)
+                    hits += batch
+                }
+            }
+        }
+
+        return outcome(hits, skipped, scanned, truncated = false, cancelled = false)
+    }
+
+    /**
+     * Same decoder as the editor (ADR-0038): a file the editor refuses to open is a file whose
+     * columns we cannot honestly report either. The count is the useful report; the exception
+     * goes to the log because a directory that fails on every file is worth diagnosing.
+     */
+    private fun read(file: File): String? = try {
+        ScriptFiles.load(file).text
+    } catch (unreadable: Exception) {
+        Log.write("[find] skipped ${file.absolutePath}: ${unreadable::class.java.name}: ${unreadable.message}")
+        null
+    }
+
+    private fun outcome(
+        hits: List<FileHit>,
+        skipped: Int,
+        scanned: Int,
+        truncated: Boolean,
+        cancelled: Boolean
+    ) = SearchOutcome(
+        hits = hits.sortedWith(compareBy({ it.file.absolutePath }, { it.line })),
+        truncated = truncated,
+        skippedFiles = skipped,
+        scannedFiles = scanned,
+        cancelled = cancelled
+    )
+
+    /** Every readable line, one hit per line even when the query appears twice in it. */
+    private fun hitsIn(file: File, text: String, pattern: Pattern): List<FileHit> {
+        val hits = mutableListOf<FileHit>()
+        var lineNumber = 1
+        var index = 0
+        while (index <= text.length) {
+            val next = text.indexOf('\n', index)
+            val end = if (next < 0) text.length else next
+            val line = text.substring(index, end)
+            val found = pattern.matcher(line)
+            if (found.find()) {
+                hits += FileHit(file, lineNumber, found.start() + 1, preview(line))
+            }
+            if (next < 0) break
+            index = next + 1
+            lineNumber++
+        }
+        return hits
+    }
+
+    private fun preview(line: String): String {
+        val trimmed = line.trim()
+        return if (trimmed.length > PREVIEW_CHARS) trimmed.take(PREVIEW_CHARS - 1) + "…" else trimmed
+    }
+
+    /**
+     * Hidden directories are skipped (`.git` is not a place to search for code), but the root
+     * is exempt: pointing the dialog at a hidden directory is an explicit request.
+     * Symlinked directories are skipped because a link back up the tree turns the walk into a
+     * loop.
+     */
+    private fun candidates(root: File, matcher: PathMatcher?): Sequence<File> =
+        root.walkTopDown().onEnter { dir ->
+            dir.isDirectory &&
+                (dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath())))
+        }.filter { it.isFile && (matcher == null || matcher.matches(it.toPath().fileName)) }
+
+    private fun matcherFor(glob: String): PathMatcher? {
+        val trimmed = glob.trim()
+        if (trimmed.isEmpty()) return null
+        return FileSystems.getDefault().getPathMatcher("glob:$trimmed")
+    }
+
+    /**
+     * A word boundary here is the identifier alphabet, not `\b`: `$` is part of a Kotlin name,
+     * and `\w` is ASCII unless asked otherwise, which would make `整词` behave differently for
+     * a name with an accent.
+     */
+    private fun patternFor(query: String, caseSensitive: Boolean, wholeWord: Boolean): Pattern {
+        val quoted = Pattern.quote(query)
+        val body = if (wholeWord) "(?<![\\p{L}\\p{N}_$])$quoted(?![\\p{L}\\p{N}_$])" else quoted
+        val flags = if (caseSensitive) 0 else Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+        return Pattern.compile(body, flags)
+    }
+
+    internal companion object {
+        const val DEFAULT_LIMIT = 2000
+        const val PREVIEW_CHARS = 160
+    }
+}
+
+/**
+ * The two things the dialog remembers: where the user last searched, and with what pattern.
+ *
+ * Its own object rather than a field on the panel because it is the same kind of thing as
+ * [RunArguments]: a per-user preference with a default that must survive a restart without
+ * forcing tests to write the real registry.
+ */
+class SearchPreferences(private val settings: Settings = PrefsSettings) {
+
+    var directory: File?
+        get() = settings.get(KEY_DIRECTORY)?.let(::File)?.takeIf { it.isDirectory }
+        set(value) {
+            if (value == null) settings.remove(KEY_DIRECTORY) else settings.put(KEY_DIRECTORY, value.absolutePath)
+        }
+
+    var glob: String
+        get() = settings.get(KEY_GLOB) ?: DEFAULT_GLOB
+        set(value) = settings.put(KEY_GLOB, value.trim().ifEmpty { DEFAULT_GLOB })
+
+    companion object {
+        const val DEFAULT_GLOB = "*.kts"
+        private const val KEY_DIRECTORY = "find/in-files/directory"
+        private const val KEY_GLOB = "find/in-files/glob"
+    }
+}

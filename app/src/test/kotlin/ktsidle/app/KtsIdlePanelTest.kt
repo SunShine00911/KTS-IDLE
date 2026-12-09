@@ -1935,4 +1935,53 @@ class KtsIdlePanelTest {
 
         assertFalse(second.lineNumbersVisible(), "a new window ignored the stored preference")
     }
+
+    // ---- ticket 01: Find in Files --------------------------------------------
+
+    @Test
+    fun `alt-f3 seeds the search with the document's directory, pattern and word`() {
+        val file = File(dir, "seed.kts").apply { writeText("val greeting = 1") }
+        val panel = KtsIdlePanel(
+            session(), direct, searchPreferences = SearchPreferences(MemorySettings())
+        )
+        onEdt { panel.loadScript(file) }
+        var seen: FindInFilesWindow.FindInFilesRequest? = null
+        panel.displayFindInFiles = { seen = it }
+
+        onEdt { panel.openFindInFiles() }
+
+        val request = seen ?: error("the dialog was never asked to open")
+        assertEquals(dir.absolutePath, request.directory.absolutePath)
+        assertEquals("*.kts", request.glob)
+        assertEquals("val", request.query, "the word under the caret should seed the query")
+    }
+
+    @Test
+    fun `the last searched directory wins over the document's own`() {
+        val elsewhere = File(dir, "lib").apply { mkdirs() }
+        val store = MemorySettings()
+        SearchPreferences(store).directory = elsewhere
+        val file = File(dir, "seed.kts").apply { writeText("val a = 1") }
+        val panel = KtsIdlePanel(
+            session(), direct, searchPreferences = SearchPreferences(store)
+        )
+        onEdt { panel.loadScript(file) }
+        var seen: FindInFilesWindow.FindInFilesRequest? = null
+        panel.displayFindInFiles = { seen = it }
+
+        onEdt { panel.openFindInFiles() }
+
+        assertEquals(elsewhere.absolutePath, seen!!.directory.absolutePath)
+    }
+
+    @Test
+    fun `a hit opens the file it names and puts the caret on the line`() {
+        val target = File(dir, "hit.kts").apply { writeText("one\ntwo") }
+        val panel = KtsIdlePanel(session(), direct)
+
+        onEdt { panel.openHit(FileHit(target, 2, 2, "two")) }
+
+        assertEquals("one\ntwo", panel.scriptText())
+        assertTrue(panel.positionText().startsWith("Ln 2"), panel.positionText())
+    }
 }

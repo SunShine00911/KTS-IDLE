@@ -154,6 +154,24 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 01: Find in Files lives in Edit, on Alt+F3, next to the other find commands. */
+    @Test
+    fun `edit offers find in files on alt f3`() {
+        val edit = menus(panel().menuBar).first { it.text == "编辑" }
+        val labels = items(edit).map { it.text }
+        val entry = items(edit).firstOrNull { it.text == "查找在文件里…" }
+
+        assertNotNull(entry, "the Edit menu has no Find in Files entry: $labels")
+        assertEquals(
+            keyText(KeyStroke.getKeyStroke(KeyEvent.VK_F3, java.awt.event.InputEvent.ALT_DOWN_MASK)),
+            keyText(entry!!.accelerator!!)
+        )
+        assertTrue(
+            labels.indexOf("查找在文件里…") < labels.indexOf("替换…"),
+            "the find commands should stay together: $labels"
+        )
+    }
+
     /** Ticket 45: Alt+/ recycles the buffer's own words — the one completion-adjacent key. */
     @Test
     fun `edit offers expand word on alt slash`() {

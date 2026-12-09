@@ -1,0 +1,193 @@
+package ktsidle.app
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/**
+ * Ticket 01. The search is a pure walk over files, so it is tested without opening the dialog —
+ * the dialog only has to hand over four values and render what comes back.
+ *
+ * The cases that matter are the ones where a naive implementation returns "no matches" for a
+ * reason the user cannot see: a non-UTF-8 file, a pattern that hid half the directory, a hit
+ * cap, and a cancel.
+ */
+class SearchInFilesTest {
+
+    @TempDir
+    lateinit var dir: File
+
+    private fun write(name: String, text: String): File =
+        File(dir, name).apply {
+            parentFile.mkdirs()
+            writeText(text)
+        }
+
+    private fun search(
+        query: String,
+        glob: String = "*.kts",
+        caseSensitive: Boolean = true,
+        wholeWord: Boolean = false,
+        limit: Int = SearchInFiles.DEFAULT_LIMIT,
+        cancel: () -> Boolean = { false }
+    ): SearchOutcome = SearchInFiles(limit).run(dir, glob, query, caseSensitive, wholeWord, cancel)
+
+    @Test
+    fun `reports one hit per matching line with its line and column`() {
+        write("a.kts", "val one = 1\nprintln(\"one\")\nval three = 3")
+
+        val outcome = search("one")
+
+        assertEquals(listOf(1 to 5, 2 to 10), outcome.hits.map { it.line to it.column })
+        assertEquals(1, outcome.scannedFiles)
+    }
+
+    @Test
+    fun `a line with two occurrences is one hit, at the first one`() {
+        write("a.kts", "one(one)")
+
+        val outcome = search("one")
+
+        assertEquals(1, outcome.hits.size)
+        assertEquals(1, outcome.hits.single().column)
+    }
+
+    @Test
+    fun `case sensitivity is honored both ways`() {
+        write("a.kts", "Foo\nfoo")
+
+        assertEquals(listOf(2), search("foo", caseSensitive = true).hits.map { it.line })
+        assertEquals(listOf(1, 2), search("foo", caseSensitive = false).hits.map { it.line })
+    }
+
+    @Test
+    fun `whole word does not match inside a longer identifier`() {
+        write("a.kts", "fooBar()\nfoo()\nmy_foo")
+
+        val outcome = search("foo", wholeWord = true)
+
+        assertEquals(listOf(2), outcome.hits.map { it.line }, outcome.hits.toString())
+    }
+
+    @Test
+    fun `the glob decides which files are opened at all`() {
+        write("a.kts", "needle")
+        write("b.kt", "needle")
+        write("c.txt", "needle")
+
+        assertEquals(listOf("a.kts"), search("needle").hits.map { it.file.name })
+        assertEquals(listOf("b.kt"), search("needle", glob = "*.kt").hits.map { it.file.name })
+    }
+
+    @Test
+    fun `subdirectories are searched`() {
+        write("lib/deep/a.kts", "needle")
+
+        assertEquals(listOf("a.kts"), search("needle").hits.map { it.file.name })
+    }
+
+    @Test
+    fun `hidden directories are skipped, but an explicitly chosen hidden root is not`() {
+        write(".git/hooks/a.kts", "needle")
+
+        assertTrue(search("needle").hits.isEmpty())
+
+        val outcome = SearchInFiles().run(File(dir, ".git"), "*.kts", "needle", true, false)
+        assertEquals(1, outcome.hits.size, "the root the user pointed at must be searched")
+    }
+
+    @Test
+    fun `a file the editor would refuse is skipped and counted`() {
+        write("good.kts", "needle")
+        // GBK bytes for 中文: valid as UTF-8 by structure, invalid as a sequence.
+        File(dir, "legacy.kts").writeBytes(byteArrayOf(0xD6u.toByte(), 0xD0u.toByte(), 0xCEu.toByte(), 0xC4u.toByte()))
+
+        val outcome = search("needle")
+
+        assertEquals(1, outcome.hits.size)
+        assertEquals(1, outcome.skippedFiles)
+    }
+
+    @Test
+    fun `hits stop at the limit and say so`() {
+        write("a.kts", (1..5).joinToString("\n") { "needle $it" })
+
+        val outcome = search("needle", limit = 2)
+
+        assertEquals(2, outcome.hits.size)
+        assertTrue(outcome.truncated)
+    }
+
+    @Test
+    fun `cancel stops the walk before the next file`() {
+        write("a.kts", "needle")
+        write("b.kts", "needle")
+        var asked = 0
+
+        val outcome = search("needle") { asked++; asked > 1 }
+
+        assertTrue(outcome.cancelled)
+        assertEquals(1, outcome.hits.size, "the file already read is not thrown away")
+    }
+
+    @Test
+    fun `an empty query searches nothing`() {
+        write("a.kts", "needle")
+
+        val outcome = search("   ")
+
+        assertTrue(outcome.hits.isEmpty())
+        assertEquals(0, outcome.scannedFiles)
+        assertFalse(outcome.truncated)
+    }
+
+    @Test
+    fun `previews are trimmed and cut, but the column is not`() {
+        write("a.kts", "        " + "x".repeat(300) + "needle")
+
+        val hit = search("needle").hits.single()
+
+        assertTrue(hit.preview.length <= SearchInFiles.PREVIEW_CHARS, "${hit.preview.length}")
+        assertTrue(hit.preview.endsWith("…"))
+        assertTrue(!hit.preview.startsWith(" "), "the preview kept the indentation")
+        assertEquals(309, hit.column)
+    }
+
+    @Test
+    fun `results are ordered by path then line`() {
+        write("b.kts", "needle\nneedle")
+        write("a.kts", "needle")
+
+        val outcome = search("needle")
+
+        assertEquals(
+            listOf("a.kts" to 1, "b.kts" to 1, "b.kts" to 2),
+            outcome.hits.map { it.file.name to it.line }
+        )
+    }
+
+    @Test
+    fun `the directory and pattern are remembered across instances`() {
+        val store = MemorySettings()
+        val first = SearchPreferences(store)
+        first.directory = dir
+        first.glob = "*.kt"
+
+        val second = SearchPreferences(store)
+
+        assertEquals(dir.absolutePath, second.directory?.absolutePath)
+        assertEquals("*.kt", second.glob)
+    }
+
+    @Test
+    fun `an empty pattern falls back to the shipped default`() {
+        val preferences = SearchPreferences(MemorySettings())
+
+        preferences.glob = "   "
+
+        assertEquals("*.kts", preferences.glob)
+    }
+}

@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.editor.Search
+import ktsidle.app.editor.Words
 import ktsidle.app.repl.ReplInput
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
@@ -77,7 +78,9 @@ class KtsIdlePanel(
      * tab including the ones opened later. In-memory by default so tests never touch the user's
      * registry; `IdleFrame` passes the stored one.
      */
-    private val editorPreferences: EditorPreferences = EditorPreferences(MemorySettings())
+    private val editorPreferences: EditorPreferences = EditorPreferences(MemorySettings()),
+    /** Where Find in Files starts next time (ticket 01); per-user, like the run arguments. */
+    private val searchPreferences: SearchPreferences = SearchPreferences()
 ) : JPanel(BorderLayout()) {
 
     private val console = ConsoleView(textSize)
@@ -1214,6 +1217,14 @@ class KtsIdlePanel(
     val goToLineAction: Action = action("转到行…", KeyStroke.getKeyStroke(KeyEvent.VK_G, menuShortcut)) {
         goToLine()
     }
+    /**
+     * Ticket 01: `Alt+F3` is IDLE's binding for Find in Files, and it collides with nothing —
+     * `F3` is Find Next and `Ctrl+F3` is "find the selection".
+     */
+    val findInFilesAction: Action = action(
+        "查找在文件里…",
+        KeyStroke.getKeyStroke(KeyEvent.VK_F3, InputEvent.ALT_DOWN_MASK)
+    ) { openFindInFiles() }
     val commentAction: Action = action("注释/取消注释", KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, menuShortcut)) {
         currentTab().editor.toggleComment()
     }
@@ -1263,6 +1274,47 @@ class KtsIdlePanel(
     }
 
     internal fun findBarView(): FindBar = findBar
+
+    /**
+     * Opens the search window, seeded from the document in front: its directory, the selection
+     * or the word under the caret, and whatever directory/pattern the last search used.
+     *
+     * A remembered directory wins over the document's own: the user who searched `/work/lib`
+     * yesterday means that directory again, not the folder of whatever tab happens to be open.
+     */
+    fun openFindInFiles() {
+        val tab = currentTab()
+        val directory = searchPreferences.directory
+            ?: tab.file?.absoluteFile?.parentFile
+            ?: File(System.getProperty("user.home"))
+        val selection = tab.editor.selectedText().takeIf { it.isNotBlank() && '\n' !in it }
+        val query = selection ?: Words.at(tab.editor.text(), tab.editor.caretOffset()) ?: ""
+        displayFindInFiles(
+            FindInFilesWindow.FindInFilesRequest(directory, searchPreferences.glob, query)
+        )
+    }
+
+    /** Test seam: a modeless dialog would still need a display; tests assert what it was given. */
+    internal var displayFindInFiles: (FindInFilesWindow.FindInFilesRequest) -> Unit = { request ->
+        FindInFilesWindow(
+            SwingUtilities.getWindowAncestor(this),
+            request,
+            searchPreferences,
+            ::openHit
+        ).isVisible = true
+    }
+
+    /**
+     * A hit lands in the tab that already holds the file, or opens one. Opening can fail the
+     * same ways a manual open fails (not UTF-8, gone), and the status bar has already said so.
+     */
+    internal fun openHit(hit: FileHit) {
+        val already = documents.firstOrNull { it.isBoundTo(hit.file) }
+        if (already == null) loadScript(hit.file)
+        val tab = documents.firstOrNull { it.isBoundTo(hit.file) } ?: return
+        select(tab)
+        tab.editor.reveal(hit.line, hit.column)
+    }
 
     /** Recomputes matches from the current tab; the bar shows `current/total`. */
     private fun refreshMatches() {
@@ -1434,6 +1486,7 @@ class KtsIdlePanel(
             add(item(findNextAction))
             add(item(findPreviousAction))
             add(item(findSelectionAction))
+            add(item(findInFilesAction))
             add(item(replaceAction))
             add(item(goToLineAction))
             addSeparator()
