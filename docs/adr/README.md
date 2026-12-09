@@ -49,3 +49,5 @@
 - [0041 启动失败必须留痕：日志文件、全局异常处理、启动失败弹窗](./0041-startup-failures-must-leave-a-trace.md)
 - [0042 单次输出超限是截断并在文本里说明，不是「通信中断」](./0042-oversized-output-is-truncated-not-fatal.md)
 - [0043 字号是应用级设置：一个正文字号，所有文本面跟着变](./0043-one-font-size-for-the-whole-window.md)
+- [0044 范围由 IDLE 源码决定：一张台账 + 一个可重跑的枚举](./0044-idle-source-is-the-scope-oracle.md)
+- [0045 缩进宽度默认 4，可配置为 2/4/8](./0045-indent-width-is-configurable.md)
