@@ -13,8 +13,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.awt.HeadlessException
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
+import java.awt.print.PrinterException
 import java.io.File
 import java.util.concurrent.Executor
 import javax.swing.SwingUtilities
@@ -2170,5 +2172,89 @@ class KtsIdlePanelTest {
 
         assertFalse(panel.trimOnSave)
         assertFalse(EditorPreferences(store).trimOnSave, "the next window has to see the dialog's answer")
+    }
+
+    // ---- ticket 07: printing ------------------------------------------------
+
+    @Test
+    fun `ctrl-p hands the current document to the printer`() {
+        val panel = panelWithText("println(1)\n")
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(into = printed) }
+
+        onEdt { panel.printAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "print")) }
+
+        assertEquals(1, printed.size, "the printer was asked once, or not at all")
+        assertEquals("println(1)\n", printed[0].text)
+        assertEquals("edit.kts", printed[0].title)
+    }
+
+    /** ADR-0032: the buffer is in memory, so there is nothing to save before printing it. */
+    @Test
+    fun `an untitled document prints too and says it has no file`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("println(2)")
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(into = printed) }
+
+        onEdt { panel.printDocument() }
+
+        assertEquals(PrintLayout.UNTITLED, printed.single().title)
+        assertEquals("println(2)", printed.single().text)
+    }
+
+    @Test
+    fun `a cancelled print dialog prints nothing and says nothing`() {
+        val panel = panelWithText("println(1)\n")
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(accept = false, into = printed) }
+        var reported = ""
+        panel.reportError = { reported = it }
+        val statusBefore = panel.statusText()
+
+        onEdt { panel.printDocument() }
+
+        assertTrue(printed.isEmpty())
+        assertEquals("", reported, "a cancel is the user's own decision, not a failure")
+        assertEquals(statusBefore, panel.statusText())
+    }
+
+    @Test
+    fun `a refused job is reported in one sentence`() {
+        val panel = panelWithText("println(1)\n")
+        panel.printer = { FakePrinter(failure = PrinterException("no paper")) }
+        var reported = ""
+        panel.reportError = { reported = it }
+
+        onEdt { panel.printDocument() }
+
+        assertEquals("打印失败：no paper", reported)
+    }
+
+    @Test
+    fun `a machine that cannot make a job at all is reported, not thrown`() {
+        val panel = panelWithText("println(1)\n")
+        panel.printer = { throw HeadlessException("no desktop") }
+        var reported = ""
+        panel.reportError = { reported = it }
+
+        onEdt { panel.printDocument() }
+
+        assertEquals("打印失败：no desktop", reported)
+    }
+}
+
+/** Stands in for the printer: no dialog, no paper, but it records what it was given. */
+private class FakePrinter(
+    private val accept: Boolean = true,
+    private val failure: Exception? = null,
+    private val into: MutableList<PrintDocument> = mutableListOf()
+) : Printer {
+
+    override fun confirm(): Boolean = accept
+
+    override fun print(document: PrintDocument) {
+        if (failure != null) throw failure
+        into += document
     }
 }

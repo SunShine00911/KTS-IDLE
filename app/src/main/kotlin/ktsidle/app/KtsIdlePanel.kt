@@ -7,6 +7,7 @@ import ktsidle.app.editor.Words
 import ktsidle.app.repl.ReplInput
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
+import ktsidle.core.Log
 import ktsidle.core.SessionState
 import java.awt.BorderLayout
 import java.awt.Color
@@ -1636,6 +1637,58 @@ class KtsIdlePanel(
     /** Test seam: the width the tab in front would use for its next Enter. */
     internal fun indentWidth(): Int = currentTab().editor.indentWidth()
 
+    // ---- printing (ticket 07) -----------------------------------------------
+
+    /**
+     * Where the printer comes from. A factory rather than an instance because
+     * `PrinterJob.getPrinterJob()` throws on a machine with no printing subsystem: asking at
+     * menu-build time would take the whole window down over a feature nobody has used yet.
+     */
+    internal var printer: () -> Printer = { SystemPrinter() }
+
+    val printAction: Action = action(
+        "打印…",
+        KeyStroke.getKeyStroke(KeyEvent.VK_P, menuShortcut)
+    ) { printDocument() }
+
+    /**
+     * `文件 → 打印…`: the buffer in front, on paper.
+     *
+     * A document with no file prints too — the text is in memory, so there is nothing to save
+     * first (that is the difference from IDLE, which has to write one to hand over a filename).
+     * A cancelled dialog is silent by design: the user changed their mind, and a notice would
+     * be reporting their own decision back at them.
+     */
+    fun printDocument() {
+        val tab = currentTab()
+        val document = PrintDocument(
+            text = tab.editor.text(),
+            title = tab.file?.name ?: PrintLayout.UNTITLED,
+            font = tab.editor.textFont(),
+            tabWidth = editorPreferences.indentWidth
+        )
+        val job = try {
+            printer()
+        } catch (failure: Exception) {
+            reportPrintFailure(failure)
+            return
+        }
+        try {
+            if (!job.confirm()) return
+            job.print(document)
+            statusLabel.text = "已送打印"
+        } catch (failure: Exception) {
+            reportPrintFailure(failure)
+        }
+    }
+
+    /** ADR-0041: the user gets the reason in one sentence, `app.log` keeps the detail. */
+    private fun reportPrintFailure(failure: Exception) {
+        val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure::class.java.simpleName
+        Log.write("[print] ${failure::class.java.name}: $reason")
+        reportError("打印失败：$reason")
+    }
+
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
@@ -1647,6 +1700,8 @@ class KtsIdlePanel(
             add(item(saveAction))
             add(item(saveAsAction))
             add(item(saveCopyAction))
+            addSeparator()
+            add(item(printAction))
             addSeparator()
             add(recentMenu)
             addSeparator()

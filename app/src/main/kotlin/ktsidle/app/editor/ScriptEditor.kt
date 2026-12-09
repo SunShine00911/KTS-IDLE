@@ -164,6 +164,13 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
 
     internal fun indentWidth(): Int = indentStyle.width
 
+    /**
+     * The font the body is actually drawn in, for printing (ticket A7). Printing should look
+     * like the page the user was reading, and this is the only place that knows both the
+     * family and the shared size.
+     */
+    internal fun textFont(): Font = textPane.font
+
     /** Shows or hides the block-context strip (ticket 02). Width-independent by design. */
     fun setCodeContextVisible(visible: Boolean) {
         codeContextVisible = visible

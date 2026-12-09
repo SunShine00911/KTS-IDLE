@@ -25,7 +25,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Module Browser | `browser.py` | 无 | 不做：需要类/包内省与 import 图，Kotlin 脚本没有等价模型 |
 | Path Browser | `pathbrowser.py` | 无 | 不做：同上，它是 `sys.path` 的树视图 |
 | Save / Save As… / Save Copy As… | `iomenu` | 齐 | 对齐 |
-| Print Window… | `iomenu.print_window`：存临时文件交给系统打印命令 | 无 | 补（小—中）：用 `PrinterJob` 直接排版，比 IDLE 的「临时文件 + `notepad /p`」更靠谱 |
+| Print Window… | `iomenu.print_window`：存临时文件交给系统打印命令 | 文件 → 打印…（Ctrl+P），`PrinterJob` 直接排版 | 对齐（A7 绿，2026-12-09）：未保存的文档也能打；正文不加行号，页眉文件名、页脚页码，长行在词边界折行（`PrintingTest` 12 + `KtsIdlePanelTest` 5 + `MenuBarTest` 1） |
 | Close Window / Exit IDLE | `editor.close_event` | 关闭标签 / 退出 | 对齐 |
 
 ### 编辑
@@ -174,7 +174,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `macosx.py` | macOS Aqua 菜单特例 | 无 | 不做：Tk/Aqua 专属 |
 | `rpc.py`、`run.py`、`redirector.py`、`multicall.py` | 执行模型：子进程 RPC、stdout 重定向、脚本执行、远程调用转发 | 协议 v5 + `HostMain` + `ProcessSession` | 对齐（0.2 换成流式） |
 | `runscript.py` | Run / Run Customized 的组装，含 autosave | `SessionController.runScript` | 对齐 |
-| `iomenu.py` | 打开/保存/编码判定/打印 | `ScriptFiles` + `ScriptDialogs` | 对齐；`print_window` 是 A7 |
+| `iomenu.py` | 打开/保存/编码判定/打印 | `ScriptFiles` + `ScriptDialogs` + `Printing` | 对齐（`Printing` 见 A7） |
 | `help.py`、`help_about.py` | 离线帮助、关于 | `HelpWindow`、`About` | 对齐 |
 | `util.py`、`percolator.py` | 杂项工具、Tk 事件过滤件 | `Edt.kt` 等 | 对齐（零件） |
 | `zzdummy.py` | 扩展机制的最小样例 | 无 | 不做：先有扩展机制才有它 |

@@ -192,6 +192,24 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 07: printing is a File operation, on the shortcut every editor puts there. */
+    @Test
+    fun `file offers print on ctrl p`() {
+        val file = menus(panel().menuBar).first { it.text == "文件" }
+        val entry = items(file).firstOrNull { it.text == "打印…" }
+
+        assertNotNull(entry, "the File menu has no print entry: ${items(file).map { it.text }}")
+        assertEquals(
+            keyText(
+                KeyStroke.getKeyStroke(
+                    KeyEvent.VK_P,
+                    java.awt.Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+                )
+            ),
+            keyText(entry!!.accelerator!!)
+        )
+    }
+
     /** Ticket 06: the settings dialog is one door in View, on the platform's own Ctrl+, … */
     @Test
     fun `view offers the settings dialog on ctrl comma`() {

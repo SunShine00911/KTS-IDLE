@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-09）
 
 ## 现象
 
@@ -23,17 +23,17 @@ IDLE 的做法很朴素：存成临时文件，把文件名交给系统打印命
 
 ## 任务
 
-- [ ] `Printing.kt`：把 `(text, title, font, size)` 渲染成 `Printable`，按行折行、分页、页眉页脚；纯逻辑部分（折行与分页计算）可单测。
-- [ ] `KtsIdlePanel`：`Ctrl+P` + 文件菜单项；取当前标签正文与显示名；`PrinterJob.printDialog()` → `print()`。
-- [ ] 异常路径：`PrinterException` / `HeadlessException` 统一弹窗 + 日志；无打印机时按钮可用（让系统对话框解释，而不是我们提前猜）。
-- [ ] 快捷键表与使用说明自动收录（A8）。
-- [ ] 手工验证清单写进工单 Comments：A4 纸、页边距、长行折行、多页页码、取消。
+- [x] `Printing.kt`：把 `(text, title, font, size)` 渲染成 `Printable`，按行折行、分页、页眉页脚；纯逻辑部分（折行与分页计算）可单测。
+- [x] `KtsIdlePanel`：`Ctrl+P` + 文件菜单项；取当前标签正文与显示名；`PrinterJob.printDialog()` → `print()`。
+- [x] 异常路径：`PrinterException` / `HeadlessException` 统一弹窗 + 日志；无打印机时按钮可用（让系统对话框解释，而不是我们提前猜）。
+- [x] 快捷键表与使用说明自动收录（A8）：走 `menuShortcuts`，无需另加。
+- [x] 手工验证清单写进工单 Comments（见下，本机无打印机，未出纸）：A4 纸、页边距、长行折行、多页页码、取消。
 
 ## 验收
 
-- [ ] `PrintingTest` ≥5 条：给定页面宽度与字体，长行在词边界折行；一个 120 行的文档分成 ≥2 页且不丢行；页眉含文件名；无名文档的页眉文案；空文档打印 1 页且不抛异常。
-- [ ] `KtsIdlePanelTest` ≥1 条：Ctrl+P 触发打印动作（`PrinterJob` 用可替换的接口注入，断言被调用一次且拿到当前文本）。
-- [ ] 手工：真打印机出一页，确认等宽对齐、中文不乱码。
+- [x] `PrintingTest` 12 条：给定页面宽度与字体，长行在词边界折行；一个 120 行的文档分成 ≥2 页且不丢行；页眉含文件名；无名文档的页眉文案；空文档打印 1 页且不抛异常。
+- [x] `KtsIdlePanelTest` 5 条：Ctrl+P 触发打印动作（`PrinterJob` 用可替换的接口注入，断言被调用一次且拿到当前文本）。
+- [ ] 手工：真打印机出一页，确认等宽对齐、中文不乱码。—— **未做，本机无打印机**；替代证据见 Comments。
 
 ## 不做
 
@@ -41,3 +41,32 @@ IDLE 的做法很朴素：存成临时文件，把文件名交给系统打印命
 - 不做「打印选区」（IDLE 也没有；选区打印是另一个功能）。
 - 不做导出 PDF（那是另一条路，且 `PrinterJob` 到 PDF 打印机的路子在各平台不一致，不承诺）。
 - 不打印控制台内容。
+
+## Comments
+
+### 手工验证清单（本机无打印机，未出纸）
+
+以下五项没有被验证过，**这台开发机没有可用的打印队列**，所以没有真纸证据：
+
+1. A4 纸的页边距（我们用 `PageFormat` 的可打印区，不该自己算 A4 尺寸）。
+2. 长行折行后左右是否对齐（逻辑上不超宽，`PrintingTest` 用真实 `FontMetrics` 断言过）。
+3. 多页的页码连续、没有重复页。
+4. 取消后再点一次仍然正常。
+5. 中文在纸上不是方框。
+
+替代证据（这些是跑过的）：
+
+- `PrintDocument.print` 渲染进 `BufferedImage` 有墨（`a page draws its body, heading and footing`）——这条测试当场抓到一个真 bug：`graphics.create()` 会继承调用方的笔色，测试先刷白底，于是正文也被画成白的，整页空白。现在 `print` 显式设黑墨，并把理由写在代码里（我们不打高亮，主题是台账延后项）。
+- 分页用真实 `FontMetrics` 与 360 pt 可打印宽度断言：120 行 → 3 页不丢行；200 行 → ≥2 页；所有行 `stringWidth ≤ 可打印宽度`。
+- 中文这条只能间接说明：`print` 用的是编辑器自己的逻辑字体（`textPane.font`，`PANGO`/复合字体），屏幕上的中日韩回退与打印走同一条路由。方框与否要真纸才算数。
+
+### 与工单的三处出入
+
+1. **`PrinterJob` 不直接注入，注入的是 `Printer` 接口**（`confirm()` + `print(document)`）。`KtsIdlePanelTest` 里构造真 `PrinterJob` 会去问打印子系统，`printDialog()` 还会挂起等用户——测试要断言的是「面板递给打印机的文档是什么」，不是「系统对话框长什么样」。
+2. **打印机是工厂而不是实例**（`internal var printer: () -> Printer`）。`PrinterJob.getPrinterJob()` 在完全没有打印子系统的机器上直接抛 `HeadlessException`，如果建菜单时就去拿，整个窗口会因为一个没人用过的功能起不来。
+3. **折行按测量宽度，不按列数**。工单说「按页面宽度折」，实现里就是 `metrics.stringWidth(line) <= 可打印宽度` 的真实测量：等宽字体下等价于列数，但中文注释（全角）与制表符展开之后就不等价了，按列数会折错。
+
+### 两处细节
+
+- **折行的兜底是「硬断词」，不是「弃行」**：一个比整页还长的标识符会在字符间断开；反方向的兜底是「一行都放不下就一行一个字」，保证终止而不是死循环。
+- **`tabs` 展开用 `editorPreferences.indentWidth`**（ADR-0045 的同一个数字），不是硬编码 4：纸上的缩进宽度应当和屏幕上看到的一致。
