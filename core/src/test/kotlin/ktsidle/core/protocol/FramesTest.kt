@@ -44,7 +44,7 @@ class FramesTest {
             diagnostics = listOf(WireDiagnostic("boom", DiagnosticSeverity.Error, null, 3, 9, emptyList()))
         )
 
-        val bytes = encode { Frames.writeResponse(it, original) }
+        val bytes = encode { HostFrames.writeResponse(it, original) }
         val decoded = Frames.readResponse(ByteArrayInputStream(bytes))
 
         assertEquals(original, decoded)
@@ -70,7 +70,7 @@ class FramesTest {
         )
 
         val bytes = encode {
-            Frames.writeResponse(it, response(status = ResponseStatus.Error, diagnostics = listOf(diagnostic)))
+            HostFrames.writeResponse(it, response(status = ResponseStatus.Error, diagnostics = listOf(diagnostic)))
         }
         val decoded = Frames.readResponse(ByteArrayInputStream(bytes))!!.diagnostics.single()
 
@@ -95,8 +95,8 @@ class FramesTest {
         val nullValue = response(value = null, valueType = null)
         val emptyValue = response(value = "", valueType = "")
 
-        val decodedNull = Frames.readResponse(ByteArrayInputStream(encode { Frames.writeResponse(it, nullValue) }))
-        val decodedEmpty = Frames.readResponse(ByteArrayInputStream(encode { Frames.writeResponse(it, emptyValue) }))
+        val decodedNull = Frames.readResponse(ByteArrayInputStream(encode { HostFrames.writeResponse(it, nullValue) }))
+        val decodedEmpty = Frames.readResponse(ByteArrayInputStream(encode { HostFrames.writeResponse(it, emptyValue) }))
 
         assertNull(decodedNull!!.value)
         assertNull(decodedNull.valueType)
@@ -118,7 +118,7 @@ class FramesTest {
         }
         val chunk = OutputChunk(requestId = 3, channel = OutputChannel.Stdout, seq = 11, text = big)
 
-        val bytes = encode { Frames.writeChunk(it, chunk) }
+        val bytes = encode { HostFrames.writeChunk(it, chunk) }
         val decoded = Frames.readChildFrame(ByteArrayInputStream(bytes))
 
         val output = decoded as ChildFrame.Output
@@ -129,13 +129,13 @@ class FramesTest {
     @Test
     fun `text with newlines and surrogate pairs survives`() {
         val tricky = "第一行\n第二行\r\n🙂 emoji and 汉字\t\u0000 tail"
-        val bytes = encode { Frames.writeResponse(it, response(value = tricky)) }
+        val bytes = encode { HostFrames.writeResponse(it, response(value = tricky)) }
         val decoded = Frames.readResponse(ByteArrayInputStream(bytes))
 
         assertEquals(tricky, decoded!!.value)
 
         val chunkBytes = encode {
-            Frames.writeChunk(it, OutputChunk(1, OutputChannel.Stderr, 0, tricky))
+            HostFrames.writeChunk(it, OutputChunk(1, OutputChannel.Stderr, 0, tricky))
         }
         val chunk = Frames.readChildFrame(ByteArrayInputStream(chunkBytes)) as ChildFrame.Output
         assertEquals(tricky, chunk.chunk.text)
@@ -149,9 +149,9 @@ class FramesTest {
     @Test
     fun `child frames keep their order and their stream labels`() {
         val bytes = ByteArrayOutputStream()
-        Frames.writeChunk(bytes, OutputChunk(5, OutputChannel.Stdout, 0, "out\n"))
-        Frames.writeChunk(bytes, OutputChunk(5, OutputChannel.Stderr, 1, "err\n"))
-        Frames.writeResponse(bytes, response(requestId = 5))
+        HostFrames.writeChunk(bytes, OutputChunk(5, OutputChannel.Stdout, 0, "out\n"))
+        HostFrames.writeChunk(bytes, OutputChunk(5, OutputChannel.Stderr, 1, "err\n"))
+        HostFrames.writeResponse(bytes, response(requestId = 5))
 
         val input = ByteArrayInputStream(bytes.toByteArray())
         val first = Frames.readChildFrame(input) as ChildFrame.Output
@@ -170,7 +170,7 @@ class FramesTest {
      */
     @Test
     fun `readResponse refuses a chunk instead of skipping it`() {
-        val bytes = encode { Frames.writeChunk(it, OutputChunk(1, OutputChannel.Stdout, 0, "x")) }
+        val bytes = encode { HostFrames.writeChunk(it, OutputChunk(1, OutputChannel.Stdout, 0, "x")) }
 
         val failure = assertThrows(ProtocolException::class.java) {
             Frames.readResponse(ByteArrayInputStream(bytes))
@@ -190,7 +190,7 @@ class FramesTest {
 
     @Test
     fun `frame length prefix matches the payload`() {
-        val bytes = encode { Frames.writeResponse(it, response(value = "abc")) }
+        val bytes = encode { HostFrames.writeResponse(it, response(value = "abc")) }
         val declared = ((bytes[0].toInt() and 0xFF) shl 24) or
             ((bytes[1].toInt() and 0xFF) shl 16) or
             ((bytes[2].toInt() and 0xFF) shl 8) or
@@ -285,7 +285,7 @@ class FramesTest {
 
     @Test
     fun `truncated frame is a protocol error, not a silent stop`() {
-        val bytes = encode { Frames.writeResponse(it, response(value = "hello world")) }
+        val bytes = encode { HostFrames.writeResponse(it, response(value = "hello world")) }
         val truncated = bytes.copyOf(bytes.size - 4)
 
         assertThrows(EOFException::class.java) {
