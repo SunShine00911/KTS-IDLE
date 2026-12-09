@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.editor.IndentStyle
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.editor.Search
 import ktsidle.app.editor.Words
@@ -286,6 +287,7 @@ class KtsIdlePanel(
             ScriptEditor(textSize).apply {
                 setLineNumbersVisible(editorPreferences.lineNumbers)
                 setCodeContextVisible(editorPreferences.codeContext)
+                setIndentWidth(editorPreferences.indentWidth)
             }
         )
         tab.editor.onModified = { tabEdited(tab) }
@@ -1273,8 +1275,20 @@ class KtsIdlePanel(
     val indentAction: Action = action("缩进选区", null) { currentTab().editor.indentSelection() }
     val outdentAction: Action = action("反缩进选区", null) { currentTab().editor.outdentSelection() }
 
-    /** Trailing whitespace is stripped on save by default; the menu can turn it off. */
-    internal var trimOnSave: Boolean = true
+    /**
+     * Trailing whitespace is stripped on save by default; the menu and the settings dialog can
+     * turn it off. The value lives in [editorPreferences], so both doors — and the next
+     * restart — read the one that was written last.
+     */
+    internal var trimOnSave: Boolean
+        get() = editorPreferences.trimOnSave
+        set(value) {
+            editorPreferences.trimOnSave = value
+            trimOnSaveItem?.isSelected = value
+        }
+
+    /** The live checkbox, once the menu bar exists; kept in step with [trimOnSave]. */
+    private var trimOnSaveItem: JCheckBoxMenuItem? = null
 
     fun showFind(replacing: Boolean) {
         findBar.isVisible = true
@@ -1564,6 +1578,64 @@ class KtsIdlePanel(
             )
         }
 
+    // ---- settings dialog (ticket 06) ----------------------------------------
+
+    /** What the dialog opens with: the four values as they are right now. */
+    internal fun editorSettings(): EditorSettings = EditorSettings(
+        fontSize = textSize.size,
+        indentWidth = editorPreferences.indentWidth,
+        lineNumbers = editorPreferences.lineNumbers,
+        trimOnSave = editorPreferences.trimOnSave
+    )
+
+    /**
+     * Where the answer comes from. The dialog is not constructed here for the same reason the
+     * Find in Files window is not: a test and `--acceptance` have no display, and what has to
+     * stay testable is what the panel does with an answer — including the answer "nothing",
+     * which is what a cancel is.
+     */
+    internal var editSettings: (EditorSettings) -> EditorSettings? = { current ->
+        SettingsDialog.show(SwingUtilities.getWindowAncestor(this), current)
+    }
+
+    val settingsAction: Action = action(
+        "设置…",
+        KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, menuShortcut)
+    ) { openSettings() }
+
+    fun openSettings() {
+        val answer = editSettings(editorSettings()) ?: return
+        applySettings(answer)
+    }
+
+    /**
+     * Writes all four through the doors that already exist, so the menu checkboxes and the
+     * keyboard shortcuts show the change at once. One store, no second truth (ticket 06).
+     */
+    fun applySettings(settings: EditorSettings) {
+        textSize.set(settings.fontSize)
+        setIndentWidth(settings.indentWidth)
+        setLineNumbers(settings.lineNumbers)
+        trimOnSave = settings.trimOnSave
+        // Last, so the four calls above cannot race for the same label and leave whichever
+        // ran last on screen as if it were the only thing that changed.
+        statusLabel.text = "设置已保存"
+    }
+
+    /**
+     * The one door for the indent width (ADR-0045). A window preference like the line numbers:
+     * every tab changes, background ones included, and a tab opened afterwards is built with
+     * it. Existing code is not re-indented — that is a formatting command, and this is not.
+     */
+    fun setIndentWidth(width: Int) {
+        val style = IndentStyle.of(width)
+        editorPreferences.indentWidth = style.width
+        documents.forEach { it.editor.setIndentWidth(style.width) }
+    }
+
+    /** Test seam: the width the tab in front would use for its next Enter. */
+    internal fun indentWidth(): Int = currentTab().editor.indentWidth()
+
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
@@ -1606,8 +1678,9 @@ class KtsIdlePanel(
             add(item(indentAction))
             add(item(outdentAction))
             addSeparator()
-            add(javax.swing.JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
+            add(JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
                 addActionListener { trimOnSave = isSelected }
+                trimOnSaveItem = this
             })
         }
 
@@ -1621,6 +1694,8 @@ class KtsIdlePanel(
             add(item(zoomInAction))
             add(item(zoomOutAction))
             add(item(resetZoomAction))
+            addSeparator()
+            add(item(settingsAction))
         }
 
         val runMenu = JMenu("运行").apply {

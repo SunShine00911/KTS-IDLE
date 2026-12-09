@@ -10,17 +10,18 @@ import java.io.File
 import javax.swing.JFrame
 
 /** The single application window (ADR-0015): menu bar, editor, console, status bar. */
-class IdleFrame(session: KtsSession) : JFrame() {
+class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFrame() {
 
     /**
-     * The one place the font size is connected to disk (ADR-0043). Everywhere else — tests,
-     * `--acceptance` — the panel gets an in-memory `TextSize`, so nothing writes the real
-     * registry behind the user's back.
+     * The one place the remembered settings are connected to disk (ADR-0043, ADR-0045). Every
+     * window-level preference — font size, line numbers, indent width, trim on save — reads and
+     * writes this one store. Everywhere else — tests, `--acceptance` — the panel gets an
+     * in-memory one, so nothing writes the real registry behind the user's back.
      */
     val panel = KtsIdlePanel(
         session,
-        textSize = TextSize(PrefsSettings),
-        editorPreferences = EditorPreferences(PrefsSettings)
+        textSize = TextSize(settings),
+        editorPreferences = EditorPreferences(settings)
     )
 
     init {

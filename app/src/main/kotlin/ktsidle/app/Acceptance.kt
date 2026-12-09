@@ -1,10 +1,12 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextSize
 import ktsidle.core.DependencyCache
 import ktsidle.core.KtsSession
 import ktsidle.core.SessionState
 import java.awt.Robot
 import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -81,21 +83,27 @@ object Acceptance {
         }
 
         var frame: IdleFrame? = null
+        // ADR-0043/0045: the settings the window writes during this run must land somewhere
+        // that is not the user's registry. Giving the panel this store is what makes the
+        // "does it persist" assertions below real instead of a check of a private field.
+        val store = MemorySettings()
         try {
             frame = options.screenshot?.let { target ->
                 try {
-                    onEdt { IdleFrame(session) }
+                    onEdt { IdleFrame(session, store) }
                 } catch (failure: Exception) {
                     problem("cannot open a window for the screenshot: ${failure.message}")
                     null
                 }
             }
-            val panel = frame?.panel ?: onEdt { KtsIdlePanel(session) }
+            val panel = frame?.panel ?: onEdt {
+                KtsIdlePanel(session, textSize = TextSize(store), editorPreferences = EditorPreferences(store))
+            }
             panel.scratchProvider = { source -> Scratch.write(source, home) }
             frame?.let { window -> onEdt { window.isVisible = true } }
 
             try {
-                runSteps(panel, options, out, ::problem, ::expect)
+                runSteps(panel, StepRun(options, store), out, ::problem, ::expect)
                 options.screenshot?.let { target -> capture(frame, target, out, ::problem) }
             } finally {
                 onEdt { frame?.dispose() }
@@ -127,13 +135,23 @@ object Acceptance {
         }
     }
 
+    /**
+     * What a step run needs besides the panel: the bundle it verifies and the store the panel
+     * writes its settings to. One object rather than two parameters because the reporters are
+     * already three, and an argument list wide enough to wrap is one nobody reads.
+     */
+    private class StepRun(val options: AcceptanceOptions, val settings: MemorySettings)
+
     private fun runSteps(
         panel: KtsIdlePanel,
-        options: AcceptanceOptions,
+        run: StepRun,
         out: (String) -> Unit,
         problem: (String) -> Unit,
         expect: (label: String, console: String, needle: String) -> Unit
     ) {
+        val options = run.options
+        val store = run.settings
+
         fun awaitConsole(label: String): String? {
             val deadline = System.currentTimeMillis() + TIMEOUT_MS
             while (panel.isBusy) {
@@ -585,6 +603,33 @@ object Acceptance {
             out("acceptance: New on a nameless document with work asked for a name")
         } else {
             problem("New added a tab despite an unnamed document holding work: $tabsBeforeNew -> $tabsAfterNew")
+        }
+
+        // 14. 设置对话框（A6，工单 06）：改一项、关闭、落盘
+        //
+        // The dialog itself is answered by a stub for the same reason the browser is: what
+        // has to be proven is the wiring from "the user chose 2" to the next Enter and to the
+        // store, not that this machine can show a modal window. `store` is the panel's own
+        // store, so reading it back is the persistence check.
+        panel.editSettings = { current -> current.copy(indentWidth = 2, trimOnSave = false) }
+        onEdt { panel.openSettings() }
+        onEdt {
+            panel.setScriptText("fun main() {")
+            panel.editorView().moveCaretTo(panel.scriptText().length)
+            panel.editorView().pressKeyCode(KeyEvent.VK_ENTER)
+        }
+        val indented = onEdt { panel.scriptText() }
+        if (indented == "fun main() {\n  ") {
+            out("acceptance: the settings dialog set the indent width to 2")
+        } else {
+            problem("Enter after choosing width 2 produced '${indented.replace("\n", "|")}'")
+        }
+
+        val reread = EditorPreferences(store)
+        if (reread.indentWidth == 2 && !reread.trimOnSave) {
+            out("acceptance: the dialog's answers reached the settings store")
+        } else {
+            problem("the store reads back width ${reread.indentWidth} and trim ${reread.trimOnSave}")
         }
     }
 

@@ -65,6 +65,35 @@ class IndentationPolicyTest {
         assertEquals("    ", IndentationPolicy.indentAfterNewline(text, 8))
     }
 
+    // ---- ADR-0045: the width is a parameter, not a constant -----------------
+
+    @Test
+    fun `at width two opening a block adds two spaces`() {
+        assertEquals("  ", IndentationPolicy.indentAfterNewline("fun main() {", 12, IndentStyle(2)))
+    }
+
+    @Test
+    fun `at width two nested blocks stack two at a time`() {
+        val text = "fun main() {\n  if (ready) {"
+
+        assertEquals("    ", IndentationPolicy.indentAfterNewline(text, text.length, IndentStyle(2)))
+        // A closer copies the opener's own indentation, so its width argument is the file's,
+        // not the setting's: two spaces in, two spaces out.
+        assertEquals("  ", IndentationPolicy.indentForCloser("$text\n    ", "$text\n    ".length, '}'))
+    }
+
+    @Test
+    fun `at width two a tab-indented line ties with two spaces`() {
+        val text = "\tif (ready) {"
+
+        assertEquals("\t  ", IndentationPolicy.indentAfterNewline(text, text.length, IndentStyle(2)))
+    }
+
+    @Test
+    fun `at width eight one level is eight spaces`() {
+        assertEquals("        ", IndentationPolicy.indentAfterNewline("fun main() {", 12, IndentStyle(8)))
+    }
+
     // ---- ticket 35: bracket pairing ----------------------------------------
 
     @Test

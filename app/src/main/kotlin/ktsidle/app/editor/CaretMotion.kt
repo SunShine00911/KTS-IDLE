@@ -42,10 +42,10 @@ object CaretMotion {
      * the caret.
      *
      * IDLE's version can end up *inserting* spaces, because there a tab is 8 columns wide and
-     * an indent level is 4. Here both come from [TabStops], and a tab always ends on a stop,
-     * so backing out of one lands exactly on the target — the delete alone is always enough.
+     * an indent level is 4. Here both come from [IndentStyle], and a tab always ends on a
+     * stop, so backing out of one lands exactly on the target — the delete alone is enough.
      */
-    fun backspacePlan(text: String, caret: Int): BackspacePlan? {
+    fun backspacePlan(text: String, caret: Int, stop: Int = IndentStyle.DEFAULT): BackspacePlan? {
         val to = caret.coerceIn(0, text.length)
         val lineStart = lineStartOf(text, to)
         if (to == lineStart) return null
@@ -53,10 +53,10 @@ object CaretMotion {
         val prefix = text.substring(lineStart, to)
         if (prefix.any { it != ' ' && it != '\t' }) return null
 
-        val have = TabStops.width(prefix)
-        val want = ((have - 1) / TabStops.WIDTH) * TabStops.WIDTH
+        val have = TabStops.width(prefix, stop)
+        val want = ((have - 1) / stop) * stop
         var kept = prefix.length
-        while (kept > 0 && TabStops.width(prefix.substring(0, kept)) > want) kept--
+        while (kept > 0 && TabStops.width(prefix.substring(0, kept), stop) > want) kept--
 
         return BackspacePlan(lineStart + kept, to)
     }

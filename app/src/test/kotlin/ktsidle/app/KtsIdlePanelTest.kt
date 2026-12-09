@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.io.File
 import java.util.concurrent.Executor
 import javax.swing.SwingUtilities
@@ -2077,5 +2078,97 @@ class KtsIdlePanelTest {
         panel.selectTab(0)
         assertFalse(panel.codeContextVisible(), "the background tab kept its strip")
         assertFalse(KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store)).codeContextVisible())
+    }
+
+    // ---- ticket 06: the settings dialog -------------------------------------
+
+    @Test
+    fun `the dialog opens on the values in force`() {
+        val panel = KtsIdlePanel(session(), direct)
+        onEdt { panel.zoomBy(3) }
+        var seen: EditorSettings? = null
+        panel.editSettings = { current ->
+            seen = current
+            null
+        }
+
+        onEdt { panel.openSettings() }
+
+        assertEquals(17, seen?.fontSize, "the dialog has to show the size the window is actually at")
+        assertEquals(4, seen?.indentWidth)
+        assertTrue(seen?.lineNumbers ?: false)
+        assertTrue(seen?.trimOnSave ?: false)
+    }
+
+    @Test
+    fun `a font size picked in the dialog reaches every text surface`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.editSettings = { current -> current.copy(fontSize = 20) }
+
+        onEdt { panel.openSettings() }
+
+        assertEquals(20, panel.editorView().fontSize)
+        assertEquals(19, panel.consoleFontSize(), "the console follows, one point under the text")
+        assertEquals("设置已保存", panel.statusText())
+    }
+
+    /**
+     * The one setting whose effect is invisible until the next keystroke, so it is tested
+     * through the keystroke: after choosing 2, Enter on `fun main() {` must add two spaces —
+     * and the tab in front must be the one that changed, not only the one opened later.
+     */
+    @Test
+    fun `an indent width of two is used by the next Enter`() {
+        val panel = panelWithText("fun main() {")
+        panel.editSettings = { current -> current.copy(indentWidth = 2) }
+
+        onEdt { panel.openSettings() }
+        onEdt {
+            panel.editorView().moveCaretTo(panel.scriptText().length)
+            panel.editorView().pressKeyCode(KeyEvent.VK_ENTER)
+        }
+
+        assertEquals("fun main() {\n  ", panel.scriptText())
+        assertEquals(2, panel.indentWidth())
+    }
+
+    @Test
+    fun `an indent width set now is the one a new tab opens with`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.editSettings = { current -> current.copy(indentWidth = 8) }
+
+        onEdt { panel.openSettings() }
+        onEdt { panel.newScript() }
+
+        assertEquals(8, panel.indentWidth())
+    }
+
+    /**
+     * A cancel is the dialog answering nothing. Nothing must be written: not to the editor,
+     * not to the store — the next window reads the settings from that store.
+     */
+    @Test
+    fun `cancelling the dialog writes nothing`() {
+        val store = MemorySettings()
+        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        panel.editSettings = { null }
+
+        onEdt { panel.openSettings() }
+
+        assertEquals(4, panel.indentWidth())
+        assertEquals(14, panel.editorView().fontSize)
+        assertEquals(setOf<String>(), store.keys(), "a cancel must not touch the registry")
+    }
+
+    @Test
+    fun `the dialog and the format menu share one trim setting`() {
+        val store = MemorySettings()
+        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        panel.editSettings = { current -> current.copy(trimOnSave = false) }
+
+        onEdt { panel.openSettings() }
+
+        assertFalse(panel.trimOnSave)
+        assertFalse(EditorPreferences(store).trimOnSave, "the next window has to see the dialog's answer")
     }
 }

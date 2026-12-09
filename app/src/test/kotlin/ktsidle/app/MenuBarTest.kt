@@ -192,6 +192,24 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 06: the settings dialog is one door in View, on the platform's own Ctrl+, … */
+    @Test
+    fun `view offers the settings dialog on ctrl comma`() {
+        val view = menus(panel().menuBar).first { it.text == "视图" }
+        val entry = items(view).firstOrNull { it.text == "设置…" }
+
+        assertNotNull(entry, "the View menu has no settings entry: ${items(view).map { it.text }}")
+        assertEquals(
+            keyText(
+                KeyStroke.getKeyStroke(
+                    KeyEvent.VK_COMMA,
+                    java.awt.Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+                )
+            ),
+            keyText(entry!!.accelerator!!)
+        )
+    }
+
     /** Ticket 01: Find in Files lives in Edit, on Alt+F3, next to the other find commands. */
     @Test
     fun `edit offers find in files on alt f3`() {

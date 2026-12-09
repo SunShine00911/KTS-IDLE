@@ -154,6 +154,16 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
 
     private var codeContextVisible = true
 
+    /** Indentation width for this editor (ADR-0045); the window sets it on every tab. */
+    private var indentStyle = IndentStyle()
+
+    /** Applies a new indentation width to future Enter, Tab, Backspace and block edits. */
+    fun setIndentWidth(width: Int) {
+        indentStyle = IndentStyle.of(width)
+    }
+
+    internal fun indentWidth(): Int = indentStyle.width
+
     /** Shows or hides the block-context strip (ticket 02). Width-independent by design. */
     fun setCodeContextVisible(visible: Boolean) {
         codeContextVisible = visible
@@ -431,11 +441,11 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     }
 
     fun indentSelection(): Boolean = applyLineEdit("缩进") { start, end ->
-        LineEdits.indent(text(), start, end)
+        LineEdits.indent(text(), start, end, indentStyle)
     }
 
     fun outdentSelection(): Boolean = applyLineEdit("反缩进") { start, end ->
-        LineEdits.outdent(text(), start, end)
+        LineEdits.outdent(text(), start, end, indentStyle)
     }
 
     /**
@@ -793,7 +803,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "ktsidle.newline")
         textPane.actionMap.put("ktsidle.newline", object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) {
-                val indent = IndentationPolicy.indentAfterNewline(textPane.text, textPane.caretPosition)
+                val indent = IndentationPolicy.indentAfterNewline(textPane.text, textPane.caretPosition, indentStyle)
                 textPane.replaceSelection("\n$indent")
             }
         })
@@ -803,7 +813,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
             override fun actionPerformed(e: ActionEvent) {
                 // A selection indents every line it touches; a bare caret inserts spaces.
                 if (textPane.selectionStart != textPane.selectionEnd) indentSelection()
-                else textPane.replaceSelection(IndentationPolicy.INDENT_UNIT)
+                else textPane.replaceSelection(indentStyle.unit)
             }
         })
 
@@ -887,7 +897,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
      */
     private fun backspaceIndent(): Boolean {
         if (textPane.selectionStart != textPane.selectionEnd) return false
-        val plan = CaretMotion.backspacePlan(textPane.text, textPane.caretPosition) ?: return false
+        val plan = CaretMotion.backspacePlan(textPane.text, textPane.caretPosition, indentStyle.width) ?: return false
         return try {
             textPane.document.remove(plan.from, plan.length)
             textPane.caretPosition = plan.from
@@ -950,7 +960,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         } catch (_: BadLocationException) {
             return
         }
-        val removable = line.take(IndentationPolicy.INDENT_UNIT.length).count { it == ' ' }
+        val removable = line.take(indentStyle.width).count { it == ' ' }
         if (removable == 0) return
         try {
             document.remove(lineStart, removable)

@@ -10,13 +10,14 @@ package ktsidle.app.editor
  */
 internal object TabStops {
 
-    /** Columns per indentation level, matching `IndentationPolicy.INDENT_UNIT`. */
-    const val WIDTH = 4
-
-    fun width(whitespace: String): Int {
+    /**
+     * The width used when the caller has none: the shipped default, not a second copy of it.
+     * Every real call passes the user's choice from [IndentStyle] (ADR-0045).
+     */
+    fun width(whitespace: String, stop: Int = IndentStyle.DEFAULT): Int {
         var column = 0
         for (char in whitespace) {
-            column = if (char == '\t') column + WIDTH - column % WIDTH else column + 1
+            column = if (char == '\t') column + stop - column % stop else column + 1
         }
         return column
     }

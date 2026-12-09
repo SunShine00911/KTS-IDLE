@@ -10,6 +10,8 @@ package ktsidle.app.editor
  */
 object LineEdits {
 
+    private val DEFAULT_STYLE = IndentStyle()
+
     private const val COMMENT = "//"
     private const val COMMENT_PREFIX = "// "
 
@@ -45,21 +47,21 @@ object LineEdits {
     }
 
     /** One indent unit on every non-blank line of the selection (ADR-0017). */
-    fun indent(text: String, selectionStart: Int, selectionEnd: Int): String {
+    fun indent(text: String, selectionStart: Int, selectionEnd: Int, style: IndentStyle = DEFAULT_STYLE): String {
         val range = lineRange(text, selectionStart, selectionEnd)
         val rewritten = text.substring(range.first, range.last + 1).split("\n").joinToString("\n") { line ->
-            if (line.isBlank()) line else IndentationPolicy.INDENT_UNIT + line
+            if (line.isBlank()) line else style.unit + line
         }
         return text.replaceRange(range.first, range.last + 1, rewritten)
     }
 
     /** Removes up to one indent unit of leading spaces from every non-blank line. */
-    fun outdent(text: String, selectionStart: Int, selectionEnd: Int): String {
+    fun outdent(text: String, selectionStart: Int, selectionEnd: Int, style: IndentStyle = DEFAULT_STYLE): String {
         val range = lineRange(text, selectionStart, selectionEnd)
         val rewritten = text.substring(range.first, range.last + 1).split("\n").joinToString("\n") { line ->
             // Only leading spaces count: "no indent" has one inside it, and taking that away
             // would eat a letter.
-            val removable = line.takeWhile { it == ' ' }.length.coerceAtMost(IndentationPolicy.INDENT_UNIT.length)
+            val removable = line.takeWhile { it == ' ' }.length.coerceAtMost(style.width)
             if (line.isBlank() || removable == 0) line else line.drop(removable)
         }
         return text.replaceRange(range.first, range.last + 1, rewritten)

@@ -51,7 +51,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Comment Out Region / Uncomment Region | `Alt+3` / `Alt+4` | Ctrl+/ 整块切换 | 对齐（键位按现代 IDE 习惯偏离，功能等价） |
 | Strip Trailing Whitespace | `format.py`（显式命令） | 保存时开关 | 对齐（IDLE 是命令，我们是策略，各有取舍） |
 | Format Paragraph（按 72 列折行） | `format.py` | 无 | 延后（按需）：它是为 PEP 8 段落文字写的，`.kts` 里收益低；有人提就加 |
-| New Indent Width（Alt+U） | `config` `[Indent]` | 固定 4 空格（ADR-0017） | 补（A6）：默认 4，可选 2/4/8，唯一来源是一个值对象（ADR-0045） |
+| New Indent Width（Alt+U） | `config` `[Indent]` | 「视图 → 设置…」三档下拉：2 / 4 / 8，默认 4（ADR-0045） | 对齐（A6 绿，2026-12-09）：唯一来源 `IndentStyle`，改动作用于下一次回车 / Tab / 退格，不重排已有代码（`TabStopsTest` 7 + `IndentationPolicyTest` 4 + `EditorPreferencesTest` 6 + `SettingsFormTest` 6 + `KtsIdlePanelTest` 6） |
 | Tabify / Untabify Region（Alt+5 / Alt+6） | `format.py` | 无 | 不做：Kotlin 官方风格禁止 tab 缩进；`.kts` 里出现 tab 是需要修的错误，不是要保留的风格 |
 | Toggle Tabs（把 tab 显示成箭头） | `Alt+T` | 无 | 延后（按需）：与「显示不可见字符」同族，等有人抱怨混入 tab 时一起做 |
 
@@ -86,7 +86,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 
 | IDLE | 出处 | 我们 | 判定 |
 | --- | --- | --- | --- |
-| Configure IDLE → Fonts/Tabs | `configdialog.py` | 字号三档（Ctrl+滚轮，落盘） | 补（小）：对话框只做字号、缩进宽度、行号、去尾空格四项 |
+| Configure IDLE → Fonts/Tabs | `configdialog.py` | 「视图 → 设置…」（Ctrl+,）四项：字号 / 缩进宽度 / 行号 / 去尾空格 | 对齐（A6 绿，2026-12-09）：字号 spinner 取 `TextSize` 同一区间；对话框不是唯一的门——菜单勾选、Ctrl+滚轮继续存在，且与对话框双向同步（`SettingsFormTest` 6 + `EditorPreferencesTest` 6 + `MenuBarTest` 1 + `KtsIdlePanelTest` 6） |
 | Configure IDLE → Highlighting（4 套主题 + 自定义） | `config-highlight.def` | 一套硬编码 | 延后：主题要重写整套 `KotlinSyntax` 的取色路径，收益偏观感，排在下个版本节点 |
 | Configure IDLE → Keys（4 套键位集） | `config-keys.def` | 硬编码 | 延后：同上；ADR-0043 之后字号已能落盘，键位是最后一块 |
 | Configure IDLE → Extensions / Help sources | `config-extensions.def`、`[HelpFiles]` | 无 | 延后：绑在扩展机制上的，先有扩展机制才有意义 |
@@ -122,7 +122,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | 单实例 / 文件交接 | 无（IDLE 允许多窗口各自独立） | 单实例 + `RAISE`/`OPEN` 交接（ADR-0034） | 已超：IDLE 的重复启动会开出第二个 IDLE，两边互相覆盖同一个文件 |
 | 用户可写扩展（往编辑器挂新命令） | `extend.txt`、`config-extensions.def`、`zzdummy.py` | 无 | 延后（远期）：扩展机制是一次架构设计，不是一个工单；且要先有稳定的编辑器命令面 |
 | 高亮主题 / 键位集 | `config-highlight.def`、`config-keys.def` | 硬编码 | 延后：见「选项」两行 |
-| 每文件缩进宽度与 tab 宽度 | `[Indent]` | 固定 4 | 延后：见上 |
+| 每文件缩进宽度与 tab 宽度 | `[Indent]` | 全局可配（2/4/8），每文件不单独设 | 不做（每文件）：IDLE 的 `[Indent]` 也是全局；把宽度变成文档属性要一份 `.kts` 之外的 sidecar，ADR-0045 已排除 |
 | 状态栏 Ln/Col（随光标、错时显示 Ln/Col 而非行号） | `statusbar.py` | 齐（ADR-0025 修过「关标签后仍显示旧位置」） | 对齐 |
 
 ### 2.1 只在键盘上的命令
@@ -170,7 +170,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `tooltip.py`、`textview.py`、`scrolledlist.py`、`tree.py` | 悬浮提示、只读文本窗、滚动列表、树控件 | Swing 等价物（`JToolTip`、`JTextArea`、`JList`、`JTree`） | 对齐（零件，不逐一对齐） |
 | `browser.py`、`pathbrowser.py` | 类浏览器、路径浏览器 | 无 | 不做（见第 4 节） |
 | `debugger.py`、`debugger_r.py`、`debugobj.py`、`debugobj_r.py`、`stackviewer.py` | 调试器、远程对象树、栈查看器 | 无 | 延后 |
-| `config.py`、`config_key.py`、`configdialog.py`、`dynoption.py`、`delegator.py` | 配置读写、键位解析、设置对话框、选项联动、RPC 转发件 | `Settings`（只落字号） | 部分对齐；A6 只取 Fonts/Tabs 一页，其余延后 |
+| `config.py`、`config_key.py`、`configdialog.py`、`dynoption.py`、`delegator.py` | 配置读写、键位解析、设置对话框、选项联动、RPC 转发件 | `Settings`（字号、行号、代码上下文、缩进宽度、去尾空格）+ `SettingsDialog` | 部分对齐：A6 只取 `Fonts/Tabs` 一页的编辑器手感四项，主题 / 键位 / 扩展 / 帮助源延后 |
 | `macosx.py` | macOS Aqua 菜单特例 | 无 | 不做：Tk/Aqua 专属 |
 | `rpc.py`、`run.py`、`redirector.py`、`multicall.py` | 执行模型：子进程 RPC、stdout 重定向、脚本执行、远程调用转发 | 协议 v5 + `HostMain` + `ProcessSession` | 对齐（0.2 换成流式） |
 | `runscript.py` | Run / Run Customized 的组装，含 autosave | `SessionController.runScript` | 对齐 |
@@ -195,7 +195,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | --- | --- |
 | 补全 / 调用提示 | 下个版本节点起一个 spike：K2 分析 API 能否在脚本会话里给出「当前偏移处的候选符号」。拿不到就继续延后，不硬编词表 |
 | 调试器 / 交互式栈树 | 下个版本节点；进之前先出 ADR：协议要加暂停/恢复与检查命令，与 ADR-0023 的原子请求模型正面冲突 |
-| 设置对话框（主题、键位、缩进宽度、扩展、帮助源） | 主题与键位一起做；字体/缩进/行号四项先拆出来进本阶段 |
+| 设置对话框（主题、键位、扩展、帮助源） | 主题与键位一起做；A6 已把字体 / 缩进 / 行号 / 去尾空格四项单独做掉 |
 | 扩展机制 | 远期；先有稳定的编辑器命令面 |
 | Format Paragraph、Toggle Tabs、Ctrl+C 中断 | 按需：有人提再评估，成本都不大，不值得排期 |
 | 文件编码（GBK/GB18030/UTF-16 打开与回写） | 有人拿非 UTF-8 文件被拒并抱怨时；需要新 ADR 取代 ADR-0038 的拒绝分支 |

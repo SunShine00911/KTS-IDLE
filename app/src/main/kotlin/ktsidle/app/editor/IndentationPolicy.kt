@@ -13,8 +13,8 @@ package ktsidle.app.editor
  */
 object IndentationPolicy {
 
-    /** One indentation level. The width lives in [TabStops] so backspace agrees with it. */
-    const val INDENT_UNIT = "    "
+    /** One indentation level by default; callers pass the style the user chose (ADR-0045). */
+    private val DEFAULT_STYLE = IndentStyle()
 
     private const val OPENERS = "([{"
 
@@ -22,13 +22,13 @@ object IndentationPolicy {
     private data class Open(val char: Char, val lineIndent: String)
 
     /** Whitespace to insert after the newline that replaces the caret at [caret]. */
-    fun indentAfterNewline(text: String, caret: Int): String {
+    fun indentAfterNewline(text: String, caret: Int, style: IndentStyle = DEFAULT_STYLE): String {
         val position = caret.coerceIn(0, text.length)
         val lineStart = lineStartOf(text, position)
         val currentIndent = leadingWhitespace(text.substring(lineStart, position))
         val innermost = innermostOpen(text, position)
-        val innerIndent = innermost?.let { it.lineIndent + INDENT_UNIT }
-        return widest(currentIndent, innerIndent)
+        val innerIndent = innermost?.let { it.lineIndent + style.unit }
+        return widest(currentIndent, innerIndent, style)
     }
 
     /**
@@ -39,6 +39,10 @@ object IndentationPolicy {
      * answers with the opener's line indentation rather than that plus a level. The caller
      * only re-indents when the line holds nothing but whitespace, so a closer typed in the
      * middle of an expression keeps whatever column the user put it at.
+     *
+     * No [IndentStyle] argument: the answer is the opener's leading whitespace, copied
+     * verbatim, so the width never enters the arithmetic. A file indented with two spaces
+     * gets two spaces back whatever the setting says — and that is the point.
      */
     fun indentForCloser(text: String, caret: Int, closer: Char): String? {
         val position = caret.coerceIn(0, text.length)
@@ -90,12 +94,15 @@ object IndentationPolicy {
     /**
      * The wider of two indents, counting a tab as one indent unit: `"\t"` and `"    "` are
      * the same depth, and the answer keeps the form the file already uses.
+     *
+     * "One unit" is the user's width (ADR-0045): at width 2 a tab and two spaces tie, so a
+     * file indented with tabs keeps its form instead of looking deeper than it is.
      */
-    private fun widest(lineIndent: String, innerIndent: String?): String {
+    private fun widest(lineIndent: String, innerIndent: String?, style: IndentStyle): String {
         if (innerIndent == null) return lineIndent
-        return if (width(innerIndent) > width(lineIndent)) innerIndent else lineIndent
+        return if (width(innerIndent, style) > width(lineIndent, style)) innerIndent else lineIndent
     }
 
-    private fun width(indent: String): Int = TabStops.width(indent)
+    private fun width(indent: String, style: IndentStyle): Int = TabStops.width(indent, style.width)
 }
 
