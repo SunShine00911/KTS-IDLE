@@ -28,6 +28,8 @@ import ktsidle.core.protocol.OutputChannel
 import ktsidle.core.protocol.OutputChunk
 import ktsidle.core.protocol.PROTOCOL_VERSION
 import ktsidle.core.protocol.ProtocolException
+import ktsidle.core.protocol.ReadRequest
+import ktsidle.core.protocol.ReadResponse
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
 import ktsidle.core.windows.ChildJob
@@ -207,16 +209,16 @@ class ProcessSession(
         path: String?,
         args: List<String>,
         stdin: String,
-        output: OutputSink?
+        streams: RunStreams
     ): ExecutionResult {
         val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
         // Diagnostics keep the caller's spelling of the path: the UI matches it against the
         // editor's own string, and a normalised form would silently fail to match.
-        return request(RequestKind.ExecuteScript, source, requested, path, stdin, output)
+        return request(RequestKind.ExecuteScript, source, requested, path, stdin, streams)
     }
 
-    override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
-        request(RequestKind.Evaluate, expression, stdin = stdin, output = output)
+    override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
+        request(RequestKind.Evaluate, expression, stdin = stdin, streams = streams)
 
     override fun reset() {
         request(RequestKind.Reset, null)
@@ -273,7 +275,7 @@ class ProcessSession(
         context: RunContext? = null,
         documentPath: String? = context?.path?.toString(),
         stdin: String = "",
-        output: OutputSink? = null
+        streams: RunStreams = RunStreams()
     ): ExecutionResult {
         requestLock.withLock {
             val target = try {
@@ -290,7 +292,7 @@ class ProcessSession(
                 exchange(
                     target,
                     EvalRequest(kind, requestIds.incrementAndGet(), source, documentPath, stdin),
-                    output
+                    streams
                 )
             } catch (failure: Exception) {
                 onExchangeFailure(target, gen, failure)
@@ -358,10 +360,10 @@ class ProcessSession(
      * arrive and the returned text is empty; without one they are collected, which is what
      * the contract tests and the warm-up want. The wire has exactly one copy either way.
      */
-    private fun exchange(target: Child, request: EvalRequest, output: OutputSink? = null): Reply =
+    private fun exchange(target: Child, request: EvalRequest, streams: RunStreams = RunStreams()): Reply =
         synchronized(target) {
             Frames.writeRequest(target.output, request)
-            replies.read(target.input, request.requestId, output)
+            replies.read(target.input, target.output, request.requestId, streams)
         }
 
     // ---- child lifecycle ----------------------------------------------------
@@ -655,8 +657,8 @@ private class ReplyReader(private val log: (String) -> Unit) {
      * Consumes frames until the terminating response. Chunks before it are either handed to
      * [output] or collected into the returned text — never both.
      */
-    fun read(input: InputStream, requestId: Long, output: OutputSink?): Reply {
-        val collected = if (output == null) Collector() else null
+    fun read(input: InputStream, output: DataOutputStream, requestId: Long, streams: RunStreams): Reply {
+        val collected = if (streams.output == null) Collector() else null
         var expected = 0L
         while (true) {
             val frame = Frames.readChildFrame(input)
@@ -667,9 +669,21 @@ private class ReplyReader(private val log: (String) -> Unit) {
                     stdout = collected?.stdout?.toString() ?: "",
                     stderr = collected?.stderr?.toString() ?: ""
                 )
-                is ChildFrame.Output -> expected = accept(frame.chunk, requestId, expected, output, collected)
+                is ChildFrame.Output ->
+                    expected = accept(frame.chunk, requestId, expected, streams.output, collected)
+                is ChildFrame.Read -> answer(output, frame.request, streams.input)
             }
         }
+    }
+
+    /**
+     * A script is blocked until this returns. With no input source — the contract tests, the
+     * warm-up — the honest answer is end-of-stream, which is exactly what v0.1 did for an
+     * empty stdin (ADR-0046 §5).
+     */
+    private fun answer(output: DataOutputStream, request: ReadRequest, source: InputSource?) {
+        val line = source?.read(request.prompt) ?: InputLine.EOF
+        synchronized(output) { Frames.writeReadResponse(output, ReadResponse(request.requestId, line.text, line.eof)) }
     }
 
     /** Returns the next expected sequence number. */

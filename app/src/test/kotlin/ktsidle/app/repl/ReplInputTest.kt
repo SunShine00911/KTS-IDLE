@@ -199,4 +199,62 @@ class ReplInputTest {
 
         assertEquals(TextSize.DEFAULT + 3, shell.fontSize())
     }
+
+    // ---- ADR-0046 §5: the line belongs to the script for a while -------------
+
+    /**
+     * The prompt has to change, or an echo of the answer looks exactly like a shell fragment
+     * that was evaluated and produced nothing.
+     */
+    @Test
+    fun `waiting for a script changes the prompt and lets the line be typed`() {
+        input.setInputEnabled(false)
+
+        input.setWaiting(true)
+
+        assertEquals("?", input.promptText())
+        assertTrue(input.isWaiting())
+
+        input.setInput("ada")
+        input.pressEnter()
+
+        assertEquals(listOf("ada"), submitted, "the answer never left the line")
+        assertEquals("", input.inputText(), "an answer is done the moment it is handed over")
+    }
+
+    /** An empty line is the only way to answer `readLine()` with nothing, so it must go out. */
+    @Test
+    fun `an empty line is a valid answer while waiting`() {
+        input.setWaiting(true)
+
+        input.pressEnter()
+
+        assertEquals(listOf(""), submitted, "a blank answer was swallowed")
+    }
+
+    @Test
+    fun `leaving the waiting state puts the shell prompt back and disables the line`() {
+        input.setWaiting(true)
+
+        input.setWaiting(false)
+
+        assertEquals(">>>", input.promptText())
+        assertEquals(emptyList<String>(), submitted)
+        input.setInput("1 + 1")
+        input.pressEnter()
+        assertEquals(emptyList<String>(), submitted, "the run is still going; the shell must stay shut")
+    }
+
+    @Test
+    fun `escape ends the input only while a script is waiting`() {
+        var ended = 0
+        input.onEndInput = { ended++ }
+
+        input.pressEscape()
+        assertEquals(0, ended, "a stray Esc in the shell must do nothing")
+
+        input.setWaiting(true)
+        input.pressEscape()
+        assertEquals(1, ended)
+    }
 }

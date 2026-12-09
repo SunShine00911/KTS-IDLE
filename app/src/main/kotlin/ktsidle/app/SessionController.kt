@@ -2,7 +2,10 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.InputLine
+import ktsidle.core.InputSource
 import ktsidle.core.OutputSink
+import ktsidle.core.RunStreams
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionReplacedException
@@ -10,6 +13,7 @@ import ktsidle.core.SessionState
 import ktsidle.core.protocol.OutputChannel
 import java.time.Duration
 import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -62,12 +66,21 @@ class SessionController(
     private val console: ConsoleSink,
     private val executor: Executor,
     private val onRunningChanged: (Boolean) -> Unit = {},
-    private val onStateChanged: (SessionState) -> Unit = {}
+    private val onStateChanged: (SessionState) -> Unit = {},
+    /**
+     * True while a script is blocked on `readLine()` (ADR-0046 §5). The window turns it into
+     * a prompt and a place for the answer; this class only knows that somebody is waiting.
+     */
+    private val onWaitingForInput: (Boolean) -> Unit = {}
 ) {
 
     private val pending = AtomicInteger(0)
     private val runsStarted = AtomicInteger(0)
     private val generation = AtomicLong(0)
+
+    /** The run that may currently be asked for input; set and cleared on the worker thread. */
+    @Volatile
+    private var currentInput: ConsoleInput? = null
 
     init {
         session.addListener { event ->
@@ -113,7 +126,7 @@ class SessionController(
         stdin: String = "",
         onResult: (ExecutionResult) -> Unit = {}
     ) = submit(
-        { sink -> session.executeScript(source, path, args, stdin, sink) },
+        { streams -> session.executeScript(source, path, args, stdin, streams) },
         onResult,
         blockName = documentName,
         blockArgs = args
@@ -151,7 +164,7 @@ class SessionController(
      * "expecting more input" diagnostic would just look like a failure to the user.
      */
     fun evaluate(expression: String, onResult: (ExecutionResult) -> Unit = {}) =
-        submit({ sink -> session.evaluate(expression, output = sink) }, onResult, incompleteIsSilent = true)
+        submit({ streams -> session.evaluate(expression, streams = streams) }, onResult, incompleteIsSilent = true)
 
     fun reset() = submit({
         session.reset()
@@ -168,20 +181,39 @@ class SessionController(
      */
     fun stop() {
         generation.incrementAndGet()
+        // The worker is blocked in `take()`, not in a socket read: killing the child alone
+        // would leave it waiting for an answer nobody can give any more.
+        currentInput?.end()
         console.appendNotice("— 已停止并重置会话，变量已清空 —\n")
         session.stop()
     }
 
     fun restart() {
         generation.incrementAndGet()
+        currentInput?.end()
         console.appendNotice("— 正在重启执行进程，变量已清空 —\n")
         session.restart()
+    }
+
+    /**
+     * Hands [line] to the script that is waiting for input (ADR-0046 §5).
+     *
+     * Safe to call when nothing is waiting: the window can only offer the gesture, and the
+     * controller decides whether there is anybody to hear it.
+     */
+    fun sendInput(line: String) {
+        currentInput?.answer(line)
+    }
+
+    /** Ends the script's input stream: `readLine()` answers null from here on. */
+    fun endInput() {
+        currentInput?.end()
     }
 
     fun clearOutput() = console.clear()
 
     private fun submit(
-        work: (OutputSink) -> ExecutionResult?,
+        work: (RunStreams) -> ExecutionResult?,
         onResult: (ExecutionResult) -> Unit = {},
         incompleteIsSilent: Boolean = false,
         blockName: String? = null,
@@ -200,9 +232,14 @@ class SessionController(
         }
         try {
             executor.execute {
+                val input = ConsoleInput(
+                    onAsk = { onWaitingForInput(true) },
+                    onAnswer = { onWaitingForInput(false) }
+                )
+                currentInput = input
                 try {
                     if (generation.get() == queuedUnder) {
-                        work(streamingSink(queuedUnder))?.let {
+                        work(RunStreams(streamingSink(queuedUnder), input))?.let {
                             deliver(it, queuedUnder, incompleteIsSilent)
                             if (blockName != null) closeBlock(action, it, startedAt, queuedUnder)
                             onResult(it)
@@ -216,6 +253,10 @@ class SessionController(
                         console.appendNotice(RunBlocks.ended(elapsedSince(startedAt)))
                     }
                 } finally {
+                    // A run that ended without being answered must not leave the window
+                    // saying "waiting for input" forever.
+                    currentInput = null
+                    onWaitingForInput(false)
                     finished()
                 }
             }
@@ -262,6 +303,38 @@ class SessionController(
     }
 
     private fun elapsedSince(startedAt: Long) = Duration.ofNanos(System.nanoTime() - startedAt)
+
+    /**
+     * One run's stdin, answered from the event thread while the worker thread blocks
+     * (ADR-0046 §5).
+     *
+     * A blocking queue rather than a lock and a field: `take()` releases the thread, so Stop
+     * and window repaints keep working while the script waits. `end()` is the only way out
+     * besides an answer — EOF for the script, or the unblock that lets a discarded run
+     * finish.
+     */
+    private class ConsoleInput(
+        private val onAsk: () -> Unit,
+        private val onAnswer: () -> Unit
+    ) : InputSource {
+
+        private val pending = LinkedBlockingQueue<InputLine>()
+
+        override fun read(prompt: String?): InputLine {
+            onAsk()
+            val line = pending.take()
+            onAnswer()
+            return line
+        }
+
+        fun answer(line: String?) {
+            pending.put(InputLine(line, line == null))
+        }
+
+        fun end() {
+            pending.put(InputLine.EOF)
+        }
+    }
 
     private fun finished() {
         if (pending.decrementAndGet() == 0) onRunningChanged(false)

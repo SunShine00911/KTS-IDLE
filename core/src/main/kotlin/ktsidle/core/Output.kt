@@ -1,6 +1,8 @@
 package ktsidle.core
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.PrintStream
 import ktsidle.core.protocol.Capture
@@ -191,6 +193,12 @@ internal class RunOutput(private val sink: OutputSink?) {
         OutputChannel.Stderr -> stderrChunks ?: stderrText!!
     }
 
+    /** Publishes what has been produced so far without ending either stream. */
+    fun flush() {
+        stdoutChunks?.flush()
+        stderrChunks?.flush()
+    }
+
     /** Flushes both streams; called once, before the result leaves this process. */
     fun finish() {
         stdoutChunks?.finish()
@@ -204,5 +212,126 @@ internal class RunOutput(private val sink: OutputSink?) {
 
     private companion object {
         val UTF_8: String = Charsets.UTF_8.name()
+    }
+}
+
+/**
+ * Where a run's standard input comes from while it is running (ADR-0046 §5).
+ *
+ * [read] blocks until the user answers. There is no timeout on purpose: a script waiting
+ * for input is legitimate, and treating a slow reader as a failure turns "think for a
+ * minute" into an error. Stop remains the way out.
+ */
+fun interface InputSource {
+    fun read(prompt: String?): InputLine
+}
+
+/**
+ * One answer to [InputSource.read]. [text] may be empty — an empty line is a line; only
+ * [eof] ends the stream.
+ */
+data class InputLine(val text: String?, val eof: Boolean = false) {
+    companion object {
+        val EOF = InputLine(null, eof = true)
+    }
+}
+
+/**
+ * What a run can talk to (ADR-0046): output chunks out, input lines in.
+ *
+ * A class rather than two more parameters because [KtsSession.executeScript] already carries
+ * source, path, args and stdin; five is where an argument list stops being readable.
+ */
+class RunStreams(val output: OutputSink? = null, val input: InputSource? = null)
+
+/**
+ * Builds the stream one run reads from: the text it was given, then — in the execution
+ * process — whatever the window supplies (ADR-0037, ADR-0046 §5).
+ *
+ * A factory rather than a stream because every request gets its own cursor over the text,
+ * and because the process-wide `System.in` has to be put back afterwards.
+ */
+fun interface StdinSource {
+    fun open(preset: String, flush: () -> Unit): InputStream
+}
+
+/** Text-only input: the in-process default, and exactly what v0.1 offered. */
+object TextStdin : StdinSource {
+    override fun open(preset: String, flush: () -> Unit): InputStream =
+        ByteArrayInputStream(preset.toByteArray(Charsets.UTF_8))
+}
+
+/**
+ * `System.in` for a script in the execution process (ADR-0046 §5).
+ *
+ * Preset text first — `Ctrl+F5` still means what it meant (ADR-0037) — then one read request
+ * per line. `System.in` is byte-oriented while the handshake is line-oriented, so this turns
+ * a line into `text + "\n"` and hands it out in pieces; a read that would block returns only
+ * when the next line (or end of stream) is actually known.
+ *
+ * Both read entry points are `synchronized`: a script that starts a thread which reads too
+ * would otherwise have two outstanding requests, and the window would have no way to say
+ * which one it is answering.
+ */
+class StdinChannel(
+    preset: String,
+    private val answer: (prompt: String?) -> InputLine,
+    private val flushOutput: () -> Unit = {}
+) : InputStream() {
+
+    private val preset = ByteArrayInputStream(preset.toByteArray(Charsets.UTF_8))
+    private var line = ByteArray(0)
+    private var offset = 0
+    private var ended = false
+
+    @Synchronized
+    override fun read(): Int {
+        if (!ensureBuffered()) return -1
+        return line[offset++].toInt() and 0xFF
+    }
+
+    @Synchronized
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (!ensureBuffered()) return -1
+        val count = minOf(len, line.size - offset)
+        System.arraycopy(line, offset, b, off, count)
+        offset += count
+        return count
+    }
+
+    @Synchronized
+    override fun available(): Int = line.size - offset + preset.available()
+
+    /** True when at least one unread byte is in hand; false at the end of the stream. */
+    private fun ensureBuffered(): Boolean {
+        while (offset >= line.size) {
+            if (preset.available() > 0) {
+                val block = ByteArray(preset.available())
+                val count = preset.read(block)
+                if (count > 0) {
+                    line = block.copyOf(count)
+                    offset = 0
+                    continue
+                }
+            }
+            if (ended || !fetch()) return false
+        }
+        return true
+    }
+
+    /** Asks for one line. False means the stream is over. */
+    private fun fetch(): Boolean {
+        // The prompt the script printed is still in the output buffer: publish it before
+        // asking the user to answer something they cannot see.
+        flushOutput()
+        val reply = answer(null)
+        if (reply.eof || reply.text == null) {
+            ended = true
+            return false
+        }
+        line = (reply.text + "\n").toByteArray(Charsets.UTF_8)
+        offset = 0
+        return true
     }
 }

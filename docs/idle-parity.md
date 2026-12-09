@@ -111,7 +111,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 
 | IDLE 的行为 | 出处 | 我们 | 判定 |
 | --- | --- | --- | --- |
-| **输出边跑边显示；运行中可向 stdin 送输入** | `run.py` + `redirector.py` + RPC：子进程 stdout 逐行经远程对象回传 | 整块回传，单路 8 MB 后截断（ADR-0042）；stdin 一次性给完（ADR-0037） | 补（大，0.2 主菜）：这是 IDLE 的本质形态。交互式脚本、TUI、菜单驱动程序在 IDLE 里能用，在这里不能用——README 已知问题 1 就是这一条 |
+| **输出边跑边显示；运行中可向 stdin 送输入** | `run.py` + `redirector.py` + RPC：子进程 stdout 逐行经远程对象回传 | 协议 v6：输出成块回传（`ChunkedStream`，一行一块、残行 100 ms 兜底），脚本阻塞在 `readLine()` 时界面送一行、`Esc` 送 EOF（读请求握手）；预置 stdin 先消费 | 对齐（v6 流式 + 交互式输入，ADR-0046；`ChunkedStreamTest` 8 + `StdinChannelTest` 7 + `ProcessSessionTest` 22 + `SessionControllerTest` 40 + `ReplInputTest` + `--acceptance` 第 15/16 步） |
 | **超长输出折叠**（50 行以上折成一个可点按钮：双击展开、中键复制、右键开新窗） | `squeezer.py`，`[PyShell] auto-squeeze-min-lines=50` | 8 MB 才截断，且截断后不可恢复 | 补（中）：必须和流式化同批做——两者都在改控制台的追加模型，分两次等于改两遍 |
 | 中断执行后会话可继续（子进程收到 `KeyboardInterrupt`，变量还在） | `pyshell.interrupt_subprocess` + `run` 的 `SIGINT` 处理 | Stop = 杀进程重建，变量全丢（ADR-0023，GLOSSARY 已写明文案必须说清） | 不做硬承诺：JVM 没有向指定线程异步投递异常的原语（`Thread.stop` 已移除，`interrupt()` 只置标志位）。协作式取消要脚本配合，不是等价物 |
 | 撤销按字符类/词合并 | `undo.py` | 齐（ADR-0040） | 对齐 |

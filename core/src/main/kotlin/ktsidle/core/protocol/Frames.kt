@@ -38,6 +38,17 @@ import ktsidle.core.DiagnosticSeverity
  */
 const val PROTOCOL_VERSION: Int = 6
 
+/**
+ * First byte of every frame (ADR-0046). One byte, not a new envelope: the length prefix and
+ * the hand-written bodies stay exactly as they were. File-private because both directions
+ * live in this file, and no caller outside it has any business looking at a tag.
+ */
+private const val TAG_RESPONSE = 0
+private const val TAG_OUTPUT = 1
+private const val TAG_READ_REQUEST = 2
+private const val TAG_REQUEST = 0
+private const val TAG_READ_RESPONSE = 1
+
 /** Refuse absurd frames before allocating: a corrupt length must not become an OOM. */
 const val MAX_FRAME_BYTES: Int = 64 * 1024 * 1024
 
@@ -160,11 +171,24 @@ data class OutputChunk(
 )
 
 /**
+ * The script wants a line of input and is blocked until it gets one (ADR-0046 §5).
+ *
+ * [prompt] is reserved: the script's own `print("> ")` already reached the console as
+ * output, so the window does not repeat it. The field exists so a later version can let a
+ * script announce its prompt without changing the frame layout.
+ */
+data class ReadRequest(val requestId: Long, val prompt: String? = null)
+
+/** The window's answer to [ReadRequest]: one line, or the end of the stream. */
+data class ReadResponse(val requestId: Long, val line: String? = null, val eof: Boolean = false)
+
+/**
  * What the child can send (ADR-0046). Before v6 every child frame was a response; now a
  * one-byte tag says which of these it is.
  */
 sealed interface ChildFrame {
     data class Output(val chunk: OutputChunk) : ChildFrame
+    data class Read(val request: ReadRequest) : ChildFrame
     data class Answer(val response: EvalResponse) : ChildFrame
 }
 
@@ -187,16 +211,6 @@ object Frames {
 
     /** Arguments are bounded so a corrupt frame cannot turn into an enormous allocation. */
     private const val MAX_ARGS = 4096
-
-    /**
-     * First byte of every child → parent frame (ADR-0046). One byte, not a new envelope:
-     * the length prefix and the hand-written bodies stay exactly as they were.
-     */
-    private const val TAG_RESPONSE = 0
-    private const val TAG_OUTPUT = 1
-
-    /** First byte of every parent → child frame. Only requests exist so far. */
-    private const val TAG_REQUEST = 0
 
     fun writeHello(out: OutputStream, hello: Hello) {
         writeFrame(out) { sink ->
@@ -267,49 +281,33 @@ object Frames {
         return EvalRequest(kind, requestId, text, path, stdin)
     }
 
-    fun writeResponse(out: OutputStream, response: EvalResponse) {
+
+
+
+    fun writeReadResponse(out: OutputStream, response: ReadResponse) {
         writeFrame(out) { sink ->
-            sink.writeByte(TAG_RESPONSE)
+            sink.writeByte(TAG_READ_RESPONSE)
             sink.writeLong(response.requestId)
-            sink.writeByte(response.status.code.toInt())
-            if (response.value == null && response.valueType == null) {
-                sink.writeByte(0)
-            } else {
-                sink.writeByte(1)
-                sink.writeString(response.value)
-                sink.writeString(response.valueType)
-            }
-            sink.writeInt(response.diagnostics.size)
-            response.diagnostics.forEach { diagnostic ->
-                sink.writeString(diagnostic.message)
-                sink.writeByte(diagnostic.severity.wireCode().toInt())
-                sink.writeString(diagnostic.path)
-                sink.writeInt(diagnostic.line ?: -1)
-                sink.writeInt(diagnostic.column ?: -1)
-                sink.writeInt(diagnostic.frames.size)
-                diagnostic.frames.forEach { frame ->
-                    sink.writeString(frame.className)
-                    sink.writeString(frame.methodName)
-                    sink.writeString(frame.fileName)
-                    sink.writeInt(frame.line ?: -1)
-                    sink.writeByte(if (frame.isUserCode) 1 else 0)
-                }
-            }
+            sink.writeByte(if (response.eof) 1 else 0)
+            sink.writeString(response.line)
         }
     }
 
-    fun writeChunk(out: OutputStream, chunk: OutputChunk) {
-        writeFrame(out) { sink ->
-            sink.writeByte(TAG_OUTPUT)
-            sink.writeLong(chunk.requestId)
-            sink.writeByte(chunk.channel.code.toInt())
-            sink.writeLong(chunk.seq)
-            sink.writeString(chunk.text)
-        }
+    /** The child's side of the handshake: it is blocked waiting for exactly this frame. */
+    fun readReadResponse(input: InputStream): ReadResponse? {
+        val payload = readPayload(input) ?: return null
+        val source = DataInputStream(payload)
+        val tag = source.readByte().toInt()
+        if (tag != TAG_READ_RESPONSE) throw ProtocolException("期望读回复帧，收到类型 $tag")
+        val requestId = source.readLong()
+        val eof = source.readByte().toInt() != 0
+        val line = source.readString()
+        return ReadResponse(requestId, line, eof)
     }
 
     /**
-     * Reads whatever the child sent, tagged: output, or the terminating response.
+     * Reads whatever the child sent, tagged: output, a request for input, or the terminating
+     * response.
      *
      * The parent's read loop uses this rather than [readResponse], because between the
      * request and its answer the child is allowed to speak more than once (ADR-0046).
@@ -328,6 +326,9 @@ object Frames {
                     text = source.readString() ?: ""
                 )
             )
+            TAG_READ_REQUEST -> ChildFrame.Read(
+                ReadRequest(source.readLong(), source.readString())
+            )
             else -> throw ProtocolException("未知的子进程帧类型：$tag")
         }
     }
@@ -345,21 +346,6 @@ object Frames {
         return readResponseBody(source)
     }
 
-    private fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
-        val buffer = ByteArrayOutputStream()
-        val sink = DataOutputStream(buffer)
-        body(sink)
-        sink.flush()
-        val payload = buffer.toByteArray()
-        if (payload.size > MAX_FRAME_BYTES) {
-            throw ProtocolException("帧超过上限：${payload.size} > $MAX_FRAME_BYTES")
-        }
-        DataOutputStream(out).apply {
-            writeInt(payload.size)
-            write(payload)
-            flush()
-        }
-    }
 
     private fun readPayload(input: InputStream): DataInputStream? {
         // No buffering wrapper here: a BufferedInputStream created per call would swallow
@@ -382,15 +368,6 @@ object Frames {
         return DataInputStream(payload.inputStream())
     }
 
-    private fun DataOutputStream.writeString(value: String?) {
-        if (value == null) {
-            writeInt(-1)
-            return
-        }
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        writeInt(bytes.size)
-        write(bytes)
-    }
 
 
 }
@@ -435,4 +412,88 @@ private fun DataInputStream.readString(): String? {
     val bytes = ByteArray(size)
     readFully(bytes)
     return String(bytes, Charsets.UTF_8)
+}
+
+    internal fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
+    val buffer = ByteArrayOutputStream()
+    val sink = DataOutputStream(buffer)
+    body(sink)
+    sink.flush()
+    val payload = buffer.toByteArray()
+    if (payload.size > MAX_FRAME_BYTES) {
+        throw ProtocolException("帧超过上限：${payload.size} > $MAX_FRAME_BYTES")
+    }
+    DataOutputStream(out).apply {
+        writeInt(payload.size)
+        write(payload)
+        flush()
+    }
+}
+
+/**
+ * The frames the execution host writes back (ADR-0046): output chunks, input requests, and
+ * the terminating response.
+ *
+ * They live here rather than in [Frames] so each direction has one home, and so neither
+ * object grows into a god object as the protocol gains frame kinds.
+ */
+object HostFrames {
+
+    fun writeResponse(out: OutputStream, response: EvalResponse) {
+    writeFrame(out) { sink ->
+        sink.writeByte(TAG_RESPONSE)
+        sink.writeLong(response.requestId)
+        sink.writeByte(response.status.code.toInt())
+        if (response.value == null && response.valueType == null) {
+            sink.writeByte(0)
+        } else {
+            sink.writeByte(1)
+            sink.writeString(response.value)
+            sink.writeString(response.valueType)
+        }
+        sink.writeInt(response.diagnostics.size)
+        response.diagnostics.forEach { diagnostic ->
+            sink.writeString(diagnostic.message)
+            sink.writeByte(diagnostic.severity.wireCode().toInt())
+            sink.writeString(diagnostic.path)
+            sink.writeInt(diagnostic.line ?: -1)
+            sink.writeInt(diagnostic.column ?: -1)
+            sink.writeInt(diagnostic.frames.size)
+            diagnostic.frames.forEach { frame ->
+                sink.writeString(frame.className)
+                sink.writeString(frame.methodName)
+                sink.writeString(frame.fileName)
+                sink.writeInt(frame.line ?: -1)
+                sink.writeByte(if (frame.isUserCode) 1 else 0)
+            }
+        }
+    }
+}
+
+    fun writeChunk(out: OutputStream, chunk: OutputChunk) {
+    writeFrame(out) { sink ->
+        sink.writeByte(TAG_OUTPUT)
+        sink.writeLong(chunk.requestId)
+        sink.writeByte(chunk.channel.code.toInt())
+        sink.writeLong(chunk.seq)
+        sink.writeString(chunk.text)
+    }
+}
+
+    fun writeReadRequest(out: OutputStream, request: ReadRequest) {
+    writeFrame(out) { sink ->
+        sink.writeByte(TAG_READ_REQUEST)
+        sink.writeLong(request.requestId)
+        sink.writeString(request.prompt)
+    }
+}}
+
+private fun DataOutputStream.writeString(value: String?) {
+    if (value == null) {
+        writeInt(-1)
+        return
+    }
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    writeInt(bytes.size)
+    write(bytes)
 }

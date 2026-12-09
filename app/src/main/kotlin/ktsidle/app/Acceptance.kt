@@ -665,6 +665,40 @@ object Acceptance {
                 expectOutput("the run finished and both lines are there", console, "stream-second")
             }
         }
+
+        // 16. 脚本能问，界面能答（B2，ADR-0046 §5）
+        //
+        // The same proof shape as step 15: the answer only means something if the console had
+        // said nothing before it. `readLine()` blocks, so the moment to check is while the
+        // window is offering a place to answer — a run that printed its greeting first would
+        // pass a "does the console contain it" check just as happily.
+        useScratch("""println("stdin-ask"); val name = readLine(); println("stdin-hello " + name)""")
+        runAction("acceptance-stdin")
+        var consoleAtAsk: String? = null
+        val askDeadline = System.currentTimeMillis() + 60_000
+        while (consoleAtAsk == null && System.currentTimeMillis() < askDeadline) {
+            if (onEdt { panel.isAwaitingInput() }) consoleAtAsk = onEdt { panel.consoleText() }
+            else Thread.sleep(25)
+        }
+        val atAsk = consoleAtAsk
+        if (atAsk == null) {
+            problem("the script never asked for input")
+        } else {
+            if (onEdt { panel.isBusy }) {
+                out("acceptance: the script is waiting for an answer")
+            } else {
+                problem("the run was over before it could be answered")
+            }
+            if ("stdin-hello" in atAsk) {
+                problem("the script printed its greeting before it was given a name")
+            } else {
+                out("acceptance: nothing was printed before the answer")
+            }
+            onEdt { panel.submitRepl("ada") }
+            awaitConsole("stdin run")?.let { console ->
+                expectOutput("the answer reached the script", console, "stdin-hello ada")
+            }
+        }
     }
 
     /** Waits until the session reports it can accept work again. */

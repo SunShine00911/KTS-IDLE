@@ -38,6 +38,15 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     /** Called with the submission; return true when it was accepted, false to keep the text. */
     var onSubmit: (String) -> Boolean = { false }
 
+    /**
+     * Esc while a script is waiting for input (ADR-0046 §5). Null outside that state, so a
+     * stray Esc in the ordinary shell does nothing.
+     */
+    var onEndInput: (() -> Unit)? = null
+
+    /** True while the line belongs to a script's `readLine()`, not to the shell. */
+    private var waiting = false
+
     private val prompt = JLabel(IDLE_PROMPT).apply {
         font = Font(Font.MONOSPACED, Font.BOLD, textSize.secondary)
         foreground = Color(0x1565C0)
@@ -87,6 +96,11 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
             DefaultEditorKit.insertBreakAction
         )
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "ktsidle.submit") { submit() }
+        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.end-input") {
+            // Guarded here rather than at the call site: the window always installs a handler,
+            // and Esc in the ordinary shell must not end anything.
+            if (waiting) onEndInput?.invoke()
+        }
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "ktsidle.history-up") { historyUp() }
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "ktsidle.history-down") { historyDown() }
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuShortcut), "ktsidle.undo") {
@@ -118,11 +132,46 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
         syncRows()
     }
 
+    /**
+     * Switches the line between "the shell" and "the script is asking" (ADR-0046 §5).
+     *
+     * The prompt changes to `?` so an echo cannot be mistaken for a shell submission, and the
+     * field is enabled even though the run is still going — answering is the whole point.
+     * Leaving the state disables it again: the script is still running, and typing a shell
+     * fragment now would only be refused a moment later.
+     */
+    fun setWaiting(waiting: Boolean) {
+        this.waiting = waiting
+        prompt.text = currentPrompt
+        if (waiting) {
+            field.isEnabled = true
+            field.background = Color(0xFFFDF6E3.toInt())
+            focusInput()
+            syncRows()
+        } else {
+            field.isEnabled = false
+            field.background = Color(0xF2F2F2)
+        }
+    }
+
+    internal fun isWaiting(): Boolean = waiting
+
+    /** Which prompt the current state calls for; a value, not a question asked per keystroke. */
+    private val currentPrompt: String
+        get() = when {
+            waiting -> INPUT_PROMPT
+            continuation != null -> CONTINUATION_PROMPT
+            else -> IDLE_PROMPT
+        }
+
     fun submit(text: String = field.text) {
         if (!field.isEnabled) return
-        if (text.isBlank()) return
+        // An empty line is a legitimate answer to `readLine()`, and the only way to send one.
+        if (text.isBlank() && !waiting) return
         if (!onSubmit(text)) return
-        // Deliberately not cleared: settle() decides once the core has answered.
+        // A shell line is cleared by settle() once the core has answered; an answer to a
+        // script is done the moment it is handed over.
+        if (waiting) field.text = ""
     }
 
     /**
@@ -134,11 +183,11 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     fun settle(submitted: String, incomplete: Boolean) {
         if (incomplete) {
             continuation = submitted
-            prompt.text = CONTINUATION_PROMPT
+            prompt.text = currentPrompt
             setInput(submitted)
         } else {
             continuation = null
-            prompt.text = IDLE_PROMPT
+            prompt.text = currentPrompt
             field.text = ""
             history.record(submitted)
         }
@@ -184,6 +233,9 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     /** Test seam: goes through the same action a real Enter key would. */
     internal fun pressEnter() = run(field, "ktsidle.submit")
 
+    /** Test seam: the Esc that ends a waiting script's input, as a key press would. */
+    internal fun pressEscape() = run(field, "ktsidle.end-input")
+
     internal fun pressShiftEnter() {
         val key = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK)
         val name = field.inputMap.get(key) as? String ?: DefaultEditorKit.insertBreakAction
@@ -194,7 +246,7 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
         // Inside a multi-line buffer ↑ walks the caret until it reaches the first line;
         // history only takes over at the boundary (ticket 03).
         if (field.text.contains('\n') && !onFirstLine()) {
-            moveCaretUp()
+            caretUp(field.text, field.caretPosition)?.let { field.caretPosition = it }
             return
         }
         history.previous(field.text)?.let(::setInput)
@@ -202,7 +254,7 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
 
     internal fun historyDown() {
         if (field.text.contains('\n') && !onLastLine()) {
-            moveCaretDown()
+            caretDown(field.text, field.caretPosition)?.let { field.caretPosition = it }
             return
         }
         history.next()?.let(::setInput)
@@ -213,36 +265,6 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     private fun onFirstLine(): Boolean = field.text.lastIndexOf('\n', field.caretPosition - 1) < 0
 
     private fun onLastLine(): Boolean = field.text.indexOf('\n', field.caretPosition) < 0
-
-    /**
-     * Caret movement is computed on the string rather than delegated to the editor kit's
-     * `caret-up` action: that action walks the rendered view hierarchy, which does not exist
-     * until the component is on screen, so it throws in a headless test and is one more thing
-     * that behaves differently under the acceptance run than in the window.
-     */
-    private fun moveCaretUp() {
-        val text = field.text
-        val caret = field.caretPosition
-        val lineStart = text.lastIndexOf('\n', caret - 1) + 1
-        if (lineStart == 0) return
-        val column = caret - lineStart
-        val previousStart = text.lastIndexOf('\n', lineStart - 2) + 1
-        val previousEnd = lineStart - 1
-        field.caretPosition = (previousStart + column).coerceAtMost(previousEnd)
-    }
-
-    private fun moveCaretDown() {
-        val text = field.text
-        val caret = field.caretPosition
-        val lineEnd = text.indexOf('\n', caret)
-        if (lineEnd < 0) return
-        val lineStart = text.lastIndexOf('\n', caret - 1) + 1
-        val column = caret - lineStart
-        val nextStart = lineEnd + 1
-        if (nextStart > text.length) return
-        val nextEnd = text.indexOf('\n', nextStart).let { if (it < 0) text.length else it }
-        field.caretPosition = (nextStart + column).coerceAtMost(nextEnd)
-    }
 
     /** 1 row for an empty line, growing with the text, capped so the console keeps its height. */
     private fun syncRows() {
@@ -287,7 +309,36 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     private companion object {
         const val IDLE_PROMPT = ">>>"
         const val CONTINUATION_PROMPT = "..."
+        /** Prompt while a script is blocked on input: not a shell line, and not `...`. */
+        const val INPUT_PROMPT = "?"
         const val MAX_ROWS = 8
         const val VERTICAL_PADDING = 14
     }
+}
+
+/**
+ * Where the caret lands when ↑ is pressed inside a multi-line buffer, or null when there is
+ * no line above. Computed on the string rather than delegated to the editor kit's `caret-up`
+ * action: that action walks the rendered view hierarchy, which does not exist until the
+ * component is on screen, so it throws in a headless test and is one more thing that behaves
+ * differently under the acceptance run than in the window.
+ */
+private fun caretUp(text: String, caret: Int): Int? {
+    val lineStart = text.lastIndexOf('\n', caret - 1) + 1
+    if (lineStart == 0) return null
+    val column = caret - lineStart
+    val previousStart = text.lastIndexOf('\n', lineStart - 2) + 1
+    return (previousStart + column).coerceAtMost(lineStart - 1)
+}
+
+/** The ↓ counterpart: same column on the next line, or null on the last one. */
+private fun caretDown(text: String, caret: Int): Int? {
+    val lineEnd = text.indexOf('\n', caret)
+    if (lineEnd < 0) return null
+    val lineStart = text.lastIndexOf('\n', caret - 1) + 1
+    val column = caret - lineStart
+    val nextStart = lineEnd + 1
+    if (nextStart > text.length) return null
+    val nextEnd = text.indexOf('\n', nextStart).let { if (it < 0) text.length else it }
+    return (nextStart + column).coerceAtMost(nextEnd)
 }

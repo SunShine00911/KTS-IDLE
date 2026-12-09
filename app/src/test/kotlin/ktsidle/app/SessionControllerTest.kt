@@ -2,7 +2,7 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
-import ktsidle.core.OutputSink
+import ktsidle.core.RunStreams
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
 import ktsidle.core.SessionEvent
@@ -30,9 +30,9 @@ class SessionControllerTest {
             path: String?,
             args: List<String>,
             stdin: String,
-            output: OutputSink?
+            streams: RunStreams
         ): ExecutionResult = error("boom")
-        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult = error("boom")
+        override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult = error("boom")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = error("unused")
         override fun reset() = error("unused")
@@ -302,7 +302,7 @@ class SessionControllerTest {
         path: String?,
         args: List<String>,
         stdin: String,
-        output: OutputSink?
+        streams: RunStreams
     ): ExecutionResult {
             entered.countDown()
             release.await()
@@ -311,8 +311,8 @@ class SessionControllerTest {
 
         override fun prepare(path: String, args: List<String>) = Unit
 
-        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
-            executeScript(expression, null, emptyList(), stdin, output)
+        override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
+            executeScript(expression, null, emptyList(), stdin, streams)
 
         /** Ticket 13: a Check must not be routed through the run path, so it stays unused here. */
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
@@ -436,13 +436,13 @@ class SessionControllerTest {
         path: String?,
         args: List<String>,
         stdin: String,
-        output: OutputSink?
+        streams: RunStreams
     ): ExecutionResult {
             Thread.sleep(millis)
             return ExecutionResult("", "")
         }
 
-        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult = error("unused")
+        override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult = error("unused")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = Unit
         override fun reset() = Unit
@@ -606,15 +606,15 @@ class SessionControllerTest {
             path: String?,
             args: List<String>,
             stdin: String,
-            output: OutputSink?
+            streams: RunStreams
         ): ExecutionResult {
-            output?.accept(OutputChannel.Stdout, "early\n")
+            streams.output?.accept(OutputChannel.Stdout, "early\n")
             release.await()
-            output?.accept(OutputChannel.Stdout, "late\n")
+            streams.output?.accept(OutputChannel.Stdout, "late\n")
             return ExecutionResult("", "")
         }
 
-        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
+        override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
             ExecutionResult("", "")
 
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
@@ -674,5 +674,136 @@ class SessionControllerTest {
             session.release.countDown()
             worker.shutdownNow()
         }
+    }
+
+    // ---- ADR-0046 §5: the script asks, the window answers --------------------
+
+    /**
+     * A run that calls `readLine()`. It prints what it was given, so the console proves the
+     * answer travelled; `ask` counts the questions the controller had to relay.
+     */
+    private class WaitingSession : KtsSession {
+        val asked = CountDownLatch(1)
+        override val state: SessionState = SessionState.Ready
+
+        override fun executeScript(
+            source: String,
+            path: String?,
+            args: List<String>,
+            stdin: String,
+            streams: RunStreams
+        ): ExecutionResult {
+            asked.countDown()
+            val line = streams.input?.read(null)
+            streams.output?.accept(OutputChannel.Stdout, "got: ${line?.text ?: "eof"}\n")
+            return ExecutionResult("", "")
+        }
+
+        override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
+            ExecutionResult("", "")
+
+        override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
+        override fun prepare(path: String, args: List<String>) = Unit
+        override fun reset() = Unit
+        override fun stop() = Unit
+        override fun restart() = Unit
+        override fun addListener(listener: (SessionEvent) -> Unit): AutoCloseable = AutoCloseable {}
+    }
+
+    /** One run, one waiting session, one controller — the shape every case below needs. */
+    private fun waitingRun(
+        waiting: MutableList<Boolean> = CopyOnWriteArrayList(),
+        body: (SessionController, RecordingConsole, WaitingSession) -> Unit
+    ) {
+        val session = WaitingSession()
+        val console = RecordingConsole()
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val controller = SessionController(
+                session, console, worker,
+                onWaitingForInput = { waiting += it }
+            )
+            controller.runScript("readLine()", "/tmp/demo.kts", emptyList(), "demo.kts")
+            assertTrue(session.asked.await(5, TimeUnit.SECONDS), "the run never started")
+            assertTrue(awaitWaiting(waiting), "the window was never told that the script is waiting")
+            body(controller, console, session)
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    private fun awaitWaiting(waiting: List<Boolean>): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (waiting.isNotEmpty() && waiting.last()) return true
+            Thread.sleep(10)
+        }
+        return false
+    }
+
+    @Test
+    fun `a script that asks for input tells the window and keeps the run busy`() = waitingRun { controller, console, _ ->
+        assertTrue(controller.isBusy, "a run waiting for input is still running")
+        assertFalse(console.text.contains("got:"), "output appeared before the answer: ${console.text}")
+
+        controller.sendInput("ada")
+
+        assertTrue(awaitConsole(console, "got: ada"), "the answer never reached the script: ${console.text}")
+        awaitIdle(controller)
+    }
+
+    @Test
+    fun `the waiting flag turns off again once the run is answered`() {
+        val waiting = CopyOnWriteArrayList<Boolean>()
+
+        waitingRun(waiting) { controller, console, _ ->
+            controller.sendInput("ada")
+            assertTrue(awaitConsole(console, "got: ada"), console.text)
+            awaitIdle(controller)
+        }
+
+        assertEquals(listOf(true), waiting.toList().filter { it }, "the switch never went on: $waiting")
+        assertFalse(waiting.last(), "the window still believes the script is waiting: $waiting")
+    }
+
+    /**
+     * An empty line is a line — the one answer a user cannot otherwise give, and the one that
+     * must not be mistaken for end-of-input.
+     */
+    @Test
+    fun `an empty answer is delivered as an empty line`() = waitingRun { controller, console, _ ->
+        controller.sendInput("")
+
+        assertTrue(awaitConsole(console, "got: \n"), "an empty line turned into something else: ${console.text}")
+        assertFalse(console.text.contains("got: eof"), console.text)
+        awaitIdle(controller)
+    }
+
+    @Test
+    fun `ending the input answers null instead of waiting forever`() = waitingRun { controller, console, _ ->
+        controller.endInput()
+
+        assertTrue(awaitConsole(console, "got: eof"), "end of input never reached the script: ${console.text}")
+        awaitIdle(controller)
+    }
+
+    /**
+     * Stop while the script is parked on `readLine()`: the worker sits in `take()`, not in a
+     * socket read, so killing the child alone would leave it waiting for an answer nobody can
+     * give any more. The window's Stop must end the input *and* discard the run.
+     */
+    @Test
+    fun `stop ends the input of a waiting script instead of hanging on it`() {
+        val waiting = CopyOnWriteArrayList<Boolean>()
+
+        waitingRun(waiting) { controller, console, _ ->
+            controller.stop()
+
+            awaitIdle(controller)
+            assertFalse(console.text.contains("got:"), "a discarded run still printed: ${console.text}")
+            assertTrue(console.notices.contains("已停止"), console.notices)
+        }
+
+        assertFalse(waiting.last(), "the window still believes the script is waiting: $waiting")
     }
 }

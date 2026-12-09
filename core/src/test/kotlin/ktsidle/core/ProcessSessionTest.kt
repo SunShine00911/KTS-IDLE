@@ -245,10 +245,10 @@ class ProcessSessionTest {
             result = process.executeScript(
                 source = """println("first"); Thread.sleep(2000); println("second")""",
                 path = File(System.getProperty("java.io.tmpdir"), "ktsidle-streaming.kts").absolutePath,
-                output = { channel, text ->
+                streams = RunStreams(output = { channel, text ->
                     chunks += channel to text
                     if ("first" in text) firstChunk.countDown()
-                }
+                })
             )
         }
         worker.start()
@@ -270,7 +270,7 @@ class ProcessSessionTest {
         process.executeScript(
             source = """println("a"); System.err.println("b"); println("c"); System.err.println("d")""",
             path = File(System.getProperty("java.io.tmpdir"), "ktsidle-interleave.kts").absolutePath,
-            output = { _, text -> chunks += text }
+            streams = RunStreams(output = { _, text -> chunks += text })
         )
 
         assertEquals(listOf("a\n", "b\n", "c\n", "d\n"), chunks.map { it.replace("\r", "") })
@@ -281,10 +281,150 @@ class ProcessSessionTest {
     fun `a streaming evaluation still reports its value`() {
         val see = StringBuilder()
 
-        val result = process.evaluate("1 + 1", output = { _, text -> see.append(text) })
+        val result = process.evaluate("1 + 1", streams = RunStreams(output = { _, text -> see.append(text) }))
 
         assertEquals("2", result.value)
         assertEquals("", result.stdout)
+    }
+
+    // ---- ADR-0046 §5: the script can ask while it runs ----------------------
+
+    /**
+     * The whole point of the handshake: `readLine()` does not return v0.1's empty string, it
+     * waits until the window answers. The proof is that inside the answer the greeting has
+     * not been printed yet — the script is parked on us.
+     */
+    @Test
+    fun `a script that reads a line waits for the window to answer`() {
+        val asked = CountDownLatch(1)
+        val prompts = CopyOnWriteArrayList<String?>()
+        val chunks = CopyOnWriteArrayList<String>()
+        var seenWhileAsking: List<String> = emptyList()
+        var result: ExecutionResult? = null
+
+        val worker = Thread {
+            result = process.executeScript(
+                source = """println("hello, " + readLine())""",
+                path = File(System.getProperty("java.io.tmpdir"), "ktsidle-stdin-answer.kts").absolutePath,
+                streams = RunStreams(
+                    output = { _, text -> chunks += text },
+                    input = { prompt ->
+                        seenWhileAsking = chunks.toList()
+                        prompts += prompt
+                        asked.countDown()
+                        InputLine("ada")
+                    }
+                )
+            )
+        }
+        worker.start()
+        assertTrue(asked.await(90, TimeUnit.SECONDS), "the read request never reached the window")
+        worker.join(90_000)
+
+        assertEquals(listOf<String?>(null), prompts.toList(), "readLine() knows no prompt to pass along")
+        assertTrue(seenWhileAsking.isEmpty(), "the run printed before it was answered: $seenWhileAsking")
+        // The greeting is printed by `println`, so it arrives as one chunk with its newline.
+        assertEquals(listOf("hello, ada\n"), chunks.map { it.replace("\r", "") })
+        assertEquals("", result!!.stdout, "a streaming run must not also return the text")
+    }
+
+    /** End of input is a value, not an exception and not a hang: `readLine()` returns null. */
+    @Test
+    fun `end of input makes readLine return null`() {
+        val output = CopyOnWriteArrayList<String>()
+
+        process.executeScript(
+            source = """val line = readLine(); println(if (line == null) "null" else line)""",
+            path = File(System.getProperty("java.io.tmpdir"), "ktsidle-stdin-eof.kts").absolutePath,
+            streams = RunStreams(
+                output = { _, text -> output += text },
+                input = { InputLine.EOF }
+            )
+        )
+
+        assertEquals(listOf("null\n"), output.map { it.replace("\r", "") })
+    }
+
+    /**
+     * `Ctrl+F5` still means what it meant (ADR-0037): the text the run was given is consumed
+     * first, and only then does the window get asked. Two preset lines, three reads.
+     */
+    @Test
+    fun `preset lines are handed over before the window is asked`() {
+        val asked = CopyOnWriteArrayList<String?>()
+        val output = CopyOnWriteArrayList<String>()
+
+        process.executeScript(
+            source = """println(readLine() + "|" + readLine() + "|" + readLine())""",
+            path = File(System.getProperty("java.io.tmpdir"), "ktsidle-stdin-preset.kts").absolutePath,
+            stdin = "one\ntwo\n",
+            streams = RunStreams(
+                output = { _, text -> output += text },
+                input = { prompt ->
+                    asked += prompt
+                    InputLine("three")
+                }
+            )
+        )
+
+        assertEquals(listOf("one|two|three\n"), output.map { it.replace("\r", "") })
+        assertEquals(1, asked.size, "the window was asked ${asked.size} times for one leftover line")
+    }
+
+    @Test
+    fun `preset lines reach the script as they were written`() {
+        val output = CopyOnWriteArrayList<String>()
+
+        process.executeScript(
+            source = """println(readLine() + "|" + readLine())""",
+            path = File(System.getProperty("java.io.tmpdir"), "ktsidle-stdin-preset-text.kts").absolutePath,
+            stdin = "one\ntwo\n",
+            streams = RunStreams(output = { _, text -> output += text })
+        )
+
+        assertEquals(listOf("one|two\n"), output.map { it.replace("\r", "") })
+    }
+
+    /**
+     * ADR-0027 kept Stop able to end a hung request; a script parked on `readLine()` is the
+     * hung request's newest shape, so Stop must not inherit the wait. The window ends the
+     * input first (that is `ConsoleInput.end()`), which is what [InputLine.EOF] stands for here.
+     */
+    @Test
+    fun `stop is not blocked by a script waiting for input`() {
+        val asked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        val worker = Thread {
+            runCatching {
+                process.executeScript(
+                    source = """readLine(); println("after")""",
+                    path = File(System.getProperty("java.io.tmpdir"), "ktsidle-stdin-stop.kts").absolutePath,
+                    streams = RunStreams(
+                        output = { _, _ -> },
+                        input = { _ ->
+                            asked.countDown()
+                            release.await()
+                            InputLine.EOF
+                        }
+                    )
+                )
+            }
+        }
+        worker.start()
+
+        assertTrue(asked.await(90, TimeUnit.SECONDS), "the read request never arrived")
+
+        val startedAt = System.nanoTime()
+        process.stop()
+        val stopMillis = (System.nanoTime() - startedAt) / 1_000_000
+
+        assertTrue(stopMillis < 1_000, "Stop waited for an answer it did not need: $stopMillis ms")
+        assertTrue(worker.isAlive, "the script had already finished, so this proves nothing")
+
+        release.countDown()
+        worker.join(90_000)
+        assertTrue(!worker.isAlive, "the run never came back after Stop")
     }
 
     private fun isAlive(pid: Long): Boolean =

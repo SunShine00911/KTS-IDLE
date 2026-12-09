@@ -18,7 +18,11 @@ import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.print.PrinterException
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 
 /**
@@ -2241,6 +2245,122 @@ class KtsIdlePanelTest {
         onEdt { panel.printDocument() }
 
         assertEquals("打印失败：no desktop", reported)
+    }
+
+    // ---- ADR-0046 §5: the line belongs to the script for a while -------------
+
+    /** Polls a flag the controller posts to the event thread; the answer is the whole point. */
+    private fun awaitAwaiting(panel: KtsIdlePanel, want: Boolean = true): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            drainEdt()
+            if (panel.isAwaitingInput() == want) return true
+            Thread.sleep(10)
+        }
+        return false
+    }
+
+    private fun awaitAnswer(answers: List<String>, expected: String): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (answers.contains(expected)) return true
+            Thread.sleep(10)
+        }
+        return false
+    }
+    /**
+     * One Enter, one destination. While a script waits for input the line is the script's:
+     * echoing it and *also* evaluating it as a shell fragment would answer a script and run
+     * the same words as Kotlin, which is the one thing the user did not ask for.
+     */
+    @Test
+    fun `an answer to a waiting script is not also evaluated as a shell fragment`() {
+        val fake = session()
+        val answers = CopyOnWriteArrayList<String>()
+        val asked = CountDownLatch(1)
+        fake.interact = { streams ->
+            asked.countDown()
+            answers += streams.input?.read(null)?.text ?: "eof"
+        }
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val panel = KtsIdlePanel(fake, worker)
+            withFile(panel)
+            panel.runCurrentScript()
+
+            assertTrue(asked.await(5, TimeUnit.SECONDS), "the run never asked for input")
+            assertTrue(awaitAwaiting(panel), "the window never offered a place to answer")
+            assertEquals("?", panel.replInputArea().promptText(), "the prompt still looks like the shell")
+
+            panel.submitRepl("ada")
+
+            assertTrue(awaitAnswer(answers, "ada"), "the answer never reached the script: $answers")
+            assertTrue(
+                fake.expressions.isEmpty(),
+                "the answer was also evaluated as a shell fragment: ${fake.expressions}"
+            )
+            assertTrue(panel.consoleText().contains("? ada"), panel.consoleText())
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    /** Esc is the way out of a script that will not stop asking: the stream ends. */
+    @Test
+    fun `escape ends a waiting script's input`() {
+        val fake = session()
+        val answers = CopyOnWriteArrayList<String>()
+        val asked = CountDownLatch(1)
+        fake.interact = { streams ->
+            asked.countDown()
+            answers += streams.input?.read(null)?.text ?: "eof"
+        }
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val panel = KtsIdlePanel(fake, worker)
+            withFile(panel)
+            panel.runCurrentScript()
+
+            assertTrue(asked.await(5, TimeUnit.SECONDS), "the run never asked for input")
+            assertTrue(awaitAwaiting(panel), "the window never offered a place to answer")
+
+            panel.replInputArea().pressEscape()
+
+            assertTrue(awaitAnswer(answers, "eof"), "end of input never reached the script: $answers")
+            assertTrue(panel.consoleText().contains("已结束脚本的输入"), panel.consoleText())
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `the waiting state is announced where the user is already looking`() {
+        val fake = session()
+        val asked = CountDownLatch(1)
+        fake.interact = { streams ->
+            asked.countDown()
+            streams.input?.read(null)
+        }
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val panel = KtsIdlePanel(fake, worker)
+            withFile(panel)
+            panel.runCurrentScript()
+
+            assertTrue(asked.await(5, TimeUnit.SECONDS), "the run never started")
+            assertTrue(awaitAwaiting(panel), "the window never offered a place to answer")
+            assertTrue("脚本正在等待输入" in panel.statusText(), panel.statusText())
+
+            // Esc is the way out, and the window has to stop asking for an answer: the prompt
+            // goes back to the shell's, and the status line no longer says "waiting".
+            panel.replInputArea().pressEscape()
+
+            assertTrue(awaitAwaiting(panel, want = false), "the window stayed in the waiting state")
+            assertFalse("脚本正在等待输入" in panel.statusText(), panel.statusText())
+            assertEquals(">>>", panel.replInputArea().promptText(), "the shell prompt did not come back")
+        } finally {
+            worker.shutdownNow()
+        }
     }
 }
 

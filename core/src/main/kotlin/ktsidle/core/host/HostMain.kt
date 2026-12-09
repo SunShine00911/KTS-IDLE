@@ -4,20 +4,26 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.net.InetAddress
 import java.net.Socket
 import ktsidle.core.DefaultKtsSession
 import ktsidle.core.ExecutionResult
+import ktsidle.core.InputLine
 import ktsidle.core.OutputSink
 import ktsidle.core.RunContext
+import ktsidle.core.RunStreams
+import ktsidle.core.StdinChannel
 import ktsidle.core.protocol.Capture
 import ktsidle.core.protocol.EvalRequest
 import ktsidle.core.protocol.EvalResponse
 import ktsidle.core.protocol.Frames
 import ktsidle.core.protocol.Hello
+import ktsidle.core.protocol.HostFrames
 import ktsidle.core.protocol.OutputChannel
 import ktsidle.core.protocol.OutputChunk
 import ktsidle.core.protocol.PROTOCOL_VERSION
+import ktsidle.core.protocol.ReadRequest
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
 import ktsidle.core.protocol.WireDiagnostic
@@ -92,7 +98,12 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
     // The engine is built once, for this process's context; requests only carry the path so
     // diagnostics can name the document (ADR-0024).
     val context = hello.path?.let { RunContext.of(it, hello.args) }
-    val session = DefaultKtsSession(context)
+    // The child is the only side that can block on a read, so the handshake lives here and
+    // the session just asks it for a line (ADR-0046 §5).
+    val link = ParentLink(input, output)
+    val session = DefaultKtsSession(context) { preset, flush ->
+        StdinChannel(preset, link::read, flush)
+    }
     while (true) {
         // null means the parent closed the connection: nobody is left to answer, so stop.
         val request = try {
@@ -102,10 +113,11 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
             return
         } ?: return
 
+        link.requestId = request.requestId
         val response = handle(session, hello, request, RequestOutput(output, request.requestId))
         // The response is the last thing a request produces. [handle] closes the output
         // before returning, so no chunk can arrive after this frame (ADR-0046).
-        synchronized(output) { Frames.writeResponse(output, response) }
+        synchronized(output) { HostFrames.writeResponse(output, response) }
     }
 }
 
@@ -134,11 +146,14 @@ private fun handle(
                         request.path,
                         hello.args,
                         request.stdin,
-                        stream
+                        RunStreams(output = stream)
                     )
                 )
             RequestKind.Evaluate ->
-                answer(request.requestId, session.evaluate(request.source.orEmpty(), request.stdin, stream))
+                answer(
+                    request.requestId,
+                    session.evaluate(request.source.orEmpty(), request.stdin, RunStreams(output = stream))
+                )
             // Check writes no stdout and touches no state: only the diagnostics matter, and
             // they ride back in the field the response already has for them (ticket 13).
             RequestKind.Check -> {
@@ -189,12 +204,35 @@ private class RequestOutput(private val out: DataOutputStream, private val reque
                 }
                 return
             }
-            Frames.writeChunk(out, OutputChunk(requestId, channel, seq++, text))
+            HostFrames.writeChunk(out, OutputChunk(requestId, channel, seq++, text))
         }
     }
 
     fun close() {
         synchronized(out) { closed = true }
+    }
+}
+
+/**
+ * The child's side of the input handshake (ADR-0046 §5).
+ *
+ * One request is being served at a time, so the current request id is a field rather than an
+ * argument the stream has to carry around. Writing the request and reading its answer share
+ * the output monitor with the chunk writer, so a prompt and a chunk can never interleave on
+ * the wire.
+ *
+ * There is no timeout: the window may take as long as the person in front of it needs.
+ */
+private class ParentLink(private val input: DataInputStream, private val output: DataOutputStream) {
+
+    @Volatile
+    var requestId: Long = -1
+
+    fun read(prompt: String?): InputLine {
+        synchronized(output) { HostFrames.writeReadRequest(output, ReadRequest(requestId, prompt)) }
+        val response = Frames.readReadResponse(input)
+            ?: throw EOFException("父进程关闭了连接（读请求 #$requestId）")
+        return InputLine(response.line, response.eof)
     }
 }
 

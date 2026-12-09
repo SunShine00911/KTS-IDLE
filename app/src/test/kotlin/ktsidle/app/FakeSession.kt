@@ -2,7 +2,7 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
-import ktsidle.core.OutputSink
+import ktsidle.core.RunStreams
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionState
@@ -25,6 +25,13 @@ internal class FakeSession(
     var resets = 0
     var stops = 0
     var currentState: SessionState = SessionState.Ready
+
+    /**
+     * Lets a test make the run talk to the window while it is still running — the shape a
+     * script's `readLine()` has (ADR-0046 §5). A real run blocks here; the fake only does so
+     * when the test asks it to.
+     */
+    var interact: ((RunStreams) -> Unit)? = null
     private val listeners = mutableListOf<(SessionEvent) -> Unit>()
 
     override val state: SessionState get() = currentState
@@ -34,12 +41,13 @@ internal class FakeSession(
         path: String?,
         args: List<String>,
         stdin: String,
-        output: OutputSink?
+        streams: RunStreams
     ): ExecutionResult {
         scripts += source
         lastPath = path
         lastArgs = args
         lastStdin = stdin
+        interact?.invoke(streams)
         return scriptResult
     }
 
@@ -55,7 +63,7 @@ internal class FakeSession(
     override fun evaluate(
         expression: String,
         stdin: String,
-        output: OutputSink?
+        streams: RunStreams
     ): ExecutionResult {
         expressions += expression
         return evaluation(expression)

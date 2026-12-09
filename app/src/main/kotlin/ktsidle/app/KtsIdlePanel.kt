@@ -91,9 +91,13 @@ class KtsIdlePanel(
         console,
         executor,
         onRunningChanged = { running -> runOnEdt { setRunning(running) } },
-        onStateChanged = { state -> runOnEdt { showState(state) } }
+        onStateChanged = { state -> runOnEdt { showState(state) } },
+        onWaitingForInput = { waiting -> runOnEdt { waitingForInput(waiting) } }
     )
-    private val replInput = ReplInput(textSize).apply { onSubmit = { submitRepl(it) } }
+    private val replInput = ReplInput(textSize).apply {
+        onSubmit = { submitRepl(it) }
+        onEndInput = { endScriptInput() }
+    }
     private val findBar = FindBar().apply { isVisible = false }
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
@@ -539,6 +543,10 @@ class KtsIdlePanel(
 
     /** True while a run, evaluation or reset is still in flight (used by the bundle acceptance). */
     val isBusy: Boolean get() = controller.isBusy
+
+    /** True while the running script is blocked on `readLine()` (ADR-0046 §5). */
+    @Volatile
+    private var awaitingInput = false
 
     fun documentTitle(): String {
         val tab = currentTab()
@@ -1145,6 +1153,13 @@ class KtsIdlePanel(
      * the text so the next line can continue it (ticket 03).
      */
     fun submitRepl(line: String): Boolean {
+        // While a script waits for input, Enter answers it — one Enter must not feed both
+        // the script and the shell (ADR-0046 §5).
+        if (awaitingInput) {
+            console.appendInput(replInput.echoPrompt() + line + "\n")
+            controller.sendInput(line)
+            return true
+        }
         if (controller.isBusy) return false
         if (line.isBlank()) return false
         console.appendInput(replInput.echoPrompt() + replInput.echoText(line) + "\n")
@@ -1153,6 +1168,33 @@ class KtsIdlePanel(
         }
         return true
     }
+
+    /**
+     * A script is blocked on `readLine()` (ADR-0046 §5): say so where the user is already
+     * looking, and give the answer a place to go. The status line is set here rather than in
+     * [showState] because the session state stays `Busy` throughout — nothing about the
+     * process changed, only what it is waiting for.
+     */
+    private fun waitingForInput(waiting: Boolean) {
+        awaitingInput = waiting
+        replInput.setWaiting(waiting)
+        if (waiting) {
+            statusLabel.text = "脚本正在等待输入…（回车送一行，Esc 结束输入）"
+            replInput.focusInput()
+        } else {
+            statusLabel.text = if (controller.isBusy) "运行中…" else "就绪"
+        }
+    }
+
+    /** Esc: the script's stream ends here, `readLine()` answers null from now on. */
+    private fun endScriptInput() {
+        if (!awaitingInput) return
+        console.appendNotice("— 已结束脚本的输入（EOF）—\n")
+        controller.endInput()
+    }
+
+    /** Test seam: whether the window is offering the line to a script rather than the shell. */
+    internal fun isAwaitingInput(): Boolean = awaitingInput
 
     /** Test seams: the shell input and the console, so UI wiring can be asserted. */
     internal fun replInputArea(): ReplInput = replInput

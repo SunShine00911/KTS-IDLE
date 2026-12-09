@@ -16,7 +16,6 @@ import kotlin.script.experimental.jvm.BasicJvmScriptEvaluator
 import kotlin.script.experimental.jvmhost.createJvmCompilationConfigurationFromTemplate
 import kotlin.script.experimental.jvmhost.repl.JvmReplCompiler
 import kotlin.script.experimental.jvmhost.repl.JvmReplEvaluator
-import java.io.ByteArrayInputStream
 
 /**
  * Public seam for scripts, REPL evaluation and session reset. UI code never touches compiler classes.
@@ -41,22 +40,27 @@ interface KtsSession {
      * instead of waiting on a pipe nobody will ever write or close. Changing it never rebuilds
      * the session — input is per run, not part of the run context.
      *
-     * [output] receives the run's `stdout`/`stderr` **while it is still running** (ADR-0046).
-     * When given, the returned [ExecutionResult] carries empty strings: the sink already has
-     * the bytes, and handing them over twice would let the two copies disagree. When absent,
-     * the result carries the whole text, which is what callers that only want an answer —
-     * the contract tests, the warm-up — rely on.
+     * [streams] is how the run talks to the window while it is going (ADR-0046): where the
+     * output goes, and where a blocked `readLine()` gets its answer. With no output sink the
+     * returned [ExecutionResult] carries the whole text, which is what callers that only
+     * want an answer — the contract tests, the warm-up — rely on. With one, the result
+     * carries empty strings: the sink already has the bytes, and handing them over twice
+     * would let the two copies disagree.
+     *
+     * With no input source, a read past [stdin] answers end-of-stream instead of waiting —
+     * the batch behaviour of v0.1. The window always supplies one, so pressing F5 on a
+     * script that reads now waits for the user rather than failing (ADR-0046 §5).
      */
     fun executeScript(
         source: String,
         path: String? = null,
         args: List<String> = emptyList(),
         stdin: String = "",
-        output: OutputSink? = null
+        streams: RunStreams = RunStreams()
     ): ExecutionResult
 
     /** Evaluates a shell fragment. Fragments are not documents, so they carry no path. */
-    fun evaluate(expression: String, stdin: String = "", output: OutputSink? = null): ExecutionResult
+    fun evaluate(expression: String, stdin: String = "", streams: RunStreams = RunStreams()): ExecutionResult
 
     /**
      * Compiles [source] as the document at [path] and returns what the compiler complained
@@ -119,7 +123,15 @@ data class ExecutionResult(
  * v1 约定单会话单窗口（ADR-0003）；stdout/stderr 是 JVM 全局资源，
  * 多会话并发调用需先扩展输出捕获方式。
  */
-class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
+/**
+ * [standardInput] is where a run's `System.in` comes from (ADR-0037, ADR-0046 §5). The
+ * default reads only the text the run was given — the in-process behaviour, unchanged. The
+ * execution process passes a source that asks the window once the text runs out.
+ */
+class DefaultKtsSession(
+    initialContext: RunContext? = null,
+    private val standardInput: StdinSource = TextStdin
+) : KtsSession {
 
     private val lock = ReentrantReadWriteLock()
     private var engine = newEngine(initialContext)
@@ -177,33 +189,14 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         path: String?,
         args: List<String>,
         stdin: String,
-        output: OutputSink?
+        streams: RunStreams
     ): ExecutionResult {
         val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
-        return withContext(requested) { withStdin(stdin) { runSnippet(source, path, Scope.Document, output) } }
+        return withContext(requested) { runSnippet(source, path, Scope.Document, stdin, streams) }
     }
 
-    override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
-        withStdin(stdin) { runSnippet(expression, null, Scope.Shell, output) }
-
-    /**
-     * Wires [text] in as this request's standard input and puts the previous stream back
-     * afterwards (ADR-0037).
-     *
-     * Empty text becomes an **empty** stream, never a live pipe: a read on a pipe nobody
-     * writes to waits forever, and that is the bug this replaces. The restore matters
-     * in process, where the previous stream is the test JVM's own stdin; inside the
-     * execution process nothing reads it again, so restoring there costs nothing.
-     */
-    private fun <T> withStdin(text: String, body: () -> T): T {
-        val original = System.`in`
-        System.setIn(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
-        return try {
-            body()
-        } finally {
-            System.setIn(original)
-        }
-    }
+    override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
+        runSnippet(expression, null, Scope.Shell, stdin, streams)
 
     /**
      * Compiles only: [JvmReplCompiler.compile] is already a separate step from
@@ -295,18 +288,39 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         source: String,
         path: String?,
         scope: Scope,
-        output: OutputSink?
+        stdin: String,
+        streams: RunStreams
     ): ExecutionResult {
         val (preparedSource, injectedLines) = withDefaultRepository(source)
         val invalidCoordinates = malformedCoordinates(preparedSource, injectedLines, path)
         if (invalidCoordinates.isNotEmpty()) {
             return ExecutionResult(stdout = "", stderr = "", errors = invalidCoordinates)
         }
-        val capture = RunOutput(output)
+        val capture = RunOutput(streams.output)
+        // ADR-0037: the stream is per request, so it is installed here and put back below.
+        // Empty text is still an **empty stream** in process: a read on a pipe nobody writes
+        // to waits forever, and that is the bug v0.1 replaced.
+        val originalIn = System.`in`
+        System.setIn(standardInput.open(stdin) { capture.flush() })
+        try {
+            return evaluateIn(preparedSource, injectedLines, path, scope, capture)
+        } finally {
+            System.setIn(originalIn)
+            // The tail of the last line goes out before the result does: a chunk that
+            // arrived after the response would belong to no request (ADR-0046).
+            capture.finish()
+        }
+    }
+
+    /** Compiles and evaluates, then turns both streams into the result. */
+    private fun evaluateIn(
+        preparedSource: String,
+        injectedLines: Int,
+        path: String?,
+        scope: Scope,
+        capture: RunOutput
+    ): ExecutionResult {
         val (compiled, evaluated) = compileAndEvaluate(preparedSource, nextLineNo++, capture)
-        // The tail of the last line goes out before the result does: a chunk that arrived
-        // after the response would belong to no request (ADR-0046).
-        capture.finish()
 
         val errors = when (compiled) {
             is ReplCompileResult.Error -> parseDiagnostics(compiled.message, injectedLines, path, scope).toMutableList()
