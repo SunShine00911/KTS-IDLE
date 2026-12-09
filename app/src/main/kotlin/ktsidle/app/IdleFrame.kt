@@ -17,7 +17,11 @@ class IdleFrame(session: KtsSession) : JFrame() {
      * `--acceptance` — the panel gets an in-memory `TextSize`, so nothing writes the real
      * registry behind the user's back.
      */
-    val panel = KtsIdlePanel(session, textSize = TextSize(PrefsSettings))
+    val panel = KtsIdlePanel(
+        session,
+        textSize = TextSize(PrefsSettings),
+        editorPreferences = EditorPreferences(PrefsSettings)
+    )
 
     init {
         title = panel.documentTitle()

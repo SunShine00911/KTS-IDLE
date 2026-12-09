@@ -120,6 +120,22 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     /** Current point size; Ctrl+wheel changes it, the gutter follows (ADR-0043). */
     val fontSize: Int get() = textSize.size
 
+    private var lineNumbersVisible = true
+
+    /**
+     * Shows or hides the line-number column (ticket 04). The gutter is the scroll pane's row
+     * header, so removing it gives the width back to the text instead of leaving an empty
+     * strip that still looks like a gutter.
+     */
+    fun setLineNumbersVisible(visible: Boolean) {
+        if (visible == lineNumbersVisible) return
+        lineNumbersVisible = visible
+        scrollPane.setRowHeaderView(if (visible) gutter else null)
+    }
+
+    /** Test seam: whether the column is currently drawn. */
+    internal fun lineNumbersVisible(): Boolean = lineNumbersVisible
+
     /**
      * Declared up here rather than next to [installContextMenu]: Kotlin runs property
      * initialisers and `init` blocks in source order, so a field declared after the `init`

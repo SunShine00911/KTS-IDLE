@@ -24,6 +24,7 @@ import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.BorderFactory
 import javax.swing.JButton
+import javax.swing.JCheckBoxMenuItem
 import javax.swing.JComponent
 import javax.swing.JFrame
 import javax.swing.JLabel
@@ -70,7 +71,13 @@ class KtsIdlePanel(
      * instance so tests and `--acceptance` never write the real registry; `IdleFrame` passes
      * the stored one.
      */
-    private val textSize: TextSize = TextSize()
+    private val textSize: TextSize = TextSize(),
+    /**
+     * Window-level editor appearance (ticket 04): remembered across restarts, applied to every
+     * tab including the ones opened later. In-memory by default so tests never touch the user's
+     * registry; `IdleFrame` passes the stored one.
+     */
+    private val editorPreferences: EditorPreferences = EditorPreferences(MemorySettings())
 ) : JPanel(BorderLayout()) {
 
     private val console = ConsoleView(textSize)
@@ -272,7 +279,9 @@ class KtsIdlePanel(
     // ---- tabs ---------------------------------------------------------------
 
     private fun addTab(): EditorTab {
-        val tab = EditorTab(ScriptEditor(textSize))
+        val tab = EditorTab(
+            ScriptEditor(textSize).apply { setLineNumbersVisible(editorPreferences.lineNumbers) }
+        )
         tab.editor.onModified = { tabEdited(tab) }
         // Both callbacks read the *current* tab at fire time rather than capturing this one:
         // a background document still emits caret events after the user switched away, and
@@ -1369,6 +1378,32 @@ class KtsIdlePanel(
     /** Test seam: what the console is actually drawn at. */
     internal fun consoleFontSize(): Int = console.fontSize()
 
+    // ---- view options (ticket 04) -------------------------------------------
+
+    /** The live checkbox, once the menu bar exists; kept in step with [setLineNumbers]. */
+    private var lineNumbersItem: JCheckBoxMenuItem? = null
+
+    /**
+     * The one door for the line-number column. It writes the preference first and then applies
+     * it to every tab — background tabs included, because this is a window preference, not a
+     * property of the document that happens to be in front.
+     */
+    fun setLineNumbers(visible: Boolean) {
+        editorPreferences.lineNumbers = visible
+        documents.forEach { it.editor.setLineNumbersVisible(visible) }
+        lineNumbersItem?.isSelected = visible
+        statusLabel.text = if (visible) "已显示行号" else "已隐藏行号"
+    }
+
+    /** Test seam: the column state of the tab in front. */
+    internal fun lineNumbersVisible(): Boolean = currentTab().editor.lineNumbersVisible()
+
+    private fun lineNumbersItem(): JCheckBoxMenuItem =
+        JCheckBoxMenuItem("显示行号", editorPreferences.lineNumbers).apply {
+            addActionListener { setLineNumbers(isSelected) }
+            lineNumbersItem = this
+        }
+
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
@@ -1413,6 +1448,12 @@ class KtsIdlePanel(
             add(javax.swing.JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
                 addActionListener { trimOnSave = isSelected }
             })
+        }
+
+        // Ticket 04: the "how it looks" switches live together instead of being mixed into
+        // 格式, which is about changing the text. IDLE keeps the same split in Options.
+        val viewMenu = JMenu("视图").apply {
+            add(lineNumbersItem())
             addSeparator()
             add(item(zoomInAction))
             add(item(zoomOutAction))
@@ -1444,6 +1485,7 @@ class KtsIdlePanel(
             add(fileMenu)
             add(editMenu)
             add(formatMenu)
+            add(viewMenu)
             add(runMenu)
             add(helpMenu)
         }

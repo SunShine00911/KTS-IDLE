@@ -4,7 +4,7 @@
 
 **Blocked by:** —
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## 现象
 
@@ -39,3 +39,14 @@
 - 不做「相对行号」「行号颜色」等编辑器花活（IDLE 没有）。
 - 不把行号做成每标签独立（那是文档属性，这里是窗口偏好）。
 - 不动「格式」菜单里的注释/缩进/去尾空格——它们确实是格式操作。
+
+## Comments
+
+交付（2026-12-09）。`EditorPreferences`（`Settings` 支撑，注入存储，测试用内存实例）持有 `view/line-numbers`；`ScriptEditor.setLineNumbersVisible` 直接换 `scrollPane` 的 row header，隐藏时宽度还给文本，不留空条。面板多一个「视图」菜单，字号三项从「格式」迁过来（键位不变，快捷键表由菜单生成，自动跟着走）。
+
+两处实现判断：
+
+- **取值容错偏向默认开**：只有字面 `false` 才隐藏行号，空串/`banana`/`1` 一律读成开。一个新版本写进来的值或手改注册表不该让窗口「悄悄丢行号」，那看起来像回归而不是设置。
+- **作用于所有标签**，包括后台标签与新开的标签：这是窗口偏好不是文档属性。`newScript`/`loadScript` 里新建的 `ScriptEditor` 在构造时读同一份偏好，所以「关掉后新开一个标签又带行号」不会发生。
+
+测试：`EditorPreferencesTest` 5 条、`MenuBarTest` 新增 3 条（视图菜单位置、格式只剩改文本的操作、行号开关默认选中）、`KtsIdlePanelTest` 3 条（默认开、对所有标签生效、重启后仍关）。`:app:test` 三个类全绿。

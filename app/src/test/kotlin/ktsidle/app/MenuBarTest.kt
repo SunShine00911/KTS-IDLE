@@ -1,6 +1,7 @@
 package ktsidle.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -9,6 +10,7 @@ import javax.swing.Action
 import javax.swing.JComponent
 import javax.swing.JMenu
 import javax.swing.JMenuBar
+import javax.swing.JCheckBoxMenuItem
 import javax.swing.JMenuItem
 import javax.swing.KeyStroke
 import java.awt.event.ActionEvent
@@ -31,17 +33,41 @@ class MenuBarTest {
     private fun items(menu: JMenu): List<JMenuItem> =
         (0 until menu.menuComponentCount).mapNotNull { menu.getMenuComponent(it) as? JMenuItem }
 
-    /** ADR-0043: zoom must be reachable without a wheel, and undoable without restarting. */
+    /**
+     * ADR-0043: zoom must be reachable without a wheel, and undoable without restarting.
+     * Ticket 04 moved it out of 格式: font size is how the window looks, not what the text says.
+     */
     @Test
-    fun `format offers zoom in out and reset`() {
-        val format = menus(panel().menuBar).first { it.text == "格式" }
-        val zoom = items(format).filter { it.text?.endsWith("字号") == true }
+    fun `view offers zoom in out and reset`() {
+        val view = menus(panel().menuBar).first { it.text == "视图" }
+        val zoom = items(view).filter { it.text?.endsWith("字号") == true }
             .associate { it.text to it.accelerator?.let(::keyText) }
 
         assertEquals(
             mapOf("放大字号" to "Ctrl+=", "缩小字号" to "Ctrl+-", "重置字号" to "Ctrl+0"),
             zoom
         )
+    }
+
+    @Test
+    fun `format keeps only the operations that change text`() {
+        val format = menus(panel().menuBar).first { it.text == "格式" }
+        val labels = items(format).map { it.text }
+
+        assertFalse(labels.any { it.endsWith("字号") }, "zoom stayed behind in 格式: $labels")
+        assertTrue("注释/取消注释" in labels, labels.toString())
+        assertTrue("缩进选区" in labels, labels.toString())
+        assertTrue("反缩进选区" in labels, labels.toString())
+    }
+
+    /** Ticket 04: the column is a view switch, on by default, and reachable without a key. */
+    @Test
+    fun `view carries the line number switch, on by default`() {
+        val view = menus(panel().menuBar).first { it.text == "视图" }
+        val entry = items(view).firstOrNull { it.text == "显示行号" }
+
+        assertNotNull(entry, "the View menu has no line-number switch: ${items(view).map { it.text }}")
+        assertTrue((entry as JCheckBoxMenuItem).isSelected, "line numbers ship off, which nobody asked for")
     }
 
     @Test
@@ -54,8 +80,11 @@ class MenuBarTest {
     }
 
     @Test
-    fun `the tab menu is gone, the five real menus are in place`() {
-        assertEquals(listOf("文件", "编辑", "格式", "运行", "帮助"), menus(panel().menuBar).map { it.text })
+    fun `the tab menu is gone, the six real menus are in place`() {
+        assertEquals(
+            listOf("文件", "编辑", "格式", "视图", "运行", "帮助"),
+            menus(panel().menuBar).map { it.text }
+        )
     }
 
     @Test

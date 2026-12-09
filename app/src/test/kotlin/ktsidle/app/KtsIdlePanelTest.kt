@@ -1900,4 +1900,39 @@ class KtsIdlePanelTest {
 
         assertEquals("已打开 lf.kts", panel.statusText())
     }
+
+    // ---- ticket 04: the line-number column -----------------------------------
+
+    @Test
+    fun `line numbers are on before anyone asks`() {
+        assertTrue(KtsIdlePanel(session(), direct).lineNumbersVisible())
+    }
+
+    @Test
+    fun `turning line numbers off applies to every tab, not just the front one`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val file = File(dir, "first.kts").apply { writeText("val a = 1") }
+        onEdt { panel.loadScript(file) }
+        panel.newScript()
+
+        panel.setLineNumbers(false)
+
+        assertFalse(panel.lineNumbersVisible())
+        panel.selectTab(0)
+        assertFalse(panel.lineNumbersVisible(), "the background tab kept its column")
+        panel.newScript()
+        panel.selectTab(1)
+        assertFalse(panel.lineNumbersVisible(), "a tab opened later came back with line numbers")
+    }
+
+    @Test
+    fun `the choice survives a restart`() {
+        val store = MemorySettings()
+        val first = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        first.setLineNumbers(false)
+
+        val second = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+
+        assertFalse(second.lineNumbersVisible(), "a new window ignored the stored preference")
+    }
 }

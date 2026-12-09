@@ -91,7 +91,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Configure IDLE → Keys（4 套键位集） | `config-keys.def` | 硬编码 | 延后：同上；ADR-0043 之后字号已能落盘，键位是最后一块 |
 | Configure IDLE → Extensions / Help sources | `config-extensions.def`、`[HelpFiles]` | 无 | 延后：绑在扩展机制上的，先有扩展机制才有意义 |
 | Show Code Context | `codecontext.py` + `sidebar.py`：顶部一条显示外层块首行，最多 15 行 | 无 | 补（中）：`.kts` 用花括号栈算上下文，比 IDLE 的缩进/关键字启发式更准 |
-| Show Line Numbers（开关） | `editor.toggle_line_numbers_event` | 常开，无开关 | 补（小）：并入设置对话框 |
+| Show Line Numbers（开关） | `editor.toggle_line_numbers_event` | 常开，无开关 | 对齐（A4 绿，2026-12-09）：视图菜单勾选、落盘、作用于所有标签（`EditorPreferencesTest` 5 + `MenuBarTest` 3 + `KtsIdlePanelTest` 3） |
 | Zoom Height（Alt+2） | `zoomheight.py` | 无 | 补（小）：窗口高度最大化/还原 |
 
 ### 窗口 / 帮助
