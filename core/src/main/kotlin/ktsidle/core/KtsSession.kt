@@ -6,12 +6,10 @@ import org.jetbrains.kotlin.cli.common.repl.ReplCompileResult
 import org.jetbrains.kotlin.cli.common.repl.ReplEvalResult
 import org.jetbrains.kotlin.cli.common.repl.ScriptArgsWithTypes
 import org.jetbrains.kotlin.mainKts.MainKtsScript
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.PrintStream
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.reflect.KClass
+import ktsidle.core.protocol.OutputChannel
 import kotlin.script.experimental.api.ScriptEvaluationConfiguration
 import kotlin.script.experimental.api.constructorArgs
 import kotlin.script.experimental.jvm.BasicJvmScriptEvaluator
@@ -42,16 +40,23 @@ interface KtsSession {
      * means the stream ends immediately: `readlnOrNull()` answers null and `readln()` fails,
      * instead of waiting on a pipe nobody will ever write or close. Changing it never rebuilds
      * the session — input is per run, not part of the run context.
+     *
+     * [output] receives the run's `stdout`/`stderr` **while it is still running** (ADR-0046).
+     * When given, the returned [ExecutionResult] carries empty strings: the sink already has
+     * the bytes, and handing them over twice would let the two copies disagree. When absent,
+     * the result carries the whole text, which is what callers that only want an answer —
+     * the contract tests, the warm-up — rely on.
      */
     fun executeScript(
         source: String,
         path: String? = null,
         args: List<String> = emptyList(),
-        stdin: String = ""
+        stdin: String = "",
+        output: OutputSink? = null
     ): ExecutionResult
 
     /** Evaluates a shell fragment. Fragments are not documents, so they carry no path. */
-    fun evaluate(expression: String, stdin: String = ""): ExecutionResult
+    fun evaluate(expression: String, stdin: String = "", output: OutputSink? = null): ExecutionResult
 
     /**
      * Compiles [source] as the document at [path] and returns what the compiler complained
@@ -167,13 +172,19 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         return ReplEngine(compiler, evaluator, compiler.createState(lock), evaluator.createState(lock))
     }
 
-    override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
+    override fun executeScript(
+        source: String,
+        path: String?,
+        args: List<String>,
+        stdin: String,
+        output: OutputSink?
+    ): ExecutionResult {
         val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
-        return withContext(requested) { withStdin(stdin) { runSnippet(source, path, Scope.Document) } }
+        return withContext(requested) { withStdin(stdin) { runSnippet(source, path, Scope.Document, output) } }
     }
 
-    override fun evaluate(expression: String, stdin: String): ExecutionResult =
-        withStdin(stdin) { runSnippet(expression, null, Scope.Shell) }
+    override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
+        withStdin(stdin) { runSnippet(expression, null, Scope.Shell, output) }
 
     /**
      * Wires [text] in as this request's standard input and puts the previous stream back
@@ -280,15 +291,22 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
     }
 
     @Synchronized
-    private fun runSnippet(source: String, path: String?, scope: Scope): ExecutionResult {
+    private fun runSnippet(
+        source: String,
+        path: String?,
+        scope: Scope,
+        output: OutputSink?
+    ): ExecutionResult {
         val (preparedSource, injectedLines) = withDefaultRepository(source)
         val invalidCoordinates = malformedCoordinates(preparedSource, injectedLines, path)
         if (invalidCoordinates.isNotEmpty()) {
             return ExecutionResult(stdout = "", stderr = "", errors = invalidCoordinates)
         }
-        val out = ByteArrayOutputStream()
-        val err = ByteArrayOutputStream()
-        val (compiled, evaluated) = compileAndEvaluate(preparedSource, nextLineNo++, out, err)
+        val capture = RunOutput(output)
+        val (compiled, evaluated) = compileAndEvaluate(preparedSource, nextLineNo++, capture)
+        // The tail of the last line goes out before the result does: a chunk that arrived
+        // after the response would belong to no request (ADR-0046).
+        capture.finish()
 
         val errors = when (compiled) {
             is ReplCompileResult.Error -> parseDiagnostics(compiled.message, injectedLines, path, scope).toMutableList()
@@ -316,8 +334,8 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         }
 
         return ExecutionResult(
-            stdout = out.toString(UTF_8),
-            stderr = err.toString(UTF_8),
+            stdout = capture.text(OutputChannel.Stdout),
+            stderr = capture.text(OutputChannel.Stderr),
             errors = errors,
             value = value,
             valueType = valueType,
@@ -326,7 +344,7 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
     }
 
     /**
-     * Compiles and evaluates one line with the process streams redirected into [out]/[err].
+     * Compiles and evaluates one line with the process streams redirected into [capture].
      *
      * The REPL engine writes every `println` straight to `System.out`, so swapping the streams
      * around the call is the only way to capture what a snippet prints. That is a side effect on
@@ -336,8 +354,7 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
     private fun compileAndEvaluate(
         source: String,
         lineNo: Int,
-        out: ByteArrayOutputStream,
-        err: ByteArrayOutputStream
+        capture: RunOutput
     ): Pair<ReplCompileResult, ReplEvalResult?> {
         // Kotlin 2.4's REPL evaluator injects previous snippets itself; passing explicit
         // constructor args here would duplicate them ("wrong number of arguments: 5 expected: 3").
@@ -346,8 +363,8 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
         val originalOut = System.out
         val originalErr = System.err
         try {
-            System.setOut(PrintStream(out, true, UTF_8))
-            System.setErr(PrintStream(err, true, UTF_8))
+            System.setOut(capture.out())
+            System.setErr(capture.err())
             val compiled = currentEngine.compiler.compile(
                 currentEngine.compilerState,
                 ReplCodeLine(lineNo, 0, source)
@@ -364,8 +381,6 @@ class DefaultKtsSession(initialContext: RunContext? = null) : KtsSession {
 
     companion object {
         private const val PLACEHOLDER_FILE = "session.kts"
-
-        private val UTF_8 = StandardCharsets.UTF_8.name()
 
         // Kotlin 2.4's REPL reports locations as message suffixes such as
         // "(Line_0.main.kts:2:14)" rather than a structured CompilerMessageLocation.

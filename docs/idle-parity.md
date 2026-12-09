@@ -172,7 +172,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `debugger.py`、`debugger_r.py`、`debugobj.py`、`debugobj_r.py`、`stackviewer.py` | 调试器、远程对象树、栈查看器 | 无 | 延后 |
 | `config.py`、`config_key.py`、`configdialog.py`、`dynoption.py`、`delegator.py` | 配置读写、键位解析、设置对话框、选项联动、RPC 转发件 | `Settings`（字号、行号、代码上下文、缩进宽度、去尾空格）+ `SettingsDialog` | 部分对齐：A6 只取 `Fonts/Tabs` 一页的编辑器手感四项，主题 / 键位 / 扩展 / 帮助源延后 |
 | `macosx.py` | macOS Aqua 菜单特例 | 无 | 不做：Tk/Aqua 专属 |
-| `rpc.py`、`run.py`、`redirector.py`、`multicall.py` | 执行模型：子进程 RPC、stdout 重定向、脚本执行、远程调用转发 | 协议 v5 + `HostMain` + `ProcessSession` | 对齐（0.2 换成流式） |
+| `rpc.py`、`run.py`、`redirector.py`、`multicall.py` | 执行模型：子进程 RPC、stdout 重定向、脚本执行、远程调用转发 | 协议 v6 + `HostMain` + `ProcessSession` + `ChunkedStream` | 对齐（v6 流式，ADR-0046；`ChunkedStreamTest` 8 + `FramesTest` 20 + `ProcessSessionTest` 17 + `SessionControllerTest` 34） |
 | `runscript.py` | Run / Run Customized 的组装，含 autosave | `SessionController.runScript` | 对齐 |
 | `iomenu.py` | 打开/保存/编码判定/打印 | `ScriptFiles` + `ScriptDialogs` + `Printing` | 对齐（`Printing` 见 A7） |
 | `help.py`、`help_about.py` | 离线帮助、关于 | `HelpWindow`、`About` | 对齐 |

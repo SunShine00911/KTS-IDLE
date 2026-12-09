@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.OutputSink
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionState
@@ -28,7 +29,13 @@ internal class FakeSession(
 
     override val state: SessionState get() = currentState
 
-    override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
+    override fun executeScript(
+        source: String,
+        path: String?,
+        args: List<String>,
+        stdin: String,
+        output: OutputSink?
+    ): ExecutionResult {
         scripts += source
         lastPath = path
         lastArgs = args
@@ -45,7 +52,11 @@ internal class FakeSession(
         prepared = path to args
     }
 
-    override fun evaluate(expression: String, stdin: String): ExecutionResult {
+    override fun evaluate(
+        expression: String,
+        stdin: String,
+        output: OutputSink?
+    ): ExecutionResult {
         expressions += expression
         return evaluation(expression)
     }

@@ -1,7 +1,11 @@
 package ktsidle.core
 
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import ktsidle.core.protocol.Capture
+import ktsidle.core.protocol.OutputChannel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -206,20 +210,81 @@ class ProcessSessionTest {
     }
 
     /**
-     * ADR-0042. The frame ceiling used to be hit by the response itself: the child threw,
-     * the parent read it as a broken pipe and killed the session, and the window said
-     * "通信中断" — losing every byte of a run whose only fault was printing too much.
+     * ADR-0042, as amended by ADR-0046 §7. The frame ceiling used to be hit by the response
+     * itself: the child threw, the parent read it as a broken pipe and killed the session,
+     * and the window said "通信中断" — losing every byte of a run whose only fault was
+     * printing too much.
+     *
+     * Since output streams, the cap is enforced on the way out: what was sent is kept, and
+     * the rest is dropped with one line saying so. The tail is what is lost now, which is
+     * why folding (ADR-0046 §6) takes over "show me the end" for everything that fits.
      */
     @Test
     fun `an oversized output is truncated and announced instead of killing the session`() {
         val result = process.evaluate("""print("x".repeat(9 * 1024 * 1024))""")
 
         val bytes = result.stdout.toByteArray(Charsets.UTF_8).size
-        assertTrue(result.stdout.startsWith("……"), "the truncation has to be visible: ${result.stdout.take(80)}")
-        assertTrue(result.stdout.contains("已省略开头"), "the marker must say what happened")
-        assertTrue(bytes <= Capture.MAX_STREAM_BYTES + 256, "the response still outgrew the cap: $bytes bytes")
-        assertTrue(bytes > Capture.MAX_STREAM_BYTES / 2, "the tail was dropped instead of kept: $bytes bytes")
+        assertTrue(result.stdout.startsWith("x"), "the head has to survive: ${result.stdout.take(40)}")
+        assertTrue(result.stdout.contains("已省略后续"), "the marker must say what happened")
+        assertTrue(bytes <= Capture.MAX_STREAM_BYTES + 256, "the answer still outgrew the cap: $bytes bytes")
+        assertTrue(bytes > Capture.MAX_STREAM_BYTES / 2, "the stream was cut far short of the cap: $bytes bytes")
         assertNotNull(process.childPid, "the session must survive its own output")
+    }
+
+    /**
+     * ADR-0046: output arrives while the script is still running. The proof is a chunk that
+     * lands while the script is still asleep, not a chunk list that happens to be complete
+     * at the end.
+     */
+    @Test
+    fun `output is delivered while the script is still running`() {
+        val chunks = CopyOnWriteArrayList<Pair<OutputChannel, String>>()
+        val firstChunk = CountDownLatch(1)
+        var result: ExecutionResult? = null
+        val worker = Thread {
+            result = process.executeScript(
+                source = """println("first"); Thread.sleep(2000); println("second")""",
+                path = File(System.getProperty("java.io.tmpdir"), "ktsidle-streaming.kts").absolutePath,
+                output = { channel, text ->
+                    chunks += channel to text
+                    if ("first" in text) firstChunk.countDown()
+                }
+            )
+        }
+        worker.start()
+
+        assertTrue(firstChunk.await(90, TimeUnit.SECONDS), "no chunk arrived at all")
+        assertTrue(worker.isAlive, "the first chunk only arrived after the script had finished")
+        worker.join(90_000)
+
+        assertEquals("", result!!.stdout, "a streaming run must not also return the text")
+        // The child prints with the platform line separator, as it always has.
+        assertEquals(listOf("first\n", "second\n"), chunks.map { it.second.replace("\r", "") })
+    }
+
+    /** Two writers, one wire: the order the script wrote in is the order the console sees. */
+    @Test
+    fun `stdout and stderr keep the order the script wrote them`() {
+        val chunks = CopyOnWriteArrayList<String>()
+
+        process.executeScript(
+            source = """println("a"); System.err.println("b"); println("c"); System.err.println("d")""",
+            path = File(System.getProperty("java.io.tmpdir"), "ktsidle-interleave.kts").absolutePath,
+            output = { _, text -> chunks += text }
+        )
+
+        assertEquals(listOf("a\n", "b\n", "c\n", "d\n"), chunks.map { it.replace("\r", "") })
+    }
+
+    /** Streaming must not cost the answer: the value still rides on the terminating frame. */
+    @Test
+    fun `a streaming evaluation still reports its value`() {
+        val see = StringBuilder()
+
+        val result = process.evaluate("1 + 1", output = { _, text -> see.append(text) })
+
+        assertEquals("2", result.value)
+        assertEquals("", result.stdout)
     }
 
     private fun isAlive(pid: Long): Boolean =

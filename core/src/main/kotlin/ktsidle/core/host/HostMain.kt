@@ -8,11 +8,15 @@ import java.net.InetAddress
 import java.net.Socket
 import ktsidle.core.DefaultKtsSession
 import ktsidle.core.ExecutionResult
+import ktsidle.core.OutputSink
 import ktsidle.core.RunContext
 import ktsidle.core.protocol.Capture
+import ktsidle.core.protocol.EvalRequest
 import ktsidle.core.protocol.EvalResponse
 import ktsidle.core.protocol.Frames
 import ktsidle.core.protocol.Hello
+import ktsidle.core.protocol.OutputChannel
+import ktsidle.core.protocol.OutputChunk
 import ktsidle.core.protocol.PROTOCOL_VERSION
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
@@ -98,7 +102,26 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
             return
         } ?: return
 
-        val response = when (request.kind) {
+        val response = handle(session, hello, request, RequestOutput(output, request.requestId))
+        // The response is the last thing a request produces. [handle] closes the output
+        // before returning, so no chunk can arrive after this frame (ADR-0046).
+        synchronized(output) { Frames.writeResponse(output, response) }
+    }
+}
+
+/**
+ * Answers one request. The `finally` is the ordering rule: the stream is closed **before**
+ * the caller writes the terminating frame, because a chunk that arrived after it would be
+ * read as belonging to the next request.
+ */
+private fun handle(
+    session: DefaultKtsSession,
+    hello: Hello,
+    request: EvalRequest,
+    stream: RequestOutput
+): EvalResponse {
+    try {
+        return when (request.kind) {
             // `hello.args` is part of this process's context: passing it again keeps the
             // request from looking like an argument change and rebuilding the engine.
             // `request.stdin` is not: it rides on the request, because two runs of the same
@@ -110,34 +133,68 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
                         request.source.orEmpty(),
                         request.path,
                         hello.args,
-                        request.stdin
+                        request.stdin,
+                        stream
                     )
                 )
             RequestKind.Evaluate ->
-                answer(request.requestId, session.evaluate(request.source.orEmpty(), request.stdin))
+                answer(request.requestId, session.evaluate(request.source.orEmpty(), request.stdin, stream))
             // Check writes no stdout and touches no state: only the diagnostics matter, and
             // they ride back in the field the response already has for them (ticket 13).
             RequestKind.Check -> {
                 val errors = session.check(request.source.orEmpty(), request.path ?: hello.path)
-                answer(
-                    request.requestId,
-                    ExecutionResult(stdout = "", stderr = "", errors = errors)
-                )
+                answer(request.requestId, ExecutionResult(stdout = "", stderr = "", errors = errors))
             }
             RequestKind.Reset -> {
                 session.reset()
                 EvalResponse(
                     requestId = request.requestId,
                     status = ResponseStatus.Ok,
-                    stdout = "",
-                    stderr = "",
                     value = null,
                     valueType = null,
                     diagnostics = emptyList()
                 )
             }
         }
-        Frames.writeResponse(output, response)
+    } finally {
+        stream.close()
+    }
+}
+
+/**
+ * Sends a run's output as it happens, one chunk a frame (ADR-0046).
+ *
+ * The lock is not paranoia: a script may print from a thread it started, and that thread
+ * competes with the request thread for the same socket. Every write to the wire takes this
+ * lock, so frames never interleave even when bytes were produced out of order — the chunk
+ * stream's order is still *a* single order, which is what the console needs.
+ */
+private class RequestOutput(private val out: DataOutputStream, private val requestId: Long) : OutputSink {
+
+    private var seq = 0L
+    private var closed = false
+    private var lateWritesReported = false
+
+    override fun accept(channel: OutputChannel, text: String) {
+        if (text.isEmpty()) return
+        synchronized(out) {
+            if (closed) {
+                // A thread the script left behind still holds the PrintStream we swapped in.
+                // Its bytes belong to no request, so they are dropped — but said once, not
+                // silently, because a vanished line is exactly the kind of bug that is
+                // impossible to find later.
+                if (!lateWritesReported) {
+                    lateWritesReported = true
+                    System.err.println("[host] a thread kept printing after its request ended; dropped")
+                }
+                return
+            }
+            Frames.writeChunk(out, OutputChunk(requestId, channel, seq++, text))
+        }
+    }
+
+    fun close() {
+        synchronized(out) { closed = true }
     }
 }
 
@@ -148,11 +205,7 @@ private fun answer(requestId: Long, result: ExecutionResult): EvalResponse = Eva
         result.errors.isEmpty() -> ResponseStatus.Ok
         else -> ResponseStatus.Error
     },
-    // Capped here, on the side that owns the text, so an oversized run still produces a
-    // response the parent can read: the frame ceiling is 64 MB and three uncapped streams
-    // could cross it, turning "输出太多" into "通信中断" (ADR-0042).
-    stdout = Capture.limit(result.stdout),
-    stderr = Capture.limit(result.stderr),
+    // Output no longer rides here: it left as chunks while the script ran (ADR-0046).
     value = result.value?.let { Capture.limit(it, Capture.MAX_VALUE_BYTES) },
     valueType = result.valueType,
     diagnostics = result.errors.map { diagnostic ->

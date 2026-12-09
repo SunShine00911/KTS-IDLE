@@ -28,11 +28,15 @@ import ktsidle.core.DiagnosticSeverity
  * diagnostics in the same response field, so no frame gained a byte. Version 5 (ticket 31)
  * added the run's standard input to every request that carries a source — it is per run,
  * not per process, so it belongs on the request rather than in the handshake (ADR-0037).
+ * Version 6 (ADR-0046) made output a stream of [OutputChunk] frames and **removed**
+ * `EvalResponse.stdout/stderr`: two sources for the same bytes would sooner or later
+ * disagree about who owns the truth. Child → parent frames also gained a one-byte type tag,
+ * because a response is no longer the only thing the child sends.
  *
  * Both ends ship in the same bundle, so the handshake version check turns any mismatch into
  * a startup error instead of a silent drift.
  */
-const val PROTOCOL_VERSION: Int = 5
+const val PROTOCOL_VERSION: Int = 6
 
 /** Refuse absurd frames before allocating: a corrupt length must not become an OOM. */
 const val MAX_FRAME_BYTES: Int = 64 * 1024 * 1024
@@ -126,11 +130,52 @@ data class EvalRequest(
     val stdin: String = ""
 )
 
+/**
+ * Which standard stream a chunk came from (ADR-0046). Both travel on one wire and in one
+ * order; the label is only for the console's colouring, never for ordering.
+ */
+enum class OutputChannel(val code: Byte) {
+    Stdout(0),
+    Stderr(1);
+
+    companion object {
+        fun fromCode(code: Byte): OutputChannel =
+            entries.firstOrNull { it.code == code }
+                ?: throw ProtocolException("未知的输出流：$code")
+    }
+}
+
+/**
+ * One piece of a run's output, sent while the run is still going (ADR-0046).
+ *
+ * [seq] starts at 0 for each request and grows by one per chunk. TCP already preserves
+ * order, so a gap can only mean a bug on one side; the parent logs it rather than trusting
+ * a stream it cannot reconstruct.
+ */
+data class OutputChunk(
+    val requestId: Long,
+    val channel: OutputChannel,
+    val seq: Long,
+    val text: String
+)
+
+/**
+ * What the child can send (ADR-0046). Before v6 every child frame was a response; now a
+ * one-byte tag says which of these it is.
+ */
+sealed interface ChildFrame {
+    data class Output(val chunk: OutputChunk) : ChildFrame
+    data class Answer(val response: EvalResponse) : ChildFrame
+}
+
+/**
+ * The terminating frame of a request. It no longer carries the run's output: that arrives
+ * as [OutputChunk]s *before* this frame, and keeping both would leave two answers to "what
+ * did it print?" (ADR-0046).
+ */
 data class EvalResponse(
     val requestId: Long,
     val status: ResponseStatus,
-    val stdout: String,
-    val stderr: String,
     val value: String?,
     val valueType: String?,
     val diagnostics: List<WireDiagnostic>
@@ -143,6 +188,15 @@ object Frames {
     /** Arguments are bounded so a corrupt frame cannot turn into an enormous allocation. */
     private const val MAX_ARGS = 4096
 
+    /**
+     * First byte of every child → parent frame (ADR-0046). One byte, not a new envelope:
+     * the length prefix and the hand-written bodies stay exactly as they were.
+     */
+    private const val TAG_RESPONSE = 0
+    private const val TAG_OUTPUT = 1
+
+    /** First byte of every parent → child frame. Only requests exist so far. */
+    private const val TAG_REQUEST = 0
 
     fun writeHello(out: OutputStream, hello: Hello) {
         writeFrame(out) { sink ->
@@ -183,6 +237,7 @@ object Frames {
 
     fun writeRequest(out: OutputStream, request: EvalRequest) {
         writeFrame(out) { sink ->
+            sink.writeByte(TAG_REQUEST)
             sink.writeByte(request.kind.code.toInt())
             sink.writeLong(request.requestId)
             // Reset is the only kind that carries no payload. Everything else — including
@@ -200,6 +255,8 @@ object Frames {
     fun readRequest(input: InputStream): EvalRequest? {
         val payload = readPayload(input) ?: return null
         val source = DataInputStream(payload)
+        val tag = source.readByte().toInt()
+        if (tag != TAG_REQUEST) throw ProtocolException("期望请求帧，收到类型 $tag")
         val kind = RequestKind.fromCode(source.readByte())
         val requestId = source.readLong()
         // Mirrors writeRequest: Reset is the only kind without a source, path and stdin.
@@ -212,10 +269,9 @@ object Frames {
 
     fun writeResponse(out: OutputStream, response: EvalResponse) {
         writeFrame(out) { sink ->
+            sink.writeByte(TAG_RESPONSE)
             sink.writeLong(response.requestId)
             sink.writeByte(response.status.code.toInt())
-            sink.writeString(response.stdout)
-            sink.writeString(response.stderr)
             if (response.value == null && response.valueType == null) {
                 sink.writeByte(0)
             } else {
@@ -242,41 +298,51 @@ object Frames {
         }
     }
 
+    fun writeChunk(out: OutputStream, chunk: OutputChunk) {
+        writeFrame(out) { sink ->
+            sink.writeByte(TAG_OUTPUT)
+            sink.writeLong(chunk.requestId)
+            sink.writeByte(chunk.channel.code.toInt())
+            sink.writeLong(chunk.seq)
+            sink.writeString(chunk.text)
+        }
+    }
+
+    /**
+     * Reads whatever the child sent, tagged: output, or the terminating response.
+     *
+     * The parent's read loop uses this rather than [readResponse], because between the
+     * request and its answer the child is allowed to speak more than once (ADR-0046).
+     * Returns null on a clean end of stream.
+     */
+    fun readChildFrame(input: InputStream): ChildFrame? {
+        val payload = readPayload(input) ?: return null
+        val source = DataInputStream(payload)
+        return when (val tag = source.readByte().toInt()) {
+            TAG_RESPONSE -> ChildFrame.Answer(readResponseBody(source))
+            TAG_OUTPUT -> ChildFrame.Output(
+                OutputChunk(
+                    requestId = source.readLong(),
+                    channel = OutputChannel.fromCode(source.readByte()),
+                    seq = source.readLong(),
+                    text = source.readString() ?: ""
+                )
+            )
+            else -> throw ProtocolException("未知的子进程帧类型：$tag")
+        }
+    }
+
+    /**
+     * Reads one frame that must be a response. Kept for code and tests that know the child
+     * has nothing else to say; a chunk here is a protocol error, not something to skip —
+     * silently dropping output would be the very divergence v6 removes.
+     */
     fun readResponse(input: InputStream): EvalResponse? {
         val payload = readPayload(input) ?: return null
         val source = DataInputStream(payload)
-        val requestId = source.readLong()
-        val status = ResponseStatus.fromCode(source.readByte())
-        val stdout = source.readString() ?: ""
-        val stderr = source.readString() ?: ""
-        var value: String? = null
-        var valueType: String? = null
-        if (source.readByte().toInt() != 0) {
-            value = source.readString()
-            valueType = source.readString()
-        }
-        val count = source.readInt()
-        val diagnostics = ArrayList<WireDiagnostic>(count.coerceAtMost(256))
-        repeat(count.coerceAtLeast(0)) {
-            val message = source.readString() ?: ""
-            val severity = severityFromWire(source.readByte())
-            val path = source.readString()
-            val line = source.readInt().takeIf { it >= 0 }
-            val column = source.readInt().takeIf { it >= 0 }
-            val frameCount = source.readInt()
-            val frames = ArrayList<WireFrame>(frameCount.coerceAtMost(256))
-            repeat(frameCount.coerceAtLeast(0)) {
-                frames += WireFrame(
-                    className = source.readString() ?: "",
-                    methodName = source.readString() ?: "",
-                    fileName = source.readString(),
-                    line = source.readInt().takeIf { it >= 0 },
-                    isUserCode = source.readByte().toInt() != 0
-                )
-            }
-            diagnostics += WireDiagnostic(message, severity, path, line, column, frames)
-        }
-        return EvalResponse(requestId, status, stdout, stderr, value, valueType, diagnostics)
+        val tag = source.readByte().toInt()
+        if (tag != TAG_RESPONSE) throw ProtocolException("期望响应帧，收到类型 $tag")
+        return readResponseBody(source)
     }
 
     private fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
@@ -326,12 +392,47 @@ object Frames {
         write(bytes)
     }
 
-    private fun DataInputStream.readString(): String? {
-        val size = readInt()
-        if (size < 0) return null
-        if (size > MAX_FRAME_BYTES) throw ProtocolException("字符串长度超过上限：$size")
-        val bytes = ByteArray(size)
-        readFully(bytes)
-        return String(bytes, Charsets.UTF_8)
+
+}
+
+private fun readResponseBody(source: DataInputStream): EvalResponse {
+    val requestId = source.readLong()
+    val status = ResponseStatus.fromCode(source.readByte())
+    var value: String? = null
+    var valueType: String? = null
+    if (source.readByte().toInt() != 0) {
+        value = source.readString()
+        valueType = source.readString()
     }
+    val count = source.readInt()
+    val diagnostics = ArrayList<WireDiagnostic>(count.coerceAtMost(256))
+    repeat(count.coerceAtLeast(0)) {
+        val message = source.readString() ?: ""
+        val severity = severityFromWire(source.readByte())
+        val path = source.readString()
+        val line = source.readInt().takeIf { it >= 0 }
+        val column = source.readInt().takeIf { it >= 0 }
+        val frameCount = source.readInt()
+        val frames = ArrayList<WireFrame>(frameCount.coerceAtMost(256))
+        repeat(frameCount.coerceAtLeast(0)) {
+            frames += WireFrame(
+                className = source.readString() ?: "",
+                methodName = source.readString() ?: "",
+                fileName = source.readString(),
+                line = source.readInt().takeIf { it >= 0 },
+                isUserCode = source.readByte().toInt() != 0
+            )
+        }
+        diagnostics += WireDiagnostic(message, severity, path, line, column, frames)
+    }
+    return EvalResponse(requestId, status, value, valueType, diagnostics)
+}
+
+private fun DataInputStream.readString(): String? {
+    val size = readInt()
+    if (size < 0) return null
+    if (size > MAX_FRAME_BYTES) throw ProtocolException("字符串长度超过上限：$size")
+    val bytes = ByteArray(size)
+    readFully(bytes)
+    return String(bytes, Charsets.UTF_8)
 }

@@ -12,12 +12,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Frame codec for the execution-process protocol (ADR-0023, ticket 01).
+ * Frame codec for the execution-process protocol (ADR-0023, ADR-0046).
  *
  * The wire format is fixed here on purpose: both sides are written by hand, so the only
  * thing keeping them compatible is this test. Strings are length-prefixed UTF-8 rather
  * than `writeUTF` because `writeUTF` caps at 64 KB and would silently truncate a script
  * that prints a large result.
+ *
+ * Since v6 the child speaks more than once per request: output chunks arrive while the run
+ * is going, and the response is only the terminating frame. Every child → parent frame
+ * therefore starts with a one-byte type tag, and this test pins both the tag and the bodies.
  */
 class FramesTest {
 
@@ -25,20 +29,16 @@ class FramesTest {
         ByteArrayOutputStream().also(block).toByteArray()
 
     private fun response(
-        stdout: String = "",
-        stderr: String = "",
         value: String? = null,
         valueType: String? = null,
         diagnostics: List<WireDiagnostic> = emptyList(),
         status: ResponseStatus = ResponseStatus.Ok,
         requestId: Long = 7
-    ) = EvalResponse(requestId, status, stdout, stderr, value, valueType, diagnostics)
+    ) = EvalResponse(requestId, status, value, valueType, diagnostics)
 
     @Test
     fun `response round-trips through a frame`() {
         val original = response(
-            stdout = "hello\n",
-            stderr = "warn\n",
             value = "42",
             valueType = "kotlin.Int",
             diagnostics = listOf(WireDiagnostic("boom", DiagnosticSeverity.Error, null, 3, 9, emptyList()))
@@ -105,34 +105,92 @@ class FramesTest {
         assertNotEquals(decodedNull.value, decodedEmpty.value)
     }
 
+    /**
+     * ADR-0046: output no longer rides on the response, so the thing that has to survive a
+     * frame is a chunk. Chunks are capped on the child side, but the codec must not add a
+     * smaller ceiling of its own — the old 64 KB `writeUTF` limit is exactly what this
+     * length-prefixed body exists to avoid.
+     */
     @Test
-    fun `two megabyte output survives the frame`() {
-        // Above the 64 KB limit of DataOutputStream.writeUTF, which is why the codec does
-        // its own length prefixing.
+    fun `a two megabyte chunk survives the frame`() {
         val big = buildString {
             while (length < 2 * 1024 * 1024) append("line ").append(length).append('\n')
         }
+        val chunk = OutputChunk(requestId = 3, channel = OutputChannel.Stdout, seq = 11, text = big)
 
-        val bytes = encode { Frames.writeResponse(it, response(stdout = big)) }
-        val decoded = Frames.readResponse(ByteArrayInputStream(bytes))
+        val bytes = encode { Frames.writeChunk(it, chunk) }
+        val decoded = Frames.readChildFrame(ByteArrayInputStream(bytes))
 
-        assertEquals(big.length, decoded!!.stdout.length)
-        assertEquals(big, decoded.stdout)
+        val output = decoded as ChildFrame.Output
+        assertEquals(chunk, output.chunk)
+        assertEquals(big.length, output.chunk.text.length)
     }
 
     @Test
     fun `text with newlines and surrogate pairs survives`() {
         val tricky = "第一行\n第二行\r\n🙂 emoji and 汉字\t\u0000 tail"
-        val bytes = encode { Frames.writeResponse(it, response(stdout = tricky, value = tricky)) }
+        val bytes = encode { Frames.writeResponse(it, response(value = tricky)) }
         val decoded = Frames.readResponse(ByteArrayInputStream(bytes))
 
-        assertEquals(tricky, decoded!!.stdout)
-        assertEquals(tricky, decoded.value)
+        assertEquals(tricky, decoded!!.value)
+
+        val chunkBytes = encode {
+            Frames.writeChunk(it, OutputChunk(1, OutputChannel.Stderr, 0, tricky))
+        }
+        val chunk = Frames.readChildFrame(ByteArrayInputStream(chunkBytes)) as ChildFrame.Output
+        assertEquals(tricky, chunk.chunk.text)
+    }
+
+    /**
+     * v6's frame sequence in miniature: a chunk, another chunk on the other stream, then the
+     * answer. The parent's read loop depends on being able to tell them apart by the tag
+     * alone — a response is not the only thing that can arrive first.
+     */
+    @Test
+    fun `child frames keep their order and their stream labels`() {
+        val bytes = ByteArrayOutputStream()
+        Frames.writeChunk(bytes, OutputChunk(5, OutputChannel.Stdout, 0, "out\n"))
+        Frames.writeChunk(bytes, OutputChunk(5, OutputChannel.Stderr, 1, "err\n"))
+        Frames.writeResponse(bytes, response(requestId = 5))
+
+        val input = ByteArrayInputStream(bytes.toByteArray())
+        val first = Frames.readChildFrame(input) as ChildFrame.Output
+        val second = Frames.readChildFrame(input) as ChildFrame.Output
+        val third = Frames.readChildFrame(input) as ChildFrame.Answer
+
+        assertEquals(OutputChannel.Stdout to 0L, first.chunk.channel to first.chunk.seq)
+        assertEquals(OutputChannel.Stderr to 1L, second.chunk.channel to second.chunk.seq)
+        assertEquals(5, third.response.requestId)
+        assertNull(Frames.readChildFrame(input))
+    }
+
+    /**
+     * A chunk is not a response. Code that knows the child has nothing else to say must not
+     * silently swallow output it did not expect — that is the divergence v6 exists to end.
+     */
+    @Test
+    fun `readResponse refuses a chunk instead of skipping it`() {
+        val bytes = encode { Frames.writeChunk(it, OutputChunk(1, OutputChannel.Stdout, 0, "x")) }
+
+        val failure = assertThrows(ProtocolException::class.java) {
+            Frames.readResponse(ByteArrayInputStream(bytes))
+        }
+        assertTrue("响应" in failure.message.orEmpty(), failure.message.orEmpty())
+    }
+
+    @Test
+    fun `an unknown child frame tag is a protocol error`() {
+        // Length 1, tag 9: not a response and not a chunk.
+        val bytes = byteArrayOf(0, 0, 0, 1, 9)
+
+        assertThrows(ProtocolException::class.java) {
+            Frames.readChildFrame(ByteArrayInputStream(bytes))
+        }
     }
 
     @Test
     fun `frame length prefix matches the payload`() {
-        val bytes = encode { Frames.writeResponse(it, response(stdout = "abc")) }
+        val bytes = encode { Frames.writeResponse(it, response(value = "abc")) }
         val declared = ((bytes[0].toInt() and 0xFF) shl 24) or
             ((bytes[1].toInt() and 0xFF) shl 16) or
             ((bytes[2].toInt() and 0xFF) shl 8) or
@@ -157,12 +215,12 @@ class FramesTest {
 
     /**
      * The version is what turns a stale child into a startup error instead of two processes
-     * misreading each other's frames. Ticket 13 added a request kind; ticket 31 added the
-     * standard input to every non-reset request, so it moved again.
+     * misreading each other's frames. v6 changed what a response carries and what a child
+     * frame starts with, so a v5 child would read a chunk's tag as a status code.
      */
     @Test
-    fun `protocol version is the one the request kinds were defined against`() {
-        assertEquals(5, PROTOCOL_VERSION)
+    fun `protocol version is the one the frame layouts were defined against`() {
+        assertEquals(6, PROTOCOL_VERSION)
     }
 
     /** Ticket 31: a run carries the text its script may read from standard input. */
@@ -222,11 +280,12 @@ class FramesTest {
     fun `clean end of stream returns null`() {
         assertNull(Frames.readRequest(ByteArrayInputStream(ByteArray(0))))
         assertNull(Frames.readResponse(ByteArrayInputStream(ByteArray(0))))
+        assertNull(Frames.readChildFrame(ByteArrayInputStream(ByteArray(0))))
     }
 
     @Test
     fun `truncated frame is a protocol error, not a silent stop`() {
-        val bytes = encode { Frames.writeResponse(it, response(stdout = "hello world")) }
+        val bytes = encode { Frames.writeResponse(it, response(value = "hello world")) }
         val truncated = bytes.copyOf(bytes.size - 4)
 
         assertThrows(EOFException::class.java) {

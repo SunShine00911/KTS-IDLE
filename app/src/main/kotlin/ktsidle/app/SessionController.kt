@@ -2,10 +2,12 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.OutputSink
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionReplacedException
 import ktsidle.core.SessionState
+import ktsidle.core.protocol.OutputChannel
 import java.time.Duration
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
@@ -111,7 +113,7 @@ class SessionController(
         stdin: String = "",
         onResult: (ExecutionResult) -> Unit = {}
     ) = submit(
-        { session.executeScript(source, path, args, stdin) },
+        { sink -> session.executeScript(source, path, args, stdin, sink) },
         onResult,
         blockName = documentName,
         blockArgs = args
@@ -134,7 +136,7 @@ class SessionController(
         documentName: String = EditorTab.UNTITLED,
         onResult: (List<ScriptDiagnostic>) -> Unit = {}
     ) = submit(
-        work = { ExecutionResult(stdout = "", stderr = "", errors = session.check(source, path)) },
+        work = { _ -> ExecutionResult(stdout = "", stderr = "", errors = session.check(source, path)) },
         onResult = { onResult(it.errors) },
         blockName = documentName,
         action = RunBlocks.Action.Check
@@ -149,7 +151,7 @@ class SessionController(
      * "expecting more input" diagnostic would just look like a failure to the user.
      */
     fun evaluate(expression: String, onResult: (ExecutionResult) -> Unit = {}) =
-        submit({ session.evaluate(expression) }, onResult, incompleteIsSilent = true)
+        submit({ sink -> session.evaluate(expression, output = sink) }, onResult, incompleteIsSilent = true)
 
     fun reset() = submit({
         session.reset()
@@ -179,7 +181,7 @@ class SessionController(
     fun clearOutput() = console.clear()
 
     private fun submit(
-        work: () -> ExecutionResult?,
+        work: (OutputSink) -> ExecutionResult?,
         onResult: (ExecutionResult) -> Unit = {},
         incompleteIsSilent: Boolean = false,
         blockName: String? = null,
@@ -200,7 +202,7 @@ class SessionController(
             executor.execute {
                 try {
                     if (generation.get() == queuedUnder) {
-                        work()?.let {
+                        work(streamingSink(queuedUnder))?.let {
                             deliver(it, queuedUnder, incompleteIsSilent)
                             if (blockName != null) closeBlock(action, it, startedAt, queuedUnder)
                             onResult(it)
@@ -222,6 +224,22 @@ class SessionController(
             reportFailure(exception)
             console.appendNotice(RunBlocks.ended(elapsedSince(startedAt)))
             finished()
+        }
+    }
+
+    /**
+     * The console gets each chunk as it arrives, not the whole run at the end (ADR-0046).
+     *
+     * The generation check is the same one [deliver] makes and for the same reason: a Stop
+     * during a run must not be followed by more of its output. Because the sink is created
+     * per submission, the number it compares against is the one that submission was queued
+     * under — never "whatever is current when a chunk happens to arrive".
+     */
+    private fun streamingSink(queuedUnder: Long): OutputSink = OutputSink { channel, text ->
+        if (generation.get() != queuedUnder) return@OutputSink
+        when (channel) {
+            OutputChannel.Stdout -> console.appendOutput(text)
+            OutputChannel.Stderr -> console.appendError(text)
         }
     }
 

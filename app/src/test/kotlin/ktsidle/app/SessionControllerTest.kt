@@ -2,14 +2,17 @@ package ktsidle.app
 
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
+import ktsidle.core.OutputSink
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
 import ktsidle.core.SessionEvent
 import ktsidle.core.SessionState
+import ktsidle.core.protocol.OutputChannel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -22,9 +25,14 @@ import java.util.concurrent.TimeUnit
 class SessionControllerTest {
 
     private class ThrowingSession : KtsSession {
-        override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult =
-            error("boom")
-        override fun evaluate(expression: String, stdin: String): ExecutionResult = error("boom")
+        override fun executeScript(
+            source: String,
+            path: String?,
+            args: List<String>,
+            stdin: String,
+            output: OutputSink?
+        ): ExecutionResult = error("boom")
+        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult = error("boom")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = error("unused")
         override fun reset() = error("unused")
@@ -35,7 +43,11 @@ class SessionControllerTest {
     }
 
     private open class RecordingConsole : ConsoleSink {
-        val entries = mutableListOf<Pair<String, String>>()
+        /**
+         * Copy-on-write because since ADR-0046 a run writes here while it is still running:
+         * a test that watches the console for the first chunk reads it from another thread.
+         */
+        val entries = CopyOnWriteArrayList<Pair<String, String>>()
 
         val text: String get() = entries.joinToString("") { it.second }
 
@@ -285,7 +297,13 @@ class SessionControllerTest {
         var resets = 0
         override val state: SessionState = SessionState.Ready
 
-        override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
+        override fun executeScript(
+        source: String,
+        path: String?,
+        args: List<String>,
+        stdin: String,
+        output: OutputSink?
+    ): ExecutionResult {
             entered.countDown()
             release.await()
             return ExecutionResult(stdout = "stale output\n", stderr = "")
@@ -293,7 +311,8 @@ class SessionControllerTest {
 
         override fun prepare(path: String, args: List<String>) = Unit
 
-        override fun evaluate(expression: String, stdin: String): ExecutionResult = executeScript(expression, null, emptyList(), stdin)
+        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
+            executeScript(expression, null, emptyList(), stdin, output)
 
         /** Ticket 13: a Check must not be routed through the run path, so it stays unused here. */
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
@@ -412,12 +431,18 @@ class SessionControllerTest {
     // ---- ticket 06: run blocks in the console -------------------------------
 
     private class SlowSession(private val millis: Long) : KtsSession {
-        override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
+        override fun executeScript(
+        source: String,
+        path: String?,
+        args: List<String>,
+        stdin: String,
+        output: OutputSink?
+    ): ExecutionResult {
             Thread.sleep(millis)
             return ExecutionResult("", "")
         }
 
-        override fun evaluate(expression: String, stdin: String): ExecutionResult = error("unused")
+        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult = error("unused")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
         override fun prepare(path: String, args: List<String>) = Unit
         override fun reset() = Unit
@@ -563,5 +588,91 @@ class SessionControllerTest {
         assertTrue(controller.isBusy, "a queued check must keep the run actions disabled")
         while (queued.isNotEmpty()) queued.removeFirst().run()
         assertFalse(controller.isBusy)
+    }
+
+    // ---- ADR-0046: output streams into the console --------------------------
+
+    /**
+     * A run that prints before it blocks: the console has to show the first line while the
+     * run is still in flight. Waiting for the result would mean the user stares at a console
+     * that says nothing until the script they are watching is over.
+     */
+    private class StreamingSession : KtsSession {
+        val release = CountDownLatch(1)
+        override val state: SessionState = SessionState.Ready
+
+        override fun executeScript(
+            source: String,
+            path: String?,
+            args: List<String>,
+            stdin: String,
+            output: OutputSink?
+        ): ExecutionResult {
+            output?.accept(OutputChannel.Stdout, "early\n")
+            release.await()
+            output?.accept(OutputChannel.Stdout, "late\n")
+            return ExecutionResult("", "")
+        }
+
+        override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
+            ExecutionResult("", "")
+
+        override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
+        override fun prepare(path: String, args: List<String>) = Unit
+        override fun reset() = Unit
+        override fun stop() = Unit
+        override fun restart() = Unit
+        override fun addListener(listener: (SessionEvent) -> Unit): AutoCloseable = AutoCloseable {}
+    }
+
+    private fun awaitConsole(console: RecordingConsole, needle: String): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (console.text.contains(needle)) return true
+            Thread.sleep(10)
+        }
+        return false
+    }
+
+    @Test
+    fun `a chunk reaches the console before the run ends`() {
+        val session = StreamingSession()
+        val console = RecordingConsole()
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val controller = SessionController(session, console, worker)
+
+            controller.runScript("println(1)", "/tmp/demo.kts", emptyList(), "demo.kts")
+
+            assertTrue(awaitConsole(console, "early"), "no output arrived while the run was still going")
+            assertTrue(controller.isBusy, "the run had already finished, so this proves nothing")
+        } finally {
+            session.release.countDown()
+            worker.shutdown()
+            worker.awaitTermination(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun `a chunk that arrives after Stop is dropped with the rest of the run`() {
+        val session = StreamingSession()
+        val console = RecordingConsole()
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val controller = SessionController(session, console, worker)
+
+            controller.runScript("println(1)", "/tmp/demo.kts", emptyList(), "demo.kts")
+            assertTrue(awaitConsole(console, "early"), "the first chunk never arrived")
+
+            controller.stop()
+            session.release.countDown()
+            worker.shutdown()
+            worker.awaitTermination(5, TimeUnit.SECONDS)
+
+            assertFalse(console.text.contains("late"), "output from a discarded run reached the console")
+        } finally {
+            session.release.countDown()
+            worker.shutdownNow()
+        }
     }
 }

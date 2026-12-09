@@ -631,6 +631,40 @@ object Acceptance {
         } else {
             problem("the store reads back width ${reread.indentWidth} and trim ${reread.trimOnSave}")
         }
+
+        // 15. 运行中就能看到输出（B1，ADR-0046）
+        //
+        // The assertion has to be made *while the script runs*: a console that only shows
+        // output after the request ends would pass a "does it contain the line" check just
+        // as happily. The second line is two seconds away, so at the moment the first one
+        // appears the run must still be busy and the second line must not be there.
+        useScratch("""println("stream-first"); Thread.sleep(2_000); println("stream-second")""")
+        runAction("acceptance-streaming")
+        var consoleAtFirstLine: String? = null
+        val streamDeadline = System.currentTimeMillis() + 60_000
+        while (consoleAtFirstLine == null && System.currentTimeMillis() < streamDeadline) {
+            val shown = onEdt { panel.consoleText() }
+            if (shown.contains("stream-first")) consoleAtFirstLine = shown
+            else Thread.sleep(25)
+        }
+        val atFirst = consoleAtFirstLine
+        if (atFirst == null) {
+            problem("the first line of a streaming run never appeared")
+        } else {
+            if (onEdt { panel.isBusy }) {
+                out("acceptance: output appeared while the script was still running")
+            } else {
+                problem("the first line only appeared after the run had finished")
+            }
+            if ("stream-second" in atFirst) {
+                problem("both lines appeared at once, so the console waited for the end of the run")
+            } else {
+                out("acceptance: the second line had not been produced yet")
+            }
+            awaitConsole("streaming run")?.let { console ->
+                expectOutput("the run finished and both lines are there", console, "stream-second")
+            }
+        }
     }
 
     /** Waits until the session reports it can accept work again. */

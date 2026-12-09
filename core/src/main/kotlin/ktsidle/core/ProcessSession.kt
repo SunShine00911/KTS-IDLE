@@ -7,6 +7,7 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -17,11 +18,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import ktsidle.core.protocol.ChildFrame
 import ktsidle.core.protocol.EvalRequest
 import ktsidle.core.protocol.EvalResponse
 import ktsidle.core.protocol.Frames
 import ktsidle.core.protocol.Hello
 import ktsidle.core.protocol.MAX_FRAME_BYTES
+import ktsidle.core.protocol.OutputChannel
+import ktsidle.core.protocol.OutputChunk
 import ktsidle.core.protocol.PROTOCOL_VERSION
 import ktsidle.core.protocol.ProtocolException
 import ktsidle.core.protocol.RequestKind
@@ -100,6 +104,7 @@ class ProcessSession(
     private val requestLock = ReentrantLock()
     private val listeners = CopyOnWriteArrayList<(SessionEvent) -> Unit>()
     private val requestIds = AtomicLong(0)
+    private val replies = ReplyReader { line -> log(line) }
 
     /**
      * The classpath the child is started with, resolved once. The launcher hands us a
@@ -197,15 +202,21 @@ class ProcessSession(
         return bound.sameAs(requested)
     }
 
-    override fun executeScript(source: String, path: String?, args: List<String>, stdin: String): ExecutionResult {
+    override fun executeScript(
+        source: String,
+        path: String?,
+        args: List<String>,
+        stdin: String,
+        output: OutputSink?
+    ): ExecutionResult {
         val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
         // Diagnostics keep the caller's spelling of the path: the UI matches it against the
         // editor's own string, and a normalised form would silently fail to match.
-        return request(RequestKind.ExecuteScript, source, requested, path, stdin)
+        return request(RequestKind.ExecuteScript, source, requested, path, stdin, output)
     }
 
-    override fun evaluate(expression: String, stdin: String): ExecutionResult =
-        request(RequestKind.Evaluate, expression, stdin = stdin)
+    override fun evaluate(expression: String, stdin: String, output: OutputSink?): ExecutionResult =
+        request(RequestKind.Evaluate, expression, stdin = stdin, output = output)
 
     override fun reset() {
         request(RequestKind.Reset, null)
@@ -261,7 +272,8 @@ class ProcessSession(
         source: String?,
         context: RunContext? = null,
         documentPath: String? = context?.path?.toString(),
-        stdin: String = ""
+        stdin: String = "",
+        output: OutputSink? = null
     ): ExecutionResult {
         requestLock.withLock {
             val target = try {
@@ -274,16 +286,20 @@ class ProcessSession(
             }
             val gen = synchronized(stateLock) { generation }
             setState(SessionState.Busy)
-            val response = try {
-                exchange(target, EvalRequest(kind, requestIds.incrementAndGet(), source, documentPath, stdin))
+            val reply = try {
+                exchange(
+                    target,
+                    EvalRequest(kind, requestIds.incrementAndGet(), source, documentPath, stdin),
+                    output
+                )
             } catch (failure: Exception) {
                 onExchangeFailure(target, gen, failure)
             }
             if (synchronized(stateLock) { generation } != gen) {
-                throw SessionReplacedException("请求 #${response.requestId} 已被停止操作作废")
+                throw SessionReplacedException("请求 #${reply.response.requestId} 已被停止操作作废")
             }
             setState(SessionState.Ready)
-            return response.toResult()
+            return reply.toResult()
         }
     }
 
@@ -334,31 +350,19 @@ class ProcessSession(
         throw IllegalStateException("执行进程通信失败：${failure.message}", failure)
     }
 
-    private fun exchange(target: Child, request: EvalRequest): EvalResponse = synchronized(target) {
-        Frames.writeRequest(target.output, request)
-        Frames.readResponse(target.input)
-            ?: throw EOFException("执行进程关闭了连接（请求 #${request.requestId}）")
-    }
-
-    private fun EvalResponse.toResult() = ExecutionResult(
-        stdout = stdout,
-        stderr = stderr,
-        errors = diagnostics.map { wire ->
-            ScriptDiagnostic(
-                message = wire.message,
-                severity = wire.severity,
-                path = wire.path,
-                line = wire.line,
-                column = wire.column,
-                frames = wire.frames.map {
-                    ScriptFrame(it.className, it.methodName, it.fileName, it.line, it.isUserCode)
-                }
-            )
-        },
-        value = value,
-        valueType = valueType,
-        incomplete = status == ResponseStatus.Incomplete
-    )
+    /**
+     * One request and everything the child says before its answer (ADR-0046): a stream of
+     * output chunks, then exactly one terminating response.
+     *
+     * [output] decides what happens to the chunks. With a sink they are handed over as they
+     * arrive and the returned text is empty; without one they are collected, which is what
+     * the contract tests and the warm-up want. The wire has exactly one copy either way.
+     */
+    private fun exchange(target: Child, request: EvalRequest, output: OutputSink? = null): Reply =
+        synchronized(target) {
+            Frames.writeRequest(target.output, request)
+            replies.read(target.input, request.requestId, output)
+        }
 
     // ---- child lifecycle ----------------------------------------------------
 
@@ -636,4 +640,91 @@ class ProcessSession(
             return File(File(home, "bin"), name)
         }
     }
+}
+
+/**
+ * Reads one request's replies off the wire (ADR-0046).
+ *
+ * It is a separate object from [ProcessSession] for two reasons: the frame loop is a
+ * different concern from process lifetime, and the class it used to live in was already at
+ * its function budget.
+ */
+private class ReplyReader(private val log: (String) -> Unit) {
+
+    /**
+     * Consumes frames until the terminating response. Chunks before it are either handed to
+     * [output] or collected into the returned text — never both.
+     */
+    fun read(input: InputStream, requestId: Long, output: OutputSink?): Reply {
+        val collected = if (output == null) Collector() else null
+        var expected = 0L
+        while (true) {
+            val frame = Frames.readChildFrame(input)
+                ?: throw EOFException("执行进程关闭了连接（请求 #$requestId）")
+            when (frame) {
+                is ChildFrame.Answer -> return Reply(
+                    response = frame.response,
+                    stdout = collected?.stdout?.toString() ?: "",
+                    stderr = collected?.stderr?.toString() ?: ""
+                )
+                is ChildFrame.Output -> expected = accept(frame.chunk, requestId, expected, output, collected)
+            }
+        }
+    }
+
+    /** Returns the next expected sequence number. */
+    private fun accept(
+        chunk: OutputChunk,
+        requestId: Long,
+        expected: Long,
+        output: OutputSink?,
+        collected: Collector?
+    ): Long {
+        // A chunk for another request means the two sides disagree about where one request
+        // ended; guessing which one is real would corrupt both.
+        if (chunk.requestId != requestId) {
+            throw ProtocolException("输出块属于请求 #${chunk.requestId}，当前请求是 #$requestId")
+        }
+        // TCP preserves order, so a gap is a bug on one side. Log it and keep the text:
+        // dropping output to punish a counter would punish the user.
+        if (chunk.seq != expected) {
+            log("[session] 输出块序号不连续：期望 $expected，收到 ${chunk.seq}")
+        }
+        if (output != null) output.accept(chunk.channel, chunk.text) else collected?.add(chunk.channel, chunk.text)
+        return chunk.seq + 1
+    }
+
+    /** The text a caller that asked for no sink gets back, one builder per stream. */
+    private class Collector {
+        val stdout = StringBuilder()
+        val stderr = StringBuilder()
+
+        fun add(channel: OutputChannel, text: String) {
+            (if (channel == OutputChannel.Stdout) stdout else stderr).append(text)
+        }
+    }
+}
+
+/** What one exchange produced: the terminating frame plus the text collected here, if any. */
+private class Reply(val response: EvalResponse, val stdout: String, val stderr: String) {
+
+    fun toResult() = ExecutionResult(
+        stdout = stdout,
+        stderr = stderr,
+        errors = response.diagnostics.map { wire ->
+            ScriptDiagnostic(
+                message = wire.message,
+                severity = wire.severity,
+                path = wire.path,
+                line = wire.line,
+                column = wire.column,
+                frames = wire.frames.map {
+                    ScriptFrame(it.className, it.methodName, it.fileName, it.line, it.isUserCode)
+                }
+            )
+        },
+        value = response.value,
+        valueType = response.valueType,
+        incomplete = response.status == ResponseStatus.Incomplete
+    )
 }
