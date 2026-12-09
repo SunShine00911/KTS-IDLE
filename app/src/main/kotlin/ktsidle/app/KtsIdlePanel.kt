@@ -1495,6 +1495,51 @@ class KtsIdlePanel(
             lineNumbersItem = this
         }
 
+    /**
+     * Ticket 05: full height, same width, same x — IDLE's Alt+2.
+     *
+     * The rectangle to come back to is held in memory only: this is a view state of the current
+     * session, and a restart should give the window the size the window manager hands out, not
+     * the one from two days ago.
+     */
+    val zoomHeightAction: Action = action(
+        "窗口高度最大化",
+        KeyStroke.getKeyStroke(KeyEvent.VK_2, InputEvent.ALT_DOWN_MASK)
+    ) { toggleZoomHeight() }
+
+    private var restoreBounds: java.awt.Rectangle? = null
+    private var zoomHeightItem: JCheckBoxMenuItem? = null
+
+    /**
+     * Toggles between full usable height and the remembered rectangle. A window that is already
+     * full height but has nothing remembered (maximized by the user, or a fresh screen) is left
+     * alone: "zoom" must never invent a smaller size out of nowhere.
+     */
+    fun toggleZoomHeight() {
+        val window = SwingUtilities.getWindowAncestor(this) ?: return
+        val usable = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+        val bounds = window.bounds
+        if (ZoomHeight.isFullHeight(bounds, usable)) {
+            val back = restoreBounds ?: return
+            window.bounds = back
+            restoreBounds = null
+        } else {
+            restoreBounds = bounds
+            window.bounds = ZoomHeight.zoomed(bounds, usable)
+        }
+        zoomHeightItem?.isSelected = ZoomHeight.isFullHeight(window.bounds, usable)
+    }
+
+    private fun zoomHeightItem(): JCheckBoxMenuItem =
+        JCheckBoxMenuItem(zoomHeightAction).apply {
+            zoomHeightItem = this
+            val window = SwingUtilities.getWindowAncestor(this@KtsIdlePanel)
+            isSelected = window != null && ZoomHeight.isFullHeight(
+                window.bounds,
+                java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+            )
+        }
+
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
@@ -1546,6 +1591,7 @@ class KtsIdlePanel(
         // 格式, which is about changing the text. IDLE keeps the same split in Options.
         val viewMenu = JMenu("视图").apply {
             add(lineNumbersItem())
+            add(zoomHeightItem())
             addSeparator()
             add(item(zoomInAction))
             add(item(zoomOutAction))

@@ -2044,4 +2044,15 @@ class KtsIdlePanelTest {
         assertTrue("无法打开浏览器" in panel.consoleText(), panel.consoleText())
         assertTrue("kotlinlang.org" in panel.consoleText(), panel.consoleText())
     }
+
+    // ---- ticket 05: zoom height ----------------------------------------------
+
+    @Test
+    fun `zoom height without a window is a no-op, not a crash`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        panel.toggleZoomHeight()
+
+        assertEquals("", panel.scriptText())
+    }
 }

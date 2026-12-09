@@ -169,6 +169,19 @@ class MenuBarTest {
         )
     }
 
+    /** Ticket 05: Alt+2 is IDLE's zoom height, and it must not collide with the tab keys. */
+    @Test
+    fun `view offers zoom height on alt 2`() {
+        val view = menus(panel().menuBar).first { it.text == "视图" }
+        val entry = items(view).firstOrNull { it.text == "窗口高度最大化" }
+
+        assertNotNull(entry, "the View menu has no zoom-height entry: ${items(view).map { it.text }}")
+        assertEquals(
+            keyText(KeyStroke.getKeyStroke(KeyEvent.VK_2, java.awt.event.InputEvent.ALT_DOWN_MASK)),
+            keyText(entry!!.accelerator!!)
+        )
+    }
+
     /** Ticket 01: Find in Files lives in Edit, on Alt+F3, next to the other find commands. */
     @Test
     fun `edit offers find in files on alt f3`() {
