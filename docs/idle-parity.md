@@ -159,7 +159,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `grep.py` | 文件内搜索 | `SearchInFiles` + `FindInFilesWindow` | 对齐（A1） |
 | `history.py` | Shell 历史环 | `SubmissionHistory` | 对齐 |
 | `pyshell.py` | Shell：提示符、中断、重启、跳转 | `ConsoleView` + `ReplInput` + `SessionController` | 对齐（底栏输入，ADR-0019） |
-| `squeezer.py` | 长输出折叠 | 无（8 MB 截断） | 补（0.2） |
+| `squeezer.py` | 长输出折叠 | 齐（`ConsoleBuffer` + `FoldedRegions`，50 行阈值、点提示展开） | 对齐（B3，ADR-0046 §6） |
 | `statusbar.py` | Ln/Col | 齐 | 对齐 |
 | `outwin.py` | 独立输出窗口（IDLE 的遗留物，菜单里已无入口） | 无 | 不做：IDLE 自己废弃的东西 |
 | `codecontext.py`、`sidebar.py` | 代码上下文条 | `CodeContext` + 编辑器顶部条 | 对齐（A2） |
