@@ -671,6 +671,9 @@ class KtsIdlePanel(
 
     private fun writeTo(tab: EditorTab, target: File): Boolean {
         if (!confirmOverwrite(tab, target)) return false
+        // A new path is a new file's worth of risk: the chooser in save mode does not ask,
+        // so a Save As onto yesterday's copy would replace it without a word (ticket v4-01).
+        if (!confirmReplace(tab, target, "另存为")) return false
         // Asked before the write binds the tab to `target`: a first save or a Save As moves
         // the document to a new path, and its argument line has to move with it (ADR-0030).
         val rebinding = !tab.isBoundTo(target)
@@ -735,11 +738,30 @@ class KtsIdlePanel(
         }
     }
 
+    /**
+     * Before writing to a path that is **not** this tab's file, asks when a file is already
+     * there (ticket v4-01).
+     *
+     * `confirmOverwrite` answers the "someone changed my file" question and only for the
+     * bound path; this answers "is this a file at all". The chooser in save mode is no help:
+     * Swing's `JFileChooser` returns a `File` without checking, unlike the native dialog.
+     *
+     * [verb] names the action so the same dialog can serve Save As and Save Copy As without
+     * pretending they are the same thing.
+     */
+    private fun confirmReplace(tab: EditorTab, target: File, verb: String): Boolean {
+        if (tab.isBoundTo(target)) return true
+        if (!target.exists()) return true
+        val shared = documents.any { it !== tab && it.isBoundTo(target) }
+        return replacePrompt(target, verb, shared)
+    }
+
     /** `Save Copy As`: writes the text elsewhere and leaves the tab bound to its own file. */
     fun saveCopyAs() {
         val tab = currentTab()
         val chosen = chooseSaveTarget(tab.file) ?: return
         val target = ScriptFiles.withKtsExtension(chosen)
+        if (!confirmReplace(tab, target, "副本")) return
         try {
             val outcome = ScriptFiles.writeCopy(target, tab.editor.text(), tab.eol)
             statusLabel.text = if (outcome.atomic) {
@@ -1091,6 +1113,28 @@ class KtsIdlePanel(
             choice == 1 -> OverwriteChoice.DISCARD
             else -> OverwriteChoice.SAVE_AS
         }
+    }
+
+    /**
+     * The target already exists and is not this tab's file: writing would replace it
+     * (ticket v4-01). [shared] means another open tab is bound to the same path — worth one
+     * sentence of warning, not worth blocking on.
+     */
+    internal var replacePrompt: (File, String, Boolean) -> Boolean = { target, verb, shared ->
+        val message = buildString {
+            append("${verb}会替换「${target.name}」，磁盘上的内容将丢失。")
+            if (shared) append("\n\n它也开在另一个标签里，那个标签里的内容不会跟着变。")
+        }
+        JOptionPane.showOptionDialog(
+            this,
+            message,
+            "文件已存在",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+            null,
+            arrayOf("覆盖", "取消"),
+            "取消"
+        ) == 0
     }
 
     /** Failure and notice dialogs, so a headless test never opens a window. */

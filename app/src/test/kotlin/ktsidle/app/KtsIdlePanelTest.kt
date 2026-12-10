@@ -1551,6 +1551,101 @@ class KtsIdlePanelTest {
         assertEquals("val a = 2\n", original.readText(), "a later save still goes to the bound file")
     }
 
+    /**
+     * Ticket v4-01. `JFileChooser` in save mode hands back a `File` without checking whether
+     * it exists, and `confirmOverwrite` deliberately skipped every path that was not the
+     * tab's own — so "save as" onto yesterday's copy replaced it in silence.
+     */
+    @Test
+    fun `saving onto an existing file asks before replacing it`() {
+        val original = File(dir, "mine.kts").apply { writeText("val a = 1") }
+        val target = File(dir, "yesterday.kts").apply { writeText("val old = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(original)
+        panel.setScriptText("val a = 2")
+        var asked = 0
+        panel.replacePrompt = { file, _, _ ->
+            asked++
+            assertEquals("yesterday.kts", file.name)
+            false
+        }
+
+        panel.saveScriptTo(target)
+
+        assertEquals(1, asked, "an existing target must be confirmed once")
+        assertEquals("val old = 1", target.readText(), "cancel must leave the other file alone")
+        assertEquals("* mine.kts — KTS IDLE", panel.documentTitle(), "the tab stays where it was")
+    }
+
+    @Test
+    fun `confirming the replacement writes and rebinds the tab`() {
+        val original = File(dir, "mine.kts").apply { writeText("val a = 1") }
+        val target = File(dir, "yesterday.kts").apply { writeText("val old = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(original)
+        panel.setScriptText("val a = 2")
+        panel.replacePrompt = { _, _, _ -> true }
+
+        panel.saveScriptTo(target)
+
+        assertEquals("val a = 2\n", target.readText())
+        assertEquals("yesterday.kts — KTS IDLE", panel.documentTitle(), "the tab followed the save")
+        assertEquals("val a = 1", original.readText(), "the old file is not the one being written")
+    }
+
+    @Test
+    fun `a save to a path that does not exist yet asks nothing`() {
+        val file = File(dir, "fresh.kts").apply { writeText("val a = 1") }
+        val target = File(dir, "brand-new.kts")
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val a = 2")
+        var asked = 0
+        panel.replacePrompt = { _, _, _ -> asked++; true }
+
+        panel.saveScriptTo(target)
+
+        assertEquals(0, asked)
+        assertEquals("val a = 2\n", target.readText())
+    }
+
+    /** The tab's own file is `confirmOverwrite`'s question, not this one's. */
+    @Test
+    fun `saving a document over its own file does not ask to replace it`() {
+        val file = File(dir, "self.kts").apply { writeText("val a = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val a = 2")
+        var asked = 0
+        panel.replacePrompt = { _, _, _ -> asked++; true }
+
+        assertTrue(panel.saveScript())
+
+        assertEquals(0, asked)
+        assertEquals("val a = 2\n", file.readText())
+    }
+
+    @Test
+    fun `save copy as asks before replacing an existing copy`() {
+        val original = File(dir, "bound.kts").apply { writeText("val a = 1") }
+        val copy = File(dir, "snapshot.kts").apply { writeText("val previous = 1") }
+        val panel = panelWithStore()
+        panel.loadScript(original)
+        panel.setScriptText("val a = 2")
+        panel.chooseSaveTarget = { copy }
+        var verb: String? = null
+        panel.replacePrompt = { _, said, _ ->
+            verb = said
+            false
+        }
+
+        panel.saveCopyAs()
+
+        assertEquals("副本", verb, "the dialog says which action would replace the file")
+        assertEquals("val previous = 1", copy.readText(), "cancel must not touch the copy")
+        assertEquals("* bound.kts — KTS IDLE", panel.documentTitle())
+    }
+
     @Test
     fun `recent files list the newest first and drop files that vanished`() {
         val settings = MemorySettings()
