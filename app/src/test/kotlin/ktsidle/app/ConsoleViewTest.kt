@@ -301,6 +301,33 @@ class ConsoleViewTest {
 
     private fun lines(count: Int) = (1..count).joinToString("") { "line$it\n" }
 
+    // ---- ticket v5-04: search hits in the console ----------------------------
+
+    @Test
+    fun `matches are painted and repainted, never written into the text`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("hit one\nhit two\n") }
+        val before = console.text()
+
+        onEdt { console.showMatches(listOf(0..2, 8..10)) }
+
+        assertEquals(listOf(0..2, 8..10), console.matchRanges())
+        assertEquals(before, console.text(), "a hit is a highlighter mark, not a document edit")
+
+        onEdt { console.showMatches(listOf(4..6)) }
+        assertEquals(listOf(4..6), console.matchRanges(), "the old marks go when the search changes")
+    }
+
+    @Test
+    fun `selecting a match gives the console exactly that selection`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("alpha beta\n") }
+
+        onEdt { console.selectMatch(6..9) }
+
+        assertEquals("beta", console.selectedText())
+    }
+
     // ---- ticket v4-04: the context menu ---------------------------------------
 
     @Test

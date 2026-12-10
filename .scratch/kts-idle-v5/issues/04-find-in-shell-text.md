@@ -2,7 +2,7 @@
 
 **What to build:** 控制台有焦点时，`Ctrl+F` / `F3` / `Shift+F3` / `Ctrl+F3` 在控制台正文里查找，复用现有查找条。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-11，`KtsIdlePanelTest` +4、`ConsoleViewTest` +2 绿）
 
 **决策（2026-12-10，用户确认，三项均按推荐）：**
 1. **复用同一个查找条，按焦点换源**——省一套计数器与历史；替换行按场景禁用。

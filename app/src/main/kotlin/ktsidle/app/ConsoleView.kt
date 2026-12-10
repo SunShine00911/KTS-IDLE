@@ -19,6 +19,8 @@ import javax.swing.JScrollPane
 import javax.swing.JTextPane
 import javax.swing.SwingUtilities
 import javax.swing.text.AttributeSet
+import javax.swing.text.DefaultHighlighter
+import javax.swing.text.Highlighter
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
@@ -61,6 +63,12 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
 
     private val styles = ConsoleStyles()
 
+    /** Search hits, yellow like the editor's; kept out of the document (ticket v5-04). */
+    private class Mark(val tag: Any, val range: IntRange)
+
+    private val matchPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xF2, 0xB0))
+    private val matchMarks = mutableListOf<Mark>()
+
     private val scrollPane = JScrollPane(textPane)
 
     /**
@@ -68,7 +76,12 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
      * (ADR-0046 §6). The surgery lives in [FoldedRegions]; this class decides what a click
      * and the menu mean.
      */
-    private val folded = FoldedRegions(textPane.styledDocument, styles::forLine) { scrollToBottom() }
+    private val folded = FoldedRegions(textPane.styledDocument, styles::forLine) {
+        // Folding rewrites the document under the highlights; stale marks would paint the
+        // wrong characters yellow until the next search.
+        clearMatchMarks()
+        scrollToBottom()
+    }
 
     /**
      * Which verbs a console offers is a policy of its own (ticket v4-04), so the menu lives
@@ -122,6 +135,10 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         textPane.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (!SwingUtilities.isLeftMouseButton(e)) return
+                // The keyboard follows the click: Ctrl+F / F3 decide what to search by asking
+                // which text has focus, and a click that left focus behind would answer "editor"
+                // for a console the user is looking at (ticket v5-04).
+                textPane.requestFocusInWindow()
                 val offset = textPane.viewToModel2D(e.point)
                 if (folded.toggleAt(offset)) return
                 clickAt(offset)
@@ -219,6 +236,49 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     /** Test seam: selects a range the way dragging over the output would. */
     internal fun selectRange(from: Int, to: Int) = textPane.select(from, to)
 
+    // ---- find (ticket v5-04) -------------------------------------------------
+
+    /**
+     * Paints every match the way the editor does. Marks live in the highlighter, never in the
+     * document: the console text is the record of what the run printed, and tinting it
+     * permanently would make the record a lie.
+     */
+    fun showMatches(ranges: List<IntRange>) {
+        clearMatchMarks()
+        ranges.forEach { range ->
+            val tag = textPane.highlighter.addHighlight(range.first, range.last + 1, matchPainter)
+            matchMarks += Mark(tag, range)
+        }
+    }
+
+    /**
+     * Selects one match and scrolls it into view — the console's `select`.
+     *
+     * A `TextPane` has one selection, so "all matches" is a highlight, not a multi-select;
+     * this is the single-match counterpart the F3 path needs.
+     */
+    fun selectMatch(range: IntRange) {
+        textPane.select(range.first, range.last + 1)
+        textPane.modelToView2D(range.first)?.let { textPane.scrollRectToVisible(it.bounds) }
+    }
+
+    /** The caret's offset, which is where a first F3 starts from. */
+    internal fun caretOffset(): Int = textPane.caretPosition
+
+    /** What `Ctrl+F3` in the console would search for. */
+    fun selectedText(): String = textPane.selectedText ?: ""
+
+    /** Moves the keyboard into the output, the way a click does. */
+    fun focusText() = textPane.requestFocusInWindow()
+
+    /** Test seam: what is painted as a match right now. */
+    internal fun matchRanges(): List<IntRange> = matchMarks.map { it.range }
+
+    private fun clearMatchMarks() {
+        matchMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
+        matchMarks.clear()
+    }
+
     private fun copyToClipboard(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     }
@@ -235,6 +295,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         draining = false
         textPane.document.remove(0, textPane.document.length)
         folded.clear()
+        clearMatchMarks()
     }
 
     /**

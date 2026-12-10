@@ -1465,9 +1465,48 @@ class KtsIdlePanel(
     /** The live checkbox, once the menu bar exists; kept in step with [trimOnSave]. */
     private var trimOnSaveItem: JCheckBoxMenuItem? = null
 
+    /**
+     * Where the bar looks: whichever text the keyboard was in when it was asked for
+     * (ticket v5-04).
+     *
+     * Decided once, before the bar takes the keyboard, and then remembered while the bar stays
+     * open — typing into the query field moves focus out of the text, and re-deciding on every
+     * keystroke would flip the search back to the editor behind the console. `F3` and the
+     * buttons re-decide from focus, but only when the keyboard is not in the bar.
+     */
+    private var findInConsole = false
+
+    /** Seam: headless tests cannot take keyboard focus, so they say where the keyboard is. */
+    internal var consoleHasFocus: () -> Boolean = { preferredFocusInConsole() }
+
+    private fun preferredFocusInConsole(): Boolean {
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return false
+        return SwingUtilities.isDescendingFrom(owner, console)
+    }
+
+    private fun focusInFindBar(): Boolean {
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return false
+        return SwingUtilities.isDescendingFrom(owner, findBar)
+    }
+
+    /** Built fresh every time, so switching tabs cannot leave the bar on a stale editor. */
+    private fun surface(): FindSurface =
+        if (findInConsole) ConsoleFindSurface(console) else EditorFindSurface(currentTab().editor)
+
+    /** `F3` and the bar's buttons follow the keyboard, unless the keyboard is in the bar. */
+    private fun refreshSourceFromFocus() {
+        if (focusInFindBar()) return
+        findInConsole = consoleHasFocus()
+    }
+
     fun showFind(replacing: Boolean) {
+        // Reopening the bar while the caret is already in it (Ctrl+F, again) must not flip the
+        // search back to the editor behind a console the user was reading.
+        if (!focusInFindBar()) findInConsole = consoleHasFocus()
         findBar.isVisible = true
-        findBar.showReplacing(replacing)
+        val mayReplace = replacing && surface().canReplace
+        findBar.showReplacing(mayReplace)
+        if (replacing && !mayReplace) reportNotice("控制台只读，没有替换")
         findBar.focusQuery()
         refreshMatches()
     }
@@ -1476,8 +1515,8 @@ class KtsIdlePanel(
         findBar.isVisible = false
         findMatches = emptyList()
         findIndex = -1
-        currentTab().editor.showMatches(emptyList())
-        currentTab().editor.focus()
+        surface().highlight(emptyList())
+        surface().focus()
     }
 
     /**
@@ -1488,7 +1527,8 @@ class KtsIdlePanel(
      * for something they did not select.
      */
     fun findSelection() {
-        val selected = currentTab().editor.selectedText()
+        refreshSourceFromFocus()
+        val selected = surface().selection()
         if (selected.isBlank()) {
             reportNotice("先选中要查找的文本")
             return
@@ -1499,7 +1539,7 @@ class KtsIdlePanel(
         }
         findBar.setQuery(selected)
         findBar.isVisible = true
-        findBar.showReplacing(findBar.isReplacing())
+        findBar.showReplacing(findBar.isReplacing() && surface().canReplace)
         refreshMatches()
         findNext(forward = true)
     }
@@ -1555,28 +1595,31 @@ class KtsIdlePanel(
         tab.editor.reveal(hit.line, hit.column)
     }
 
-    /** Recomputes matches from the current tab; the bar shows `current/total`. */
+    /** Recomputes matches from the surface in front; the bar shows `current/total`. */
     private fun refreshMatches() {
-        val editor = currentTab().editor
+        val surface = surface()
         findText = findBar.query()
         val result = if (findText.isEmpty()) {
             Search.Result()
         } else {
-            editor.findResult(findText, findBar.options())
+            surface.find(findText, findBar.options())
         }
         findMatches = result.ranges
         findCompiled = result.compiled
         findError = result.error
         findIndex = -1
-        editor.showMatches(findMatches)
+        surface.highlight(findMatches)
+        // Leaving tints behind on the text the user is no longer searching would read as
+        // "these are still hits".
+        if (findInConsole) currentTab().editor.showMatches(emptyList()) else console.showMatches(emptyList())
         updateFindCounter()
     }
 
     /** Ranges go stale as soon as the text changes, so F3 re-runs the search when needed. */
     private fun ensureMatches() {
-        if (findMatches.isEmpty() || findText != findBar.query() || currentTab().editor.text() != findSourceText) {
+        if (findMatches.isEmpty() || findText != findBar.query() || surface().text() != findSourceText) {
             refreshMatches()
-            findSourceText = currentTab().editor.text()
+            findSourceText = surface().text()
         }
     }
 
@@ -1594,12 +1637,13 @@ class KtsIdlePanel(
     }
 
     private fun findNext(forward: Boolean) {
+        refreshSourceFromFocus()
         if (!findBar.isVisible) showFind(replacing = false)
         ensureMatches()
         if (findMatches.isEmpty()) return
         val wrap = findBar.options().wrap
         val next = if (findIndex !in findMatches.indices) {
-            val caret = currentTab().editor.caretOffset()
+            val caret = surface().caret()
             if (forward) Search.indexAfter(findMatches, caret, wrap) else Search.indexBefore(findMatches, caret, wrap)
         } else {
             Search.nextIndex(findMatches, findIndex, forward, wrap)
@@ -1611,18 +1655,23 @@ class KtsIdlePanel(
             return
         }
         findIndex = next
-        currentTab().editor.select(findMatches[findIndex])
+        surface().select(findMatches[findIndex])
         updateFindCounter()
     }
 
     private fun selectAllMatches() {
+        refreshSourceFromFocus()
         ensureMatches()
-        currentTab().editor.showMatches(findMatches)
+        surface().highlight(findMatches)
         statusLabel.text = if (findMatches.isEmpty()) "没有匹配" else "共 ${findMatches.size} 处匹配"
         updateFindCounter()
     }
 
     private fun replaceCurrentMatch() {
+        if (!surface().canReplace) {
+            reportNotice("控制台只读，没有替换")
+            return
+        }
         ensureMatches()
         if (findIndex !in findMatches.indices) {
             findNext(forward = true)
@@ -1641,6 +1690,10 @@ class KtsIdlePanel(
     }
 
     private fun replaceAllMatches() {
+        if (!surface().canReplace) {
+            reportNotice("控制台只读，没有替换")
+            return
+        }
         ensureMatches()
         if (findMatches.isEmpty()) {
             statusLabel.text = if (findError != null) findError!! else "没有匹配"

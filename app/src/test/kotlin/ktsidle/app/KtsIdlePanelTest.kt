@@ -1989,6 +1989,93 @@ class KtsIdlePanelTest {
         assertEquals("val a = 1\n", panel.scriptText(), "nothing was edited")
     }
 
+    // ---- ticket v5-04: the bar looks where the keyboard is -------------------
+
+    @Test
+    fun `ctrl-f with the keyboard in the console searches the console`() {
+        val panel = panelWithText("foo bar\n")
+        panel.consoleHasFocus = { true }
+        onEdt { panel.consoleView().appendOutput("foo one\nfoo two\n") }
+
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+
+        assertEquals("0/2", panel.findBarView().counterText(), "only the console's two hits count")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "next"))
+        assertEquals("foo", panel.consoleView().selectedText())
+        assertEquals("1/2", panel.findBarView().counterText())
+        assertEquals(0, panel.editorView().matchRanges().size, "the tab behind the console keeps no marks")
+    }
+
+    @Test
+    fun `f3 walks the console matches and wraps`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.consoleHasFocus = { true }
+        onEdt { panel.consoleView().appendOutput("hit 1\nhit 2\n") }
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("hit")
+
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals("1/2", panel.findBarView().counterText())
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals("2/2", panel.findBarView().counterText())
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals("1/2", panel.findBarView().counterText(), "after the last match the search wraps")
+    }
+
+    @Test
+    fun `ctrl-h in the console does not offer a replace row`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.consoleHasFocus = { true }
+        var notice: String? = null
+        panel.reportNotice = { notice = it }
+
+        panel.showFind(replacing = true)
+
+        assertFalse(panel.findBarView().isReplacing(), "the console is read-only; there is nowhere to replace into")
+        assertTrue(notice != null && "替换" in notice, "the user needs to hear why: $notice")
+    }
+
+    @Test
+    fun `folded output is not searched until the fold is opened`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.consoleHasFocus = { true }
+        // The head is one line and the tail keeps the newest 49, so the hidden middle of a
+        // 60-line run is lines 2..11 — the needle has to sit there, not in the tail.
+        val body = (1..60).joinToString("") { i -> if (i == 5) "needle\n" else "line $i\n" }
+        onEdt { panel.consoleView().appendOutput(body) }
+        val folded = settle(panel.consoleView())
+        assertFalse(folded.contains("needle"), "the middle should be folded away")
+        assertTrue("已折叠" in folded, "the console is supposed to be folded here")
+
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("needle")
+        assertEquals("0/0", panel.findBarView().counterText(), "a folded middle is not in the document")
+
+        val hint = folded.indexOf("已折叠")
+        onEdt { panel.consoleView().toggleFoldAt(hint) }
+
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "next"))
+        assertEquals("needle", panel.consoleView().selectedText())
+    }
+
+    /** Drains the console's chunk queue the way the event loop would, then hands back the text. */
+    private fun settle(console: ConsoleView): String {
+        var snapshot = ""
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            onEdt { snapshot = console.text() }
+            if (snapshot.count { it == '\n' } > 0) {
+                onEdt { }
+                val again = onEdt { console.text() }
+                if (again == snapshot) return again
+                snapshot = again
+            }
+            Thread.sleep(2)
+        }
+        return snapshot
+    }
+
     @Test
     fun `go to line accepts a line or a line and column`() {
         val panel = panelWithText("one\ntwo\nthree\n")
