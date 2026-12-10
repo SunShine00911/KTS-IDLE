@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -48,5 +49,32 @@ class HelpTextTest {
     @Test
     fun `the version is shown so the document matches the copy it came from`() {
         assertTrue(About.version in html())
+    }
+
+    /**
+     * Ticket v4-03: the help was written for 0.1 and kept teaching it after 0.2 replaced the
+     * execution model — a document that lies is worse than one that stays silent. These
+     * assertions are on facts, not sentences, so re-wording does not turn them red.
+     */
+    @Test
+    fun `the limits describe this version, not the previous one`() {
+        val document = html()
+
+        listOf("整块", "先要文件名", "一次性给完").forEach { stale ->
+            assertFalse(stale in document, "the help still claims 「$stale」")
+        }
+        assertTrue("边跑边显示" in document, "streaming output has to be said out loud")
+        assertTrue("已折叠" in document, "folding is the first thing a reader will notice")
+        assertTrue("Esc" in document, "running stdin is only discoverable if it is written down")
+    }
+
+    /** The console menu is described here because the offline help is the only offline map. */
+    @Test
+    fun `the console menu is named with what it actually offers`() {
+        val document = html()
+
+        listOf("复制选中", "转到", "压缩连续空行", "另存为").forEach {
+            assertTrue(it in document, "the help does not mention 「$it」")
+        }
     }
 }
