@@ -1,6 +1,6 @@
-# KTS IDLE v4 — 规格：0.2.1 实测修复批次
+# KTS IDLE v4 — 规格：0.2.0-alpha.2 实测修复批次
 
-**Status:** done（2026-12-10）。六项全部落地，`0.2.1` 的版本号与发行说明尚未动。
+**Status:** done 并发版（2026-12-10）。六项全部落地，版本定为 `0.2.0-alpha.2`，不是 `0.2.1`——这一批只是先发现的那几个问题，不是全部。发行说明 `docs/releases/0.2.0-alpha.2.md`，标签 `v0.2.0-alpha.2`（基线 `db12954`，不含之后的交付清单提交）。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)（IDLE 源码是范围上限）+ 各条现有 ADR
 **前身:** v3（0.2.0-alpha.1，批次 A 七项 + 批次 B 三项全绿）
@@ -17,7 +17,9 @@
 
 ## Solution
 
-一次补丁批次，出 `0.2.1-alpha.1`。六张工单，全部落在 v3 规格 §B「只增不改」那一档：不动协议、不动磁盘格式、最多加一个配置键。因此不需要新的协议 ADR。
+一次补丁批次，版本落在 `0.2.0-alpha.2`。六张工单，全部落在 v3 规格 §B「只增不改」那一档：不动协议、不动磁盘格式、最多加一个配置键。因此不需要新的协议 ADR。
+
+定版时改过一次口径：这里原本写的是 `0.2.1-alpha.1`，好像「0.2.0 已经发完了」；实际这批修的是 alpha 期的六处自相矛盾，`0.2.1` 会让人以为 0.2.0 已经收口。它也确实不是全部问题，只是先被发现的那些。
 
 | # | 工单 | 现象 | 需要决策 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -68,3 +70,11 @@
 - 不顺手做 §B 表里其他的「只增」项（主题、键位集、Format Paragraph、栈树开关…）。修复批次的验收标准是「原来错的地方对了」，多塞功能会让这条标准失焦。
 - 不改 ADR-0019。04 里 Cut/Paste 的缺口登记为形态差异，不是待办。
 - 控制台「另存为」原本在 §B 候选项里单列，本批并入 04：菜单都要重建了，接一个已经存在的 `fullText()` 比下次再动一次这块代码便宜。
+
+## 发版（2026-12-10）
+
+- **版本：** `0.2.0-alpha.2`（`build.gradle.kts` 一处来源；About 读 jar 清单，包内实测 `Implementation-Version: 0.2.0-alpha.2`）。
+- **标签：** `v0.2.0-alpha.2` → `c13d87b`，基线 `db12954`（六项的最后一次提交，含过 detekt 门槛的 `ConsoleMenu` 重构）。之后的 `docs(v4)` 交付清单提交 `2a8dff2` 不进这个标签；版本号提交用 cherry-pick 回到 main（`a0e9d90`），main 的版本行与标签内容一致。
+- **产物：** `distribution/build/dist/kts-idle-0.2.0-alpha.2.zip`（约 110 MB），`bundle-manifest.txt` 首行为 `kts-idle 0.2.0-alpha.2`。
+- **门禁：** `:core:fastTest` 108、`:app:fastTest` 622，0 失败；`detekt` 零报告；`:distribution:checkBundle` 输出 `SELFTEST OK`。`--acceptance` 未跑（要桌面会话 + 解压包），留到下一版发前。
+- **未随批提交：** `docs/idle-parity.md` 的折叠行改动仍在工作区（那个文件里还有本批之前未提交的规则改动）。
