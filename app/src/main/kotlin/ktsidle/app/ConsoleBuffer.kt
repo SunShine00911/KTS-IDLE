@@ -33,6 +33,12 @@ data class ConsoleLine(val text: String, val style: ConsoleLineStyle)
  * The threshold counts lines, not bytes: 8 MB per stream stays as the last resort in the
  * execution core (ADR-0042), and the two never compete — one is typography, the other is the
  * ceiling.
+ *
+ * And it counts **logical** lines, not the rows a wrapped line would occupy. IDLE counts rows
+ * (`squeezer.count_lines_with_wrapping`) because its Shell re-wraps at the widget width
+ * (`wrap="char"`); this console does not wrap — a long line is one row with a horizontal
+ * scrollbar — so "rows at the current width" would just be a slower spelling of "lines". One
+ * consequence, accepted: a single 5000-character line never folds (ADR-0046, 2026-12-11).
  */
 class ConsoleBuffer(
     private val foldAfter: Int = FOLD_AFTER,
