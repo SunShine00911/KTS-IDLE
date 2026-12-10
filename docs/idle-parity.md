@@ -2,7 +2,7 @@
 
 **坐标系**：Python 3.15.2 的 `idlelib`，本机路径 `%LOCALAPPDATA%\Programs\Python\Python315\Lib\idlelib`（2026-10-25 安装）。
 **规则**（2026-12-09 定，见 [ADR-0044](./adr/0044-idle-source-is-the-scope-oracle.md)）：它没有的，我们完全不做；它有的，我们尽量看齐；可行、有收益但代价大的，延后到下一个版本节点，并在本表留行。
-**判定五值**：`对齐`（功能等价，形态可不同）· `已超`（我们做得更多）· `补`（本阶段做）· `延后`（记档，含触发条件）· `不做`（含理由）。
+**判定五值**：`对齐`（功能等价，形态可不同）· `已超`（我们做得更多）· `补`（本阶段做）· `延后`（记档，含触发条件）· `不做`（含理由）。`补` 必须带批次与工单号（`补（v5-01）`），批次规格在 `.scratch/kts-idle-v<n>/spec.md`——ADR-0044 §2 要求它挂在某个版本或批次上。
 
 ## 为什么换坐标系
 
@@ -20,7 +20,9 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | --- | --- | --- | --- |
 | New File | `editor.new_callback` | 新建标签 Ctrl+T | 对齐（形态差异见 ADR-0025） |
 | Open… | `iomenu.open` | 打开… Ctrl+O | 对齐 |
-| Recent Files 级联（10 条，`recent-files.lst`） | `editor.recent_files_menu` | 最近打开 | 对齐（我们额外剔除已删除路径，工单 40） |
+| Recent Files 级联（顺序、去重、剔除已删路径） | `editor.py:947-991`：`rf_list` 最新在前，同一路径先 `remove` 再 `insert(0)`；`:963-966` 用 `'\0' in path or not os.path.exists(path[0:-1])` 过滤掉死路径 | 最近打开（`RecentFiles` + `refreshRecentMenu`）：`remember` 去重移到队首，`prune()` 剔除已删文件 | 对齐（IDLE 在写列表时过滤，我们在建菜单时过滤——用户看到的一样。**原判词说「我们额外剔除已删除路径」是错的**：IDLE 也剔，这不是我们多做的） |
+| Recent Files 的条目上限 | `editor.py:967-968`：`ulchars = "1234567890ABCDEFGHIJK"`（21 个字符），`rf_list = rf_list[0:len(ulchars)]`——上限 21 是硬编码的，没有配置键 | `RecentFiles(limit = 10)`（`RecentFiles.kt:15`），无配置键 | 补（v5-09）：少 11 条。台账原写「10 条」是**把我们自己的数字写成了 IDLE 的** |
+| Recent Files 菜单项的写法 | `editor.py:989`：`label=ulchars[i] + " " + file_name`，`file_name` 是绝对路径，`underline=0` 把序号同时做成键盘助记符 | `JMenuItem(action(file.name))`（`KtsIdlePanel.kt:889`）：只显示**纯文件名**，完整路径塞进 `toolTipText` | 补（v5-10）：两个不同目录的同名脚本在菜单里长得一模一样，要区分必须逐个悬停；IDLE 直接把路径印在菜单上 |
 | Open Module… | `editor.open_module_event` | 无 | 不做：Python 的 `sys.path`+模块名寻址；`.kts` 没有模块名可开 |
 | Module Browser | `browser.py` | 无 | 不做：需要类/包内省与 import 图，Kotlin 脚本没有等价模型 |
 | Path Browser | `pathbrowser.py` | 无 | 不做：同上，它是 `sys.path` 的树视图 |
@@ -34,9 +36,12 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | --- | --- | --- | --- |
 | Undo / Redo | `undo.py` 按字符类合并 | 齐（ADR-0040） | 对齐 |
 | Select All / Cut / Copy / Paste | 标准绑定 | 齐 | 对齐 |
-| Find… / Find Again / Find Selection | `search.py` | 齐（查找条、计数、Ctrl+F3 用选区） | 对齐 |
-| Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | 无 | 对齐（A1 绿，2026-12-09）：目录 + 通配 + 区分大小写/整词，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 14 + `KtsIdlePanelTest` 3 + `MenuBarTest` 1） |
-| Replace… | `replace.py` | 齐（单次/全部，整体一次撤销） | 对齐 |
+| Find… / Find Again / Find Selection | `search.py`；三个勾选在 `searchbase.py:172-176` | 查找条：区分大小写 / 整词、计数、Ctrl+F3 用选区、↑/↓ 历史 | 对齐（形态差异：方向由 Shift+F3／「查找上一个」表达，不做 Up/Down 单选；不含下面三行——`Regular expression`、`Wrap around`、反向起点） |
+| Regular expression（查找面板的第三个勾选；替换与文件内查找共用同一份 `SearchEngine`） | `searchbase.py:172-176`；`searchengine.py:84-101`：按原文编译模式、错误报到正确位置，与 Whole word 同用而模式含 `(?i)` 类全局前缀时给专门提示；`replace.py:108-118`：`m.expand` 展开 `\1`，非法替换表达式就地报错 | 无 | 补（v5-01）：三个勾选只做了 `Match case` 与 `Whole word`；连带丢的是编译错误定位、替换里的组展开。`Search.kt` 的注释以「查找框不是查询语言、用户打 `(` 不该报错」为理由，但那只支持默认关闭（IDLE 也默认关），不支持没有。范围待 Q1（`\1` 做到哪、整词与正则同用、错误提示落点） |
+| `Wrap around`（关掉它，到文件尾 / 头就停，不绕回） | `searchbase.py:178-179`（`needwrapbutton` 为真才出现该勾选）；`searchengine.py:32`（`wrapvar` 默认 `True`）、`:140-158`（`search_forward(..., wrap, ...)`） | 无开关：`Search.nextIndex` 对匹配表取模，永远环绕 | 补（v5-02）：缺一个勾选和「到边界即停」的分支；代价是一个 flag 加 `nextIndex` 返回 -1 时给提示 |
+| Find Previous 的起点（反向首次按下从光标往上找） | `searchengine.py:180`：`search_backward(text, prog, line, col, wrap, ok)` 从光标行列起算 | 首次反向落到**文件最后一个匹配**，不看光标（`KtsIdlePanel.kt:1574`：正向走 `Search.indexAfter(caretOffset)`，反向直接 `findMatches.lastIndex`；`Search` 里没有对应的 `indexBefore`） | 补（v5-03，缺陷）：同一份代码里两条规则。修法是一行——补 `indexBefore` 并替掉 `lastIndex`；「点别处再按 F3 仍不跟光标」是同根的第二处表现，按 Q1 决定是否并入 |
+| Replace… | `replace.py`（组展开见「Regular expression」行） | 替换条：单次 / 全部，整体一次撤销 | 对齐（不含 `\1` 组展开，见「Regular expression」行） |
+| Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | `SearchInFiles` + `FindInFilesWindow`（编辑 → 查找在文件里… Alt+F3） | 对齐（A1 绿，2026-12-09；正则同样缺，见「Regular expression」行；另 IDLE 有 `Recurse down subdirectories` 开关，我们总是递归）：目录 + 通配 + 区分大小写/整词，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 14 + `KtsIdlePanelTest` 3 + `MenuBarTest` 1） |
 | Go to Line… | `editor.goto_line_event` | 齐（Ctrl+G） | 对齐 |
 | Show Completions（Ctrl+Space，闲置 2000 ms 自动弹） | `autocomplete.py` + `autocomplete_w.py` | 无 | 延后：需要 K2 分析 API 拿到符号集；与调试器并列为两个最大单项 |
 | Expand Word（Alt+/） | `autoexpand.py` | 齐（ADR-0040，只回收缓冲区里已有的词） | 对齐 |
@@ -77,7 +82,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 
 | IDLE | 出处 | 我们 | 判定 |
 | --- | --- | --- | --- |
-| Go to File/Line | `pyshell.goto_file_line` | 控制台 `file:line` 可点（ADR-0023） | 对齐 |
+| Go to File/Line | `outwin.py:80,134`：`OutputWindow.goto_file_line`，绑在 `<<goto-file-line>>` 上（`PyShell` 继承而来，定义不在 `pyshell.py`） | 控制台 `file:line` 可点（ADR-0023） | 对齐 |
 | Debugger（bdb：断点、单步、变量树） | `debugger.py` + `debugger_r.py` + `debugobj.py` | 无 | 延后：JVM 侧等价物是 JDI（`-agentlib:jdwp` + 附加 + 断点映射到脚本文本行），技术上可行，但和「长活执行进程」的拓扑正面冲突——单步要求执行进程暂停并接受检查命令，等于在协议里加一套暂停/恢复。排在下个版本节点，进之前先写 ADR |
 | Stack Viewer（异常时自动弹出调用栈树） | `stackviewer.py` + `tree.py` | 控制台已列过滤后的栈帧 | 对齐（可见），但无交互式展开 |
 | Auto-open Stack Viewer（开关） | `pyshell.toggle_jit_stack_viewer` | 无 | 延后：与栈树控件一起做；现在的默认行为（总是列帧）等价于「永远开」 |
@@ -90,9 +95,9 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Configure IDLE → Highlighting（4 套主题 + 自定义） | `config-highlight.def` | 一套硬编码 | 延后：主题要重写整套 `KotlinSyntax` 的取色路径，收益偏观感，排在下个版本节点 |
 | Configure IDLE → Keys（4 套键位集） | `config-keys.def` | 硬编码 | 延后：同上；ADR-0043 之后字号已能落盘，键位是最后一块 |
 | Configure IDLE → Extensions / Help sources | `config-extensions.def`、`[HelpFiles]` | 无 | 延后：绑在扩展机制上的，先有扩展机制才有意义 |
-| Show Code Context | `codecontext.py` + `sidebar.py`：顶部一条显示外层块首行，最多 15 行 | 无 | 对齐（A2 绿，2026-12-09）：花括号栈算外层链，编辑器顶部一条只读栏，超 15 层折叠最外层；形态是顶部条而非 IDLE 的左侧栏（`CodeContextTest` 10 + `ScriptEditorTest` 3） |
+| Show Code Context | `codecontext.py` + `sidebar.py`：顶部一条显示外层块首行，最多 15 行 | `CodeContext` + 编辑器顶部条（视图 → 显示代码上下文） | 对齐（A2 绿，2026-12-09）：花括号栈算外层链，编辑器顶部一条只读栏，超 15 层折叠最外层；形态是顶部条而非 IDLE 的左侧栏（`CodeContextTest` 10 + `ScriptEditorTest` 3） |
 | Show Line Numbers（开关） | `editor.toggle_line_numbers_event` | 常开，无开关 | 对齐（A4 绿，2026-12-09）：视图菜单勾选、落盘、作用于所有标签（`EditorPreferencesTest` 5 + `MenuBarTest` 3 + `KtsIdlePanelTest` 3） |
-| Zoom Height（Alt+2） | `zoomheight.py` | 无 | 对齐（A5 绿，2026-12-09）：只改高度与 y，宽度不动；回来时的矩形只存内存（`ZoomHeightTest` 4 + `KtsIdlePanelTest` 1 + `MenuBarTest` 1） |
+| Zoom Height（Alt+2） | `zoomheight.py` | `ZoomHeight`（视图 → 窗口高度最大化 Alt+2） | 对齐（A5 绿，2026-12-09）：只改高度与 y，宽度不动；回来时的矩形只存内存（`ZoomHeightTest` 4 + `KtsIdlePanelTest` 1 + `MenuBarTest` 1） |
 
 ### 窗口 / 帮助
 
@@ -101,8 +106,8 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | 每文件一窗 + Window 菜单列全部窗口 | `filelist.py` | 单窗多标签（ADR-0025） | 不做：已固化。IDLE 的多窗口是 Tk 时代的选择，多标签在单窗口里给了同样的并行度，还省掉了窗口管理 |
 | About IDLE | `help_about.py` | 关于（多显示 Kotlin 运行时版本） | 对齐 |
 | IDLE Doc（离线 HTML） | `help.html` + `help.py` | 使用说明（离线 HTML，快捷键表从菜单生成） | 对齐 |
-| Python Docs | `pyshell.python_docs` | Kotlin 文档 | 对齐 |
-| 上下文帮助（Shift+F1，对选中词查 pydoc） | `pyshell.python_context_help` | 无 | 对齐（A3 绿，2026-12-09）：取光标下词（或选区）→ 站内限定搜索；无浏览器时地址写控制台。kotlinlang 没有可拼的站内搜索页（实测 404），见工单 Comments（`ContextHelpTest` 3 + `KtsIdlePanelTest` 4 + `MenuBarTest` 1） |
+| Python Docs | `editor.py:128,601`：`EditorWindow.python_docs`，绑在 `<<python-docs>>` 上（`PyShell` 继承，定义在 `editor.py`，不在 `pyshell.py`） | Kotlin 文档 | 对齐 |
+| 上下文帮助（Shift+F1，对选中词查 pydoc） | **只剩键位表里的条目**：`config.py:652` `'<<python-context-help>>': ['<Shift-F1>']`、`config-keys.def:21`（另四套键位方案也写了）。**3.15.2 里没有实现**：`pyshell.py` 既无 `python_context_help` 也无它当年调用的 `display_help`（3.12 同样没有）；全目录无任何 `bind` 监听 `<<python-context-help>>`。而 `editor.apply_bindings`（`:1215-1230`）对所有键无条件 `text.event_add`，所以 Shift+F1 会发出一个没人接的虚拟事件 | `ContextHelp`（帮助 → 查阅当前词 Shift+F1）→ 站内限定搜索 | 已超（A3 绿，2026-12-09）：取光标下词（或选区）→ 站内限定搜索；无浏览器时地址写控制台。kotlinlang 没有可拼的站内搜索页（实测 404），见工单 Comments（`ContextHelpTest` 3 + `KtsIdlePanelTest` 4 + `MenuBarTest` 1）。**原判 `对齐` 是错的**：出处写的那个 `pyshell` 函数在对标版本里不存在（3.12 也没有），判词把「IDLE 有能力、我们照做」写成了平齐，实际是 IDLE 自己这条键早已是死键、我们这边真能用。**不因「它没有我们就不做」而删除**——ADR-0044 的 `不做` 针对 IDLE 从未有过的功能，不是它弄丢的功能 |
 | 自定义帮助源（`[HelpFiles]` 列表） | `config-main.def` | 无 | 延后：跟设置对话框一起 |
 
 ## 2. 非菜单能力
@@ -111,8 +116,13 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 
 | IDLE 的行为 | 出处 | 我们 | 判定 |
 | --- | --- | --- | --- |
-| **输出边跑边显示；运行中可向 stdin 送输入** | `run.py` + `redirector.py` + RPC：子进程 stdout 逐行经远程对象回传 | 协议 v6：输出成块回传（`ChunkedStream`，一行一块、残行 100 ms 兜底），脚本阻塞在 `readLine()` 时界面送一行、`Esc` 送 EOF（读请求握手）；预置 stdin 先消费 | 对齐（v6 流式 + 交互式输入，ADR-0046；`ChunkedStreamTest` 8 + `StdinChannelTest` 7 + `ProcessSessionTest` 22 + `SessionControllerTest` 40 + `ReplInputTest` + `--acceptance` 第 15/16 步） |
-| **超长输出折叠**（50 行以上折成一个可点按钮：双击展开、中键复制、右键开新窗） | `squeezer.py`，`[PyShell] auto-squeeze-min-lines=50` | 50 行以上折成「首行 + 提示 + 末 49 行」，点提示展开；右键菜单「复制全部 / 复制可见部分 / 折叠长输出」；8 MB 截断降级为兜底 | 对齐（ADR-0046 §6；`ConsoleBufferTest` 11 + `ConsoleViewTest` 10 + `--acceptance` 第 17 步）。偏离一处：头部只留 1 行而非首尾各半——读长输出读的是尾部 |
+| **输出边跑边显示；运行中可向 stdin 送输入** | `run.py` + `redirector.py` + RPC：子进程 stdout 逐行经远程对象回传 | 协议 v6：输出成块回传（`ChunkedStream`，一行一块），脚本阻塞在 `readLine()` 时界面送一行、`Esc` 送 EOF（读请求握手）；预置 stdin 先消费 | 对齐（v6 流式 + 交互式输入，ADR-0046；`ChunkedStreamTest` 8 + `StdinChannelTest` 7 + `ProcessSessionTest` 22 + `SessionControllerTest` 40 + `ReplInputTest` + `--acceptance` 第 15/16 步）。**不含下面两行**：块内顺序与残行兜底时机都不平齐 |
+| **stdout 与 stderr 的顺序是真的**（先写 `a` 再写错误 `b`，控制台就是 a、b） | ADR-0046 §3：合并必须发生在**写入端**——两条 `PrintStream` 指向同一个 writer，「块的真实产生顺序就是程序的写入顺序」 | 两个独立的 `ChunkedStream`（`Output.kt:185-186`：`stdoutChunks` / `stderrChunks`），各有各的 `pending` 与 `lastFlush`。**整行**的顺序是对的（`println` 触发 autoflush，各自立刻发出）；**残行**的顺序会翻：`print("loading")`（无换行）停在 stdout 的 `pending` 里，紧跟的 stderr 整行立刻发出，于是错误出现在 loading 之前 | 补（v5-05，缺陷）：实现与 ADR-0046 §3 不符——§3 要的是写入端合并，现在是各流先缓冲、再各自成块，块边界产生在缓冲之后，顺序就成了碰巧。发行说明 0.2.0-alpha.1「一个有序流」与 README 已知问题 2 的删除都以此为前提 |
+| **无换行残行的 100 ms 兜底**（脚本 `print("loading")` 后卡住，10 秒后也该看见） | ADR-0046 §4：「无换行的长段按 100 ms / 8 KB 兜底」 | 不是定时器：`Output.kt:66-71` 只在 `write()` 里比较 `now - lastFlush >= flushMillis`，下一次写入才检查。只写一次然后静默的脚本，那半行要等到 `flush()`（读请求前）或 `finish()`（运行结束）才出现 | 补（v5-06，缺陷）：`ChunkedStreamTest` 里那条用例名为 `a silent stream flushes after the interval`，正文却是在 `now = 150` 之后再写一个字节才断言——名字断言的正是它没验的行为，这也是台账原先敢写「100 ms 兜底」的来源 |
+| **超长输出折叠**（50 行以上折成一个可点按钮：双击展开、中键复制、右键开新窗） | `squeezer.py`，`[PyShell] auto-squeeze-min-lines=50` | 50 行以上折成「首行 + 提示 + 末 49 行」，点提示展开；右键菜单「复制选中 / 复制可见部分 / 复制全部（含折叠内容） / 转到 file:line / 压缩连续空行 / 折叠长输出 / 另存为…」；8 MB 截断降级为兜底 | 对齐（ADR-0046 §6；`ConsoleBufferTest` 13 + `ConsoleViewTest` 36 + `--acceptance` 第 17 步）。两处偏离：头部只留 1 行而非首尾各半（读长输出读的是尾部）；IDLE 的 Cut / Paste 不做——控制台正文不是输入框（ADR-0019），这两项记为形态差异，不是待办 |
+| **Shell 正文能查找**（`Ctrl+F` / `F3` / `Ctrl+F3` 在 Shell 里同样生效） | `pyshell.py:870`：`class PyShell(OutputWindow)`；`outwin.py:58`：`class OutputWindow(EditorWindow)`；`editor.py:135-139`：`<<find>>`、`<<find-again>>`、`<<find-in-files>>`、`<<find-selection>>`、`<<replace>>`、`<<goto-line>>` 全绑在同一个 `text` 上 | 无：`ConsoleView` 是 `isEditable = false` 的只读面板（`ConsoleView.kt:55-56`），查找条只认 `currentTab().editor` | 补（v5-04）：长输出里找一行只能肉眼翻或整段复制出去 |
+| **Shell 整段存盘**（File→Save 把整段 Shell 写盘） | `editor.py:228`：每个 `EditorWindow` 都建 `self.io = IOBinding(self)`，Shell 继承之；`iomenu.py:211-240`：无文件名时转 `save_as`，注释直接写着「may be a PyShell」 | 控制台右键「另存为…」（v4-04） | 对齐（形态差异：入口在控制台右键而非文件菜单；且只有另存为，不记文件名、不能再次覆盖保存） |
+| **Shell 正文可替换 / 转到行** | 同一批绑定（`editor.py:135-139`） | 无 | 不做：控制台正文只读（ADR-0019 把输入放底栏），替换没有落点；转到行要有稳定行号，而流式追加与折叠让「第 N 行」不稳——真要找位置用查找 |
 | 中断执行后会话可继续（子进程收到 `KeyboardInterrupt`，变量还在） | `pyshell.interrupt_subprocess` + `run` 的 `SIGINT` 处理 | Stop = 杀进程重建，变量全丢（ADR-0023，GLOSSARY 已写明文案必须说清） | 不做硬承诺：JVM 没有向指定线程异步投递异常的原语（`Thread.stop` 已移除，`interrupt()` 只置标志位）。协作式取消要脚本配合，不是等价物 |
 | 撤销按字符类/词合并 | `undo.py` | 齐（ADR-0040） | 对齐 |
 | 智能退格 / 删词（Ctrl+Backspace、Ctrl+Delete） | `editor.smart_backspace_event`、`del_word_left/right` | 齐（退格退一个缩进档；删词用系统默认） | 对齐 |
@@ -133,11 +143,12 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | --- | --- | --- | --- |
 | `python-context-help` | Shift+F1 查光标下的词 | Shift+F1 查阅当前词 | 对齐（A3） |
 | `smart-backspace` | BackSpace 按缩进档退 | 齐（ADR-0040） | 对齐 |
-| `smart-indent` | Tab 缩进到档位 | 齐（`TabStops`） | 对齐 |
+| `smart-indent`（行首空白处） | Tab 在缩进里加一级：`editor.py:1400-1409`，左侧只有空白时 `reindent_to(effective + indentwidth)` | 齐（`ScriptEditor.kt:826-831`）：行首空白时追加一个 `IndentStyle.unit`，2 空格 + Tab = 6 空格，与 IDLE 同 | 对齐 |
+| `smart-indent`（行内，左侧已有非空白） | Tab 补齐到**下一个 tab stop**：`editor.py:1410-1423` 的 `effective = len(prefix.expandtabs(tabwidth))`、`pad = ' ' * (n - effective % n)` | 不看当前列，固定插一个缩进单位（`ScriptEditor.kt:831`：`replaceSelection(indentStyle.unit)`）。列 9 按 Tab，IDLE 到列 12（补 3 空格），我们到列 13（插 4 空格） | 补（v5-08）：`TabStops` 这个类确实存在，但它只服务 `CaretMotion`（Home/End 的列换算）与 `IndentationPolicy`，Tab 键根本没走它——台账原先引它当证据，是引用了一个存在但没被这条路用的东西 |
 | `newline-and-indent` | Return 换行 + 缩进 | 齐 | 对齐 |
 | `del-word-left` / `del-word-right` | Ctrl+BackSpace / Ctrl+Delete 删词 | 系统默认键位 | 对齐 |
 | `beginning-of-line` / `end-of-line` / `end-of-file` | Home / End / Ctrl+D | Swing 默认键位 | 对齐 |
-| `remove-selection` | Esc 取消选区 | Swing 默认 | 对齐 |
+| `remove-selection` | `config-keys.def:34`：`remove-selection=<Key-Escape>`，Esc 取消选区 | 无：`JTextPane` 的默认输入表里没有 Esc（JDK 21.0.13.1 实测，遍历 `WHEN_FOCUSED` 整条父链得 **0 条**），编辑器 `bindKeys` 也没绑。`FindBar`、`FindInFilesWindow`、`ReplInput` 里的 Esc 只作用于各自控件，焦点在编辑器时按 Esc 什么都不发生 | 补（v5-07）：要取消选区只能点别处或用方向键（后者会移动光标） |
 | `center-insert`（Ctrl+L） | 把当前行滚到可视区中央 | 无 | 延后（按需）：一行 `scrollRectToVisible`，不值得排期 |
 | `plain-newline-and-indent`（Ctrl+J） | 换行 + 当前缩进，不做智能重算 | Shift+Enter 换行不缩进 | 不做：语义已被 Shift+Enter 覆盖 |
 | `toggle-auto-coloring`（Ctrl+/） | 关掉语法着色 | Ctrl+/ 是注释 | 不做：着色是自写词法器一次遍历，关掉没有收益；这个键让给注释更值 |
@@ -149,16 +160,16 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 
 | 模块 | IDLE 职责 | 我们 | 判定 |
 | --- | --- | --- | --- |
-| `editor.py` | 编辑器主体：菜单装配、缩进、跳转、右键菜单、开关 | `ScriptEditor` + `KtsIdlePanel` | 对齐 |
+| `editor.py` | 编辑器主体：菜单装配、缩进、跳转、右键菜单、开关 | `ScriptEditor` + `KtsIdlePanel` | 对齐（不含 `remove-selection` 与行内 Tab 补齐，见第 3 节两行） |
 | `colorizer.py` | 语法着色调度（按行增量重着色） | `KotlinHighlighter`（自写词法，ADR-0016） | 对齐（换实现） |
 | `pyparse.py` | 缩进状态机（续行/括号/注释混合） | `IndentationPolicy`（括号栈，ADR-0040） | 对齐（语义相近，实现不同） |
 | `hyperparser.py` | 由光标位置反推最内层表达式与括号 | `BracketMatch`（词法层定位） | 对齐 |
 | `undo.py` | 撤销分组 | 齐（按字符类合并，ADR-0040） | 对齐 |
 | `filelist.py`、`window.py` | 窗口/文档登记，IDLE 多窗口的中心 | `documents` + `JTabbedPane` | 对齐（形态见 ADR-0025） |
-| `search.py`、`searchbase.py`、`searchengine.py`、`replace.py`、`query.py` | 查找、替换、对话框基类 | `Search`、`FindBar`、`ScriptDialogs` | 对齐 |
-| `grep.py` | 文件内搜索 | `SearchInFiles` + `FindInFilesWindow` | 对齐（A1） |
+| `search.py`、`searchbase.py`、`searchengine.py`、`replace.py`、`query.py` | 查找、替换、对话框基类 | `Search`、`FindBar`、`ScriptDialogs` | 对齐（不含 `searchengine.py` 的正则引擎、环绕开关与反向起点，见第 1 节对应行） |
+| `grep.py` | 文件内搜索 | `SearchInFiles` + `FindInFilesWindow` | 对齐（A1；正则缺，见第 1 节） |
 | `history.py` | Shell 历史环 | `SubmissionHistory` | 对齐 |
-| `pyshell.py` | Shell：提示符、中断、重启、跳转 | `ConsoleView` + `ReplInput` + `SessionController` | 对齐（底栏输入，ADR-0019） |
+| `pyshell.py` | Shell：提示符、中断、重启、跳转 | `ConsoleView` + `ReplInput` + `SessionController` | 对齐（底栏输入，ADR-0019；不含 Shell 正文的查找，见第 2 节） |
 | `squeezer.py` | 长输出折叠 | 齐（`ConsoleBuffer` + `FoldedRegions`，50 行阈值、点提示展开） | 对齐（B3，ADR-0046 §6） |
 | `statusbar.py` | Ln/Col | 齐 | 对齐 |
 | `outwin.py` | 独立输出窗口（IDLE 的遗留物，菜单里已无入口） | 无 | 不做：IDLE 自己废弃的东西 |
@@ -202,7 +213,10 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 
 ## 维护方式
 
-- 一行对齐 → 判定改成 `对齐`，行尾追加测试名与日期。
+- 一行补完 → 判定改成 `对齐`，行尾追加测试名与日期。
+- **`对齐` 是结论，不是目标。** 写 `对齐` 之前先看「我们」列：那里还写着「无」的行不许判 `对齐`——那只是「该对齐」，应落 `补`（本阶段）、`延后` 或 `不做`。判定列回答「这一项现在落在哪」；「还没做」由 `补` 与 `延后` 承担，`对齐` 不兼职。
+- **一行只落一个值，缺一个选项就拆一行。** IDLE 的一个面板往往有多个勾选（查找面板：`Regular expression` / `Match case` / `Whole word` / `Wrap around`）。做了一半的行不许用 `对齐` 加括号糊过去——主体已做完的照写 `对齐` 并附证据，缺的那一项单列为一行落 `延后`/`补`/`不做`，两行互相引用。先例见第 1 节「Find…」与「Regular expression」两行。
+- **引用函数要核到定义位置，不要顺着继承推。** 写 `模块.函数` 之前，先在声明的那个 idlelib 里 `grep -n 'def 函数名'` 确认它在**这个文件**里存在。`PyShell` 继承 `OutputWindow` / `EditorWindow` 的方法，把 `goto_file_line`、`python_docs` 记成 `pyshell.*` 就是这么来的（2026-12-10 修了三处）。更坏的情况是函数已经不存在：`pyshell.python_context_help` 在 3.15.2 里没有实现，只剩 `config.py` 的键位条目——**IDLE 自己也可能是死键**，不能因为 `config-keys.def` 里写了就认为它有这个能力。判「它有」之前，要找到那个 `bind` 或那个 `def`。
 - IDLE 升级（或 Kotlin 换线）后重跑枚举，diff 出新增菜单项/虚拟事件，进本表。
 - 枚举靠读源码，不靠记忆：`mainmenu.menudefs` 给菜单，`config-keys.def` 给虚拟事件（`<<...>>` 是功能的规范名），模块清单给非菜单能力。这三个来源变了，表就该动。
 - 重跑（本机装了 CPython 才有意义，不进 CI）：
