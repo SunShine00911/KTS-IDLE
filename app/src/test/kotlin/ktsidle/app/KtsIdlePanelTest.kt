@@ -1749,8 +1749,8 @@ class KtsIdlePanelTest {
         onEdt { panel.consolePane().appendOutput("failed in demo.kts:5\n") }
         val console = panel.consolePane()
 
-        onEdt { console.refreshMenuAt(onEdt { console.text() }.indexOf("demo.kts")) }
-        onEdt { console.clickMenuItem("转到 file:line") }
+        onEdt { console.menu().refreshAt(onEdt { console.text() }.indexOf("demo.kts")) }
+        onEdt { console.menu().click("转到 file:line") }
 
         assertEquals(5, panel.editorView().caretLine(), "the console text names the file, not its path")
     }

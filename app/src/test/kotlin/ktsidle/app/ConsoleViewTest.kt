@@ -309,7 +309,7 @@ class ConsoleViewTest {
 
         assertEquals(
             listOf("复制选中", "复制可见部分", "复制全部（含折叠内容）", "转到 file:line", "压缩连续空行", "折叠长输出", "另存为…"),
-            onEdt { console.contextMenuLabels() }
+            onEdt { console.menu().labels() }
         )
     }
 
@@ -318,12 +318,12 @@ class ConsoleViewTest {
         val console = ConsoleView()
         onEdt { console.appendOutput("hello\n") }
 
-        onEdt { console.refreshMenuAt(0) }
-        assertFalse(onEdt { console.menuItemEnabled("复制选中") })
+        onEdt { console.menu().refreshAt(0) }
+        assertFalse(onEdt { console.menu().enabled("复制选中") })
 
         onEdt { console.selectRange(0, 5) }
-        onEdt { console.refreshMenuAt(2) }
-        assertTrue(onEdt { console.menuItemEnabled("复制选中") })
+        onEdt { console.menu().refreshAt(2) }
+        assertTrue(onEdt { console.menu().enabled("复制选中") })
     }
 
     @Test
@@ -333,7 +333,7 @@ class ConsoleViewTest {
 
         onEdt { console.selectRange(6, 10) }
 
-        assertEquals("beta", onEdt { console.copiedSelectionText() })
+        assertEquals("beta", onEdt { console.menu().selectedCopyText() })
     }
 
     /** The whole point of folding is that the middle still exists; copy must hand it over. */
@@ -346,7 +346,7 @@ class ConsoleViewTest {
 
         onEdt { console.selectRange(0, shown.length) }
 
-        val copied = onEdt { console.copiedSelectionText() }
+        val copied = onEdt { console.menu().selectedCopyText() }
         assertEquals(onEdt { console.fullText() }, copied)
         assertTrue("line250" in copied, "the folded middle must be in the copy")
         assertFalse("已折叠" in copied, "a hint is not output")
@@ -359,9 +359,9 @@ class ConsoleViewTest {
         console.onJumpRequested = { asked = it }
         onEdt { console.appendOutput("failed at demo.kts:12\n") }
 
-        onEdt { console.refreshMenuAt(onEdt { console.text() }.indexOf("demo.kts")) }
-        assertTrue(onEdt { console.menuItemEnabled("转到 file:line") })
-        assertTrue(onEdt { console.clickMenuItem("转到 file:line") })
+        onEdt { console.menu().refreshAt(onEdt { console.text() }.indexOf("demo.kts")) }
+        assertTrue(onEdt { console.menu().enabled("转到 file:line") })
+        assertTrue(onEdt { console.menu().click("转到 file:line") })
 
         assertEquals(JumpTarget("demo.kts", 12, null), asked)
     }
@@ -371,9 +371,9 @@ class ConsoleViewTest {
         val console = ConsoleView()
         onEdt { console.appendOutput("all good\n") }
 
-        onEdt { console.refreshMenuAt(2) }
+        onEdt { console.menu().refreshAt(2) }
 
-        assertFalse(onEdt { console.menuItemEnabled("转到 file:line") })
+        assertFalse(onEdt { console.menu().enabled("转到 file:line") })
     }
 
     /**
@@ -386,7 +386,7 @@ class ConsoleViewTest {
         onEdt { console.appendOutput("a\n\n\n\nb\n\n\nc\n") }
         settle(console)
 
-        onEdt { console.clickMenuItem("压缩连续空行") }
+        onEdt { console.menu().click("压缩连续空行") }
 
         assertEquals("a\n\nb\n\nc\n", onEdt { console.text() })
         assertEquals("a\n\nb\n\nc\n", onEdt { console.fullText() }, "the dropped lines are gone, not folded")
@@ -398,7 +398,7 @@ class ConsoleViewTest {
         var asked = 0
         console.onSaveRequested = { asked++ }
 
-        assertTrue(onEdt { console.clickMenuItem("另存为…") })
+        assertTrue(onEdt { console.menu().click("另存为…") })
 
         assertEquals(1, asked)
     }
@@ -498,7 +498,7 @@ class ConsoleViewTest {
 
         onEdt { console.setFoldingForTest(true) }
         assertEquals(51, onEdt { console.text() }.count { it == '\n' })
-        assertTrue(onEdt { console.foldSwitchLabel() }.contains("折叠"), onEdt { console.foldSwitchLabel() })
+        assertTrue(onEdt { console.menu().foldSwitchLabel() }.contains("折叠"), onEdt { console.menu().foldSwitchLabel() })
     }
 
     @Test
