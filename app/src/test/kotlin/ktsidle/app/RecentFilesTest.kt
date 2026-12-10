@@ -29,12 +29,12 @@ class RecentFilesTest {
     fun `the list is capped and drops the oldest`() {
         val recent = RecentFiles(settings)
 
-        (1..12).forEach { recent.remember(file("s$it.kts")) }
+        (1..25).forEach { recent.remember(file("s$it.kts")) }
 
         val list = recent.list()
-        assertEquals(10, list.size)
-        assertEquals("s12.kts", list.first().name)
-        assertEquals("s3.kts", list.last().name)
+        assertEquals(21, list.size, "IDLE keeps 21: the length of its ulchars table, not a round number")
+        assertEquals("s25.kts", list.first().name)
+        assertEquals("s5.kts", list.last().name)
     }
 
     @Test

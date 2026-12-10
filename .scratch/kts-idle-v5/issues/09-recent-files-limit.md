@@ -2,7 +2,7 @@
 
 **What to build:** 把 `RecentFiles` 的上限从 10 改成 21，与 IDLE 的字符表长度一致。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-10，`RecentFilesTest` 绿）
 **决策（2026-12-10，用户确认，按推荐）：** Q1 选 **(a) 21**。IDLE 的 21 不是挑出来的数，是 `ulchars`（`1-9` + `0` + `A-K`）的长度；老存储里最多 10 条，新条目往上加，**不需要迁移**。
 
 ## 现象

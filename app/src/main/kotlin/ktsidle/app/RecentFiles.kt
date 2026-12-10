@@ -6,13 +6,17 @@ import java.io.File
 /**
  * The last files opened or saved, newest first, capped at [limit] (ticket 10).
  *
+ * The cap is 21 because that is what IDLE keeps: `editor.py` slices the list to
+ * `len("1234567890ABCDEFGHIJK")`, the characters it uses as menu accelerators. It is not a
+ * round number somebody liked (ticket v5-09).
+ *
  * Paths are compared through [PathIdentity] — normalised, case-insensitive on Windows —
  * but never resolved with `toRealPath`: a recent file may have been deleted, and resolving
  * it would throw exactly when the user needs to be told it is gone.
  */
 class RecentFiles(
     private val settings: Settings = PrefsSettings,
-    private val limit: Int = 10
+    private val limit: Int = DEFAULT_LIMIT
 ) {
 
     fun list(): List<File> = settings.get(KEY)
@@ -55,5 +59,8 @@ class RecentFiles(
     private companion object {
         const val KEY = "recent/files"
         const val SEPARATOR = "\n"
+
+        /** IDLE's `ulchars` length — `1-9`, `0`, `A-K` (ticket v5-09). */
+        const val DEFAULT_LIMIT = 21
     }
 }
