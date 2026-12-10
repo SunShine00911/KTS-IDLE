@@ -24,7 +24,20 @@
 2. 我们的折叠同样是从文档 `document.remove` 掉（`FoldedRegions.kt:114`），机制与 IDLE 一致。
 3. IDLE 只自动折 stdout；我们对 `Output` 与 `Error` 都折。
 
-结论（改）：按 IDLE 办——**折叠内容不参与查找，要查先展开**。原先「算进计数并自动展开」是我基于「0/0 等于撒谎」推出来的；但提示行本身就写着折了多少行，IDLE 也是这个行为，而那条要价是 full↔shown 双向映射，正是本单卡住的地方。阈值按显示行另开单（11）补。
+结论（改）：按 IDLE 办——**折叠内容不参与查找，要查先展开**。原先「算进计数并自动展开」是我基于「0/0 等于撒谎」推出来的；但提示行本身就写着折了多少行，IDLE 也是这个行为，而那条要价是 full↔shown 双向映射，正是本单卡住的地方。阈值单位（逻辑行 vs 显示行）不另开单：我们不换行，「显示行」这个前提不成立，见下。
+
+## 附：显示行的前提在我们这儿不成立
+
+IDLE 的阈值能按「显示行」算，前提是 Tk 的 `text.configure(wrap="char")`（`pyshell.py:902`）会把它按控件宽度重新折行。我们的控制台没有等价机制：
+
+```kotlin
+private val textPane = JTextPane().apply { isEditable = false; font = Font(Font.MONOSPACED, Font.PLAIN, ...) }
+private val scrollPane = JScrollPane(textPane)   // ConsoleView.kt:55-64，无换行设置、无横向滚动条策略
+```
+
+实测（JDK 21 headless，12pt Monospaced，300 px 宽的 `JScrollPane`，`"0".repeat(500)`）：`getScrollableTracksViewportWidth() == false`，末字符在 `x=3496`、与首字符同一 `y`——**一行就是一行，横向出滚动条，不折行**。所以「当前宽度下的显示行数」在我们这里没有定义，照抄 IDLE 的计数单位会得到一个永远等于逻辑行数的量。
+
+结论：`ConsoleBuffer` 继续按逻辑行计数。可观察差异只剩一种：一条超长单行（`1500!` 这种）IDLE 会折，我们不会——它在我们这里只是一行加个横向滚动条，不占纵向空间，也就没有 IDLE 要解决的那个「Shell 被撑得没法用」的问题。
 
 ## 现象
 
