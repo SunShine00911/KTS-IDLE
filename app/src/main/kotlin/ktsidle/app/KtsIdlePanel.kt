@@ -490,6 +490,21 @@ class KtsIdlePanel(
     fun closeCurrentTab(): Boolean = closeTab(currentTab())
 
     /**
+     * Everything the window asks before it goes away (ticket v4-02).
+     *
+     * The run comes first, deliberately: a dirty tab can still be cancelled one by one, but
+     * a killed script cannot be brought back, and asking about saves first would let the
+     * user make half a dozen decisions before being told the real news.
+     *
+     * The kill itself is not re-implemented here. Closing the window ends the JVM and the
+     * shutdown hook closes the session (ADR-0023) — one way to stop a process, not two.
+     */
+    fun confirmQuit(): Boolean {
+        if (controller.isBusy && !quitRunningPrompt(awaitingInput)) return false
+        return confirmCloseAll()
+    }
+
+    /**
      * Asks about every dirty tab before the window closes, last tab first: a user who
      * cancels halfway should not discover that the earlier tabs were already closed.
      */
@@ -1137,6 +1152,30 @@ class KtsIdlePanel(
         ) == 0
     }
 
+    /**
+     * The window is about to close while a run is still in flight (ticket v4-02). [waiting]
+     * means the script is blocked on `readLine()` rather than merely running: same outcome,
+     * different sentence, because a user who is being asked to answer would rather know that
+     * stopping means the answer never arrives.
+     */
+    internal var quitRunningPrompt: (Boolean) -> Boolean = { waiting ->
+        val message = if (waiting) {
+            "脚本正在等输入。退出会终止它：脚本里的变量，以及还没送进去的那行输入，都会丢弃。"
+        } else {
+            "脚本还在运行。退出会终止它，脚本里的变量会丢弃——和「停止」的结果一样。"
+        }
+        JOptionPane.showOptionDialog(
+            this,
+            message,
+            "脚本还在运行",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+            null,
+            arrayOf("退出并终止", "取消"),
+            "取消"
+        ) == 0
+    }
+
     /** Failure and notice dialogs, so a headless test never opens a window. */
     internal var reportError: (String) -> Unit = { message ->
         JOptionPane.showMessageDialog(this, message, "KTS IDLE", JOptionPane.ERROR_MESSAGE)
@@ -1219,7 +1258,7 @@ class KtsIdlePanel(
      * [showState] because the session state stays `Busy` throughout — nothing about the
      * process changed, only what it is waiting for.
      */
-    private fun waitingForInput(waiting: Boolean) {
+    internal fun waitingForInput(waiting: Boolean) {
         awaitingInput = waiting
         replInput.setWaiting(waiting)
         if (waiting) {

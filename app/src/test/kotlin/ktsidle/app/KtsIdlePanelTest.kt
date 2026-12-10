@@ -1157,6 +1157,74 @@ class KtsIdlePanelTest {
         assertTrue(scratch.exists(), "deleting the source mid-compile would fail the run")
     }
 
+    /**
+     * Ticket v4-02: closing the window while a script ran used to kill it without a word.
+     * `confirmCloseAll` only looked at dirty tabs, and the shutdown hook closes the session
+     * unconditionally.
+     */
+    @Test
+    fun `quitting while a script runs asks first and a cancel keeps the window`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        panel.scratchProvider = { source -> File(dir, "quitting.kts").apply { writeText(source) } }
+        panel.setScriptText("val busy = 1")
+        panel.runCurrentScript()
+        assertTrue(panel.isBusy, "the run is queued, so the panel is busy")
+        var asked = 0
+        panel.quitRunningPrompt = { asked++; false }
+
+        assertFalse(panel.confirmQuit(), "cancel keeps the window open")
+
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun `confirming the quit falls through to the dirty tabs`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        panel.scratchProvider = { source -> File(dir, "quitting.kts").apply { writeText(source) } }
+        panel.setScriptText("val busy = 1")
+        panel.runCurrentScript()
+        var askedRun = 0
+        var askedTab = 0
+        panel.quitRunningPrompt = { askedRun++; true }
+        panel.confirmClosePrompt = { askedTab++; CloseChoice.DISCARD }
+
+        assertTrue(panel.confirmQuit())
+
+        assertEquals(1, askedRun, "the run is asked about first")
+        assertEquals(1, askedTab, "and the unsaved document is still asked about")
+    }
+
+    @Test
+    fun `quitting with nothing running does not ask about a run`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val idle = 1")
+        var askedRun = 0
+        panel.quitRunningPrompt = { askedRun++; true }
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+
+        assertTrue(panel.confirmQuit())
+
+        assertEquals(0, askedRun, "an idle window must not gain a new dialog")
+    }
+
+    @Test
+    fun `a script waiting for input is described as waiting`() {
+        val queued = ArrayDeque<Runnable>()
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        panel.scratchProvider = { source -> File(dir, "waiting.kts").apply { writeText(source) } }
+        panel.setScriptText("val busy = 1")
+        panel.runCurrentScript()
+        onEdt { panel.waitingForInput(true) }
+        var waiting: Boolean? = null
+        panel.quitRunningPrompt = { waiting = it; false }
+
+        panel.confirmQuit()
+
+        assertEquals(true, waiting, "the dialog has to say the script is waiting, not just running")
+    }
+
     @Test
     fun `each tab keeps its own undo history`() {
         val panel = KtsIdlePanel(session(), direct)

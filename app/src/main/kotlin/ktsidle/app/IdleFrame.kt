@@ -33,8 +33,9 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
 
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
-                // Any cancel keeps the window open and the tabs untouched (ADR-0025).
-                if (panel.confirmCloseAll()) dispose()
+                // A run in flight, then any unsaved tab; any cancel keeps the window open
+                // and everything in it untouched (ADR-0025, ticket v4-02).
+                if (panel.confirmQuit()) dispose()
             }
         })
 
