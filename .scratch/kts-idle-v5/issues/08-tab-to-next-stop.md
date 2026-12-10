@@ -2,7 +2,7 @@
 
 **What to build:** 光标左侧已有非空白时，`Tab` 补齐到下一个缩进档位（补 `n - 列 % n` 个空格），而不是一律插满一个单位。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-10，`TabStopsTest` + `ScriptEditorTest` 绿）
 **决策（2026-12-10，用户确认，按推荐）：** Q1 选 **(a) 只改行内分支**（`TabStops.padTo`）。行首两分支结果本来就一样（2 空格 + Tab = 6 空格），不必绕道 `reindent_to`；真正的差别只在缩进含真实 tab 的外来文件，而那类文件整体已由台账第 58 行判 `不做`（Kotlin 风格禁 tab）。
 
 ## 现象

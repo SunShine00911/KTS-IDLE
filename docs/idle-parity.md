@@ -144,7 +144,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | `python-context-help` | Shift+F1 查光标下的词 | Shift+F1 查阅当前词 | 对齐（A3） |
 | `smart-backspace` | BackSpace 按缩进档退 | 齐（ADR-0040） | 对齐 |
 | `smart-indent`（行首空白处） | Tab 在缩进里加一级：`editor.py:1400-1409`，左侧只有空白时 `reindent_to(effective + indentwidth)` | 齐（`ScriptEditor.kt:826-831`）：行首空白时追加一个 `IndentStyle.unit`，2 空格 + Tab = 6 空格，与 IDLE 同 | 对齐 |
-| `smart-indent`（行内，左侧已有非空白） | Tab 补齐到**下一个 tab stop**：`editor.py:1410-1423` 的 `effective = len(prefix.expandtabs(tabwidth))`、`pad = ' ' * (n - effective % n)` | 不看当前列，固定插一个缩进单位（`ScriptEditor.kt:831`：`replaceSelection(indentStyle.unit)`）。列 9 按 Tab，IDLE 到列 12（补 3 空格），我们到列 13（插 4 空格） | 补（v5-08）：`TabStops` 这个类确实存在，但它只服务 `CaretMotion`（Home/End 的列换算）与 `IndentationPolicy`，Tab 键根本没走它——台账原先引它当证据，是引用了一个存在但没被这条路用的东西 |
+| `smart-indent`（行内，左侧已有非空白） | Tab 补齐到**下一个 tab stop**：`editor.py:1410-1423` 的 `effective = len(prefix.expandtabs(tabwidth))`、`pad = ' ' * (n - effective % n)` | `TabStops.padTo(prefix, width)`，`prefix` 是行首到光标那一段（含代码，所以按当前列算）。列 9 按 Tab 补 3 空格到列 12，与 IDLE 同 | 对齐（v5-08 绿，2026-12-10）：`TabStopsTest` 三例（停在档位上仍补满一个单位、前缀含真实 `\t` 按展开列算、跟随 2/4/8 宽度）+ `ScriptEditorTest` 三例（行内补 3、行首仍加一级、选区仍整块缩进）。备注：`TabStops` 原先只服务 `CaretMotion` 与 `IndentationPolicy`，Tab 键没走它——台账曾引它当证据，是引用了一个存在但没被这条路用的东西 |
 | `newline-and-indent` | Return 换行 + 缩进 | 齐 | 对齐 |
 | `del-word-left` / `del-word-right` | Ctrl+BackSpace / Ctrl+Delete 删词 | 系统默认键位 | 对齐 |
 | `beginning-of-line` / `end-of-line` / `end-of-file` | Home / End / Ctrl+D | Swing 默认键位 | 对齐 |

@@ -59,4 +59,31 @@ class TabStopsTest {
         assertEquals(CaretMotion.BackspacePlan(0, 8), CaretMotion.backspacePlan("        x", 8, 8))
         assertEquals(CaretMotion.BackspacePlan(8, 16), CaretMotion.backspacePlan("                x", 16, 8))
     }
+
+    // ---- the Tab key pads to the next stop (ticket v5-08) -------------------
+
+    /**
+     * IDLE's `smart_indent_event` does two different things depending on what is to the left:
+     * one full level after whitespace, `n - column % n` spaces after text. Only the second one
+     * was missing here: a fixed unit drifts a column further off at every press.
+     */
+    @Test
+    fun `padding fills to the next stop, and a full unit when already on one`() {
+        assertEquals(4, TabStops.padTo("", 4).length, "column 0 is a stop")
+        assertEquals(4, TabStops.padTo("    ", 4).length, "on a stop: one full unit, like IDLE's n - 0 % n")
+        assertEquals(3, TabStops.padTo("val a = 1", 4).length, "column 9 pads by 3, to column 12")
+        assertEquals(4, TabStops.padTo("  ab", 4).length, "column 4 is a stop")
+    }
+
+    @Test
+    fun `padding counts a real tab by the column it advances to`() {
+        assertEquals(4, TabStops.padTo(" \t", 4).length, "the tab lands on column 4, a stop")
+        assertEquals(2, TabStops.padTo(" \tab", 4).length, "column 6 pads by 2, to column 8")
+    }
+
+    @Test
+    fun `padding follows the width the caller chose`() {
+        assertEquals(7, TabStops.padTo("val a = 1", 8).length, "column 9 pads to column 16 at width 8")
+        assertEquals(1, TabStops.padTo("val a = 1", 2).length, "column 9 pads to column 10 at width 2")
+    }
 }

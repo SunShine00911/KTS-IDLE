@@ -21,4 +21,19 @@ internal object TabStops {
         }
         return column
     }
+
+    /**
+     * The spaces that carry the caret from just after [prefix] to the next stop (ticket v5-08).
+     *
+     * This is IDLE's `n - column % n` (`editor.py:1418`). Sitting exactly on a stop pads a
+     * whole unit rather than nothing — that is what the expression gives, and it keeps Tab
+     * predictable at every column instead of being a special case every `n` columns.
+     *
+     * [prefix] is the line from its start to the caret, not just whitespace: inside a line the
+     * stop is measured from the column the code has reached.
+     */
+    fun padTo(prefix: String, stop: Int = IndentStyle.DEFAULT): String {
+        val column = width(prefix, stop)
+        return " ".repeat(stop - column % stop)
+    }
 }

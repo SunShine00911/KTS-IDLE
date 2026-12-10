@@ -684,4 +684,46 @@ class ScriptEditorTest {
         assertEquals(4, editor.caretOffset(), "a bare Esc must not move the caret")
         assertEquals("val a = 1", editor.text(), "and must not touch the text")
     }
+
+    // ---- ticket v5-08: Tab inside the line pads to the next stop -----------
+
+    @Test
+    fun `tab inside the line pads to the next stop instead of a full unit`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1")
+
+        onEdt {
+            editor.placeCaret(9)
+            editor.pressKeyCode(KeyEvent.VK_TAB)
+        }
+
+        assertEquals("val a = 1   ", editor.text(), "column 9 pads by 3 — a unit would land on 13")
+        assertEquals(12, editor.caretOffset())
+    }
+
+    @Test
+    fun `tab at the line start still adds one indent level`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1")
+
+        onEdt {
+            editor.placeCaret(0)
+            editor.pressKeyCode(KeyEvent.VK_TAB)
+        }
+
+        assertEquals("    val a = 1", editor.text(), "the leading-whitespace branch is unchanged")
+    }
+
+    @Test
+    fun `tab with a selection still indents the whole region`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1\nval b = 2")
+
+        onEdt {
+            editor.pressKeyCode(KeyEvent.VK_A, control = true)
+            editor.pressKeyCode(KeyEvent.VK_TAB)
+        }
+
+        assertEquals("    val a = 1\n    val b = 2", editor.text(), "a selection indents every line it touches")
+    }
 }

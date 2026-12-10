@@ -826,9 +826,17 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "ktsidle.indent")
         textPane.actionMap.put("ktsidle.indent", object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) {
-                // A selection indents every line it touches; a bare caret inserts spaces.
-                if (textPane.selectionStart != textPane.selectionEnd) indentSelection()
-                else textPane.replaceSelection(indentStyle.unit)
+                // A selection indents every line it touches; a bare caret is either inside the
+                // line's text or in its leading whitespace, and IDLE treats those differently
+                // (ticket v5-08): inside the text Tab fills to the next tab stop, after nothing
+                // but whitespace it adds one level, because there it is setting the indent.
+                if (textPane.selectionStart != textPane.selectionEnd) {
+                    indentSelection()
+                } else {
+                    val prefix = linePrefixBeforeCaret()
+                    val insertion = if (prefix.isBlank()) indentStyle.unit else TabStops.padTo(prefix, indentStyle.width)
+                    textPane.replaceSelection(insertion)
+                }
             }
         })
 
@@ -887,6 +895,21 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
                 textPane.select(caret, caret)
             }
         })
+    }
+
+    /**
+     * The text between the start of the caret's line and the caret — what a Tab stop is
+     * measured from (ticket v5-08).
+     *
+     * Read from the document text rather than from a row view: `Utilities.getRowStart` needs
+     * the component laid out, and Tab has to work in a pane no test ever realised.
+     */
+    private fun linePrefixBeforeCaret(): String {
+        val caret = textPane.caretPosition
+        val text = textPane.text
+        val searchFrom = caret - 1
+        val newline = if (searchFrom < 0) -1 else text.lastIndexOf('\n', searchFrom)
+        return text.substring(newline + 1, caret)
     }
 
     /**
