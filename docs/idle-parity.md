@@ -148,7 +148,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | `newline-and-indent` | Return 换行 + 缩进 | 齐 | 对齐 |
 | `del-word-left` / `del-word-right` | Ctrl+BackSpace / Ctrl+Delete 删词 | 系统默认键位 | 对齐 |
 | `beginning-of-line` / `end-of-line` / `end-of-file` | Home / End / Ctrl+D | Swing 默认键位 | 对齐 |
-| `remove-selection` | `config-keys.def:34`：`remove-selection=<Key-Escape>`，Esc 取消选区 | 无：`JTextPane` 的默认输入表里没有 Esc（JDK 21.0.13.1 实测，遍历 `WHEN_FOCUSED` 整条父链得 **0 条**），编辑器 `bindKeys` 也没绑。`FindBar`、`FindInFilesWindow`、`ReplInput` 里的 Esc 只作用于各自控件，焦点在编辑器时按 Esc 什么都不发生 | 补（v5-07）：要取消选区只能点别处或用方向键（后者会移动光标） |
+| `remove-selection` | `config-keys.def:34`：`remove-selection=<Key-Escape>`，Esc 取消选区 | `ScriptEditor.bindKeys` 的 `ktsidle.clearSelection`：Esc 把选区塌到光标处，光标不动（`JTextPane` 默认表里确实没有 Esc——JDK 21.0.13.1 实测 0 条，所以这条必须自己绑） | 对齐（v5-07 绿，2026-12-10）：`ScriptEditorTest` 两例——有选区时清掉且光标停在移动端；无选区时不动光标、不改文本 |
 | `center-insert`（Ctrl+L） | 把当前行滚到可视区中央 | 无 | 延后（按需）：一行 `scrollRectToVisible`，不值得排期 |
 | `plain-newline-and-indent`（Ctrl+J） | 换行 + 当前缩进，不做智能重算 | Shift+Enter 换行不缩进 | 不做：语义已被 Shift+Enter 覆盖 |
 | `toggle-auto-coloring`（Ctrl+/） | 关掉语法着色 | Ctrl+/ 是注释 | 不做：着色是自写词法器一次遍历，关掉没有收益；这个键让给注释更值 |

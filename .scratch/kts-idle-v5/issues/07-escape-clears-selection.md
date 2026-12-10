@@ -2,7 +2,7 @@
 
 **What to build:** 编辑器有选区时按 `Esc`，取消选区，光标留在原处。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-10，`ScriptEditorTest` 绿）
 **决策（2026-12-10，用户确认，按推荐）：** Q1 选 **(a) 只取消选区**，不做通用「取消当前动作」。「谁先拿到 Esc」是键位分层的规则（全局 / 面板），该跟设置对话框（已记 `延后`）一起做，不在这单里临时发明。
 
 ## 现象
@@ -47,7 +47,8 @@ IDLE：`config-keys.def:34`（另在 `:94`、`:154`、`:214`、`:254` 的其它�
 - `ScriptEditorTest`：
   - 选中第 2–4 行 → 按 `Esc` → `selectionStart == selectionEnd`，且等于按键前的 `caretPosition`。
   - 没有选区时按 `Esc` → 无副作用（光标不动、不报错、文档不脏）。
-  - 只读文档上按 `Esc` → 照样能清选区（清选区不是编辑，不该被只读拦住）。
+
+  落地时删掉了原计划的第三条「只读文档上按 Esc 照样能清选区」：编辑器没有只读态（`ScriptEditor.kt:74` 的 `isEditable = false` 是块头上那条 `contextStrip`），这条断言没有可测的对象。选中区是用 `Shift+Home` 造的，不是 `Shift+End`——无窗口的 EDT 上 `EndLineAction` 算不出行尾，`moveCaretPosition` 收 `-1`。
 - `MenuBarTest` 不涉及（不是菜单项）。
 - `--acceptance`：不开。
 

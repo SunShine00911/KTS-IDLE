@@ -875,6 +875,18 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
                 expandWord()
             }
         })
+
+        // IDLE's remove-selection is Esc (config-keys.def:34). Swing binds nothing to the key,
+        // so before this the only way to drop a selection was to click somewhere else
+        // (ticket v5-07). Collapsing onto the caret — not the selection anchor — is what Tk
+        // does when the `sel` tag goes away: the insert mark has not moved.
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.clearSelection")
+        textPane.actionMap.put("ktsidle.clearSelection", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) {
+                val caret = textPane.caretPosition
+                textPane.select(caret, caret)
+            }
+        })
     }
 
     /**

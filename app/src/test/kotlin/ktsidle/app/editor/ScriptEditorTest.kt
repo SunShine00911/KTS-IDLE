@@ -646,4 +646,42 @@ class ScriptEditorTest {
         assertEquals("", onEdtGet { editor.codeContextText() })
         assertEquals(false, onEdtGet { editor.codeContextVisible() })
     }
+
+    // ---- ticket v5-07: Esc removes the selection ---------------------------
+
+    /**
+     * IDLE's `remove-selection` (`config-keys.def:34`) just drops the `sel` tag; the insert
+     * mark stays where it was. Swing has no Esc binding at all, so before this ticket the key
+     * fell through to nothing and a selection could only be cleared by clicking elsewhere.
+     */
+    @Test
+    fun `escape clears the selection and leaves the caret where it was`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1\nval b = 2")
+
+        onEdt {
+            editor.placeCaret(9)
+            editor.pressKeyCode(KeyEvent.VK_HOME, shift = true)
+        }
+        assertEquals("val a = 1", editor.selectedText(), "the fixture needs a selection to clear")
+
+        onEdt { editor.pressKeyCode(KeyEvent.VK_ESCAPE) }
+
+        assertEquals("", editor.selectedText(), "Esc has to actually drop the selection")
+        assertEquals(0, editor.caretOffset(), "the caret stays at the moving end, it does not jump to the anchor")
+    }
+
+    @Test
+    fun `escape without a selection changes nothing`() {
+        val editor = ScriptEditor()
+        editor.setText("val a = 1")
+
+        onEdt {
+            editor.placeCaret(4)
+            editor.pressKeyCode(KeyEvent.VK_ESCAPE)
+        }
+
+        assertEquals(4, editor.caretOffset(), "a bare Esc must not move the caret")
+        assertEquals("val a = 1", editor.text(), "and must not touch the text")
+    }
 }
