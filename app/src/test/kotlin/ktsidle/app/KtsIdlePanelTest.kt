@@ -1765,15 +1765,74 @@ class KtsIdlePanelTest {
         panel.loadScript(first)
         panel.loadScript(second)
 
-        assertEquals(listOf("second.kts", "first.kts"), panel.recentItems().map { it.text })
+        // The label is "1 <absolute path>": the number is a position, the path is the identity
+        // (ticket v5-10). Asserting on the path keeps this test about ordering, not formatting.
+        assertEquals(
+            listOf(second.absolutePath, first.absolutePath),
+            panel.recentItems().map { it.text.substringAfter(' ') }
+        )
+        assertEquals(listOf("1", "2"), panel.recentItems().map { it.text.substringBefore(' ') })
 
         assertTrue(first.delete())
         var notice: String? = null
         panel.reportNotice = { notice = it }
-        panel.recentItems().first { it.text == "first.kts" }.doClick()
+        panel.recentItems().first { it.text.endsWith("first.kts") }.doClick()
 
         assertTrue(notice != null && "不存在" in notice, "clicking a missing file must say so: $notice")
-        assertEquals(listOf("second.kts"), panel.recentItems().map { it.text })
+        assertEquals(
+            listOf(second.absolutePath),
+            panel.recentItems().map { it.text.substringAfter(' ') }
+        )
+    }
+
+    // ---- ticket v5-10: the menu names the path, not just the file ------------
+
+    /**
+     * Two scripts called `main.kts` in different directories used to be two identical menu
+     * rows, distinguishable only by hovering for the tooltip. IDLE prints the absolute path;
+     * that is the one piece of information a "recent files" list exists to carry.
+     */
+    @Test
+    fun `two files with the same name are told apart by their directory`() {
+        val settings = MemorySettings()
+        val left = File(dir, "left/main.kts").apply { parentFile.mkdirs(); writeText("1") }
+        val right = File(dir, "right/main.kts").apply { parentFile.mkdirs(); writeText("2") }
+        val panel = panelWithStore(settings)
+
+        panel.loadScript(left)
+        panel.loadScript(right)
+
+        val texts = panel.recentItems().map { it.text }
+        assertEquals(2, texts.size)
+        assertEquals(texts.toSet().size, texts.size, "two rows must not read the same: $texts")
+        assertTrue(texts[0].contains(left.absolutePath) || texts[0].contains(right.absolutePath))
+        assertTrue(texts[1].contains(left.absolutePath) || texts[1].contains(right.absolutePath))
+    }
+
+    /**
+     * Twenty-one entries need twenty-one distinct leading numbers, which is exactly why IDLE's
+     * table is `1234567890ABCDEFGHIJK` and not a decimal counter (tickets v5-09, v5-10).
+     */
+    @Test
+    fun `the position numbers run 1 to 9 then 0 then A to K`() {
+        val settings = MemorySettings()
+        val panel = panelWithStore(settings)
+        val files = (1..11).map { File(dir, "n$it.kts").apply { writeText("$it") } }
+
+        files.forEach { panel.loadScript(it) }
+
+        // Newest first, so the last file opened carries number 1.
+        assertEquals(
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "A"),
+            panel.recentItems().map { it.text.substringBefore(' ') }
+        )
+    }
+
+    @Test
+    fun `an empty recent list says so without a number`() {
+        val panel = panelWithStore(MemorySettings())
+
+        assertEquals(listOf("（暂无）"), panel.recentItems().map { it.text })
     }
 
     @Test
@@ -2061,7 +2120,7 @@ class KtsIdlePanelTest {
         val reopened = panelWithStore(settings)
 
         assertTrue(
-            reopened.recentItems().none { it.text == "first.kts" },
+            reopened.recentItems().none { it.text.endsWith("first.kts") },
             "a deleted script must not keep a place: ${reopened.recentItems().map { it.text }}"
         )
     }

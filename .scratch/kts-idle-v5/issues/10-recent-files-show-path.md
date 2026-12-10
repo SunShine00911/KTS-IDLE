@@ -2,7 +2,7 @@
 
 **What to build:** 菜单项改成「序号 + 完整路径」，与 IDLE 一样。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-10，`KtsIdlePanelTest` 绿）
 **决策（2026-12-10，用户确认，按推荐）：** Q1 选 **(a) 照 IDLE：`1 C:\work\a\main.kts`**，完整路径 + 序号前缀，菜单变宽是这个功能的代价。序号**只做前缀、不绑 mnemonic**——Swing 的 `setMnemonic` 触发方式与 Tk 的 `underline` 不同，绑了按不出来比没绑更糟；真要绑先在 Windows LAF 下实测，记为待验证、不阻塞本单。
 
 ## 现象

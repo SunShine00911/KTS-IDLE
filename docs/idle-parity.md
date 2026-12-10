@@ -22,7 +22,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Open… | `iomenu.open` | 打开… Ctrl+O | 对齐 |
 | Recent Files 级联（顺序、去重、剔除已删路径） | `editor.py:947-991`：`rf_list` 最新在前，同一路径先 `remove` 再 `insert(0)`；`:963-966` 用 `'\0' in path or not os.path.exists(path[0:-1])` 过滤掉死路径 | 最近打开（`RecentFiles` + `refreshRecentMenu`）：`remember` 去重移到队首，`prune()` 剔除已删文件 | 对齐（IDLE 在写列表时过滤，我们在建菜单时过滤——用户看到的一样。**原判词说「我们额外剔除已删除路径」是错的**：IDLE 也剔，这不是我们多做的） |
 | Recent Files 的条目上限 | `editor.py:967-968`：`ulchars = "1234567890ABCDEFGHIJK"`（21 个字符），`rf_list = rf_list[0:len(ulchars)]`——上限 21 是硬编码的，没有配置键 | `RecentFiles.DEFAULT_LIMIT = 21`（`RecentFiles.kt`），无配置键 | 对齐（v5-09 绿，2026-12-10）：`RecentFilesTest` ——25 个文件只留 21、最新在前；老存储 ≤10 条自然往上长，无迁移。台账原写「10 条」是**把我们自己的数字写成了 IDLE 的** |
-| Recent Files 菜单项的写法 | `editor.py:989`：`label=ulchars[i] + " " + file_name`，`file_name` 是绝对路径，`underline=0` 把序号同时做成键盘助记符 | `JMenuItem(action(file.name))`（`KtsIdlePanel.kt:889`）：只显示**纯文件名**，完整路径塞进 `toolTipText` | 补（v5-10）：两个不同目录的同名脚本在菜单里长得一模一样，要区分必须逐个悬停；IDLE 直接把路径印在菜单上 |
+| Recent Files 菜单项的写法 | `editor.py:989`：`label=ulchars[i] + " " + file_name`，`file_name` 是绝对路径，`underline=0` 把序号同时做成键盘助记符 | `KtsIdlePanel.recentPosition()` + `${position} ${file.absolutePath}`：序号 + 完整路径，`toolTipText` 保留。序号字符表同 IDLE 的 `ulchars`（`1-9 0 A-K`） | 对齐（v5-10 绿，2026-12-10）：`KtsIdlePanelTest` 三例——同名不同目录两项文本不同、序号序列 `1..9 0 A`、空列表显示「（暂无）」不带序号。**形态差异**：不绑 mnemonic——Swing 的 `setMnemonic` 触发方式与 Tk 的 `underline` 不同，绑了按不出来比没绑更糟（待验证，见工单） |
 | Open Module… | `editor.open_module_event` | 无 | 不做：Python 的 `sys.path`+模块名寻址；`.kts` 没有模块名可开 |
 | Module Browser | `browser.py` | 无 | 不做：需要类/包内省与 import 图，Kotlin 脚本没有等价模型 |
 | Path Browser | `pathbrowser.py` | 无 | 不做：同上，它是 `sys.path` 的树视图 |

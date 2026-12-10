@@ -885,12 +885,17 @@ class KtsIdlePanel(
             recentMenu.add(JMenuItem("（暂无）").apply { isEnabled = false })
             return
         }
-        files.forEach { file ->
-            recentMenu.add(JMenuItem(action(file.name, null) { openRecent(file) }).apply {
+        files.forEachIndexed { index, file ->
+            // "1 C:\work\a\main.kts": the position, then the path. Two scripts called main.kts
+            // in different folders are otherwise two identical rows (ticket v5-10).
+            recentMenu.add(JMenuItem(action("${recentPosition(index)} ${file.absolutePath}", null) { openRecent(file) }).apply {
                 toolTipText = file.absolutePath
             })
         }
     }
+
+    /** IDLE's `ulchars` position for entry [index]: `1`-`9`, then `0`, then `A`-`K`. */
+    private fun recentPosition(index: Int): Char = RECENT_POSITIONS[index.coerceIn(0, RECENT_POSITIONS.lastIndex)]
 
     private fun openRecent(file: File) {
         if (!file.isFile) {
@@ -2065,6 +2070,13 @@ class KtsIdlePanel(
 
         /** What the session label says before anything has run and after the session is gone. */
         const val SESSION_NONE = "会话：—"
+
+        /**
+         * The characters IDLE puts in front of its recent entries (`editor.py`'s `ulchars`).
+         * Not a decimal counter: the 10th entry is `0` and the 11th is `A`. Twenty-one of them,
+         * which is also where `RecentFiles.DEFAULT_LIMIT` comes from (tickets v5-09, v5-10).
+         */
+        const val RECENT_POSITIONS = "1234567890ABCDEFGHIJK"
 
         fun defaultRunExecutor(): Executor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "kts-run").apply { isDaemon = true }
