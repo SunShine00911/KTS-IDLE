@@ -1,74 +1,52 @@
-# 05: stdout 与 stderr 没有在写入端合并，残行顺序会翻
+# 05: stdout 与 stderr 没有在写入端合并 —— 但残行顺序不会翻（已证伪）
 
-**What to build:** 让「脚本先写什么，控制台就按什么顺序出现」在**残行**（无换行的 `print`）上也成立，而不是只在整行上成立。
+**Status:** `wontfix`（2026-12-10：前提被实测推翻，无行为缺口）
 
-**Status:** ready-for-agent（Q2 仍未答，但它只关乎文档，不阻塞本单）
+**原判定：** `补（v5-05，缺陷）`——理由是「两个独立的 `ChunkedStream` 各自缓冲，残行会滞留，于是 stderr 的整行越过 stdout 的残行」。这个理由是**读代码推出来的，没有实跑**。
 
-**决策（2026-12-10，用户确认，按推荐）：** Q1 选 **(a) `emit()` 之前先 `drainAll` 对方流的残行**。理由：行级顺序已经是对的，缺的只是「半个行」这一层；真正写入端合并要重写 `ChunkedStream` 的边界与着色逻辑，留给「什么时候需要跨流字符级保序」那个还没出现的问题。残留代价已知：对方残行若以半个 UTF-8 字符结尾，顺序会差一个字符。
+## 更正（实测）
 
-## 现象
-
-```kotlin
-print("loading")        // 无换行、不 flush
-System.err.println("failed")
-```
-
-控制台先出 `failed`，再出 `loading`。脚本的写入顺序被颠倒。
-
-## 证据
-
-`Output.kt:185-186`：
+`print("loading")` 不会把字节留在 `pending` 里。`RunOutput.out()` / `err()` 返回的 `PrintStream` 是 `autoFlush = true`：
 
 ```kotlin
-private val stdoutChunks = sink?.let { ChunkedStream(OutputChannel.Stdout, it) }
-private val stderrChunks = sink?.let { ChunkedStream(OutputChannel.Stderr, it) }
+fun out(): PrintStream = PrintStream(stream(OutputChannel.Stdout), true, UTF_8)
 ```
 
-两个 `ChunkedStream`，各有各的 `pending` 与 `lastFlush`（`Output.kt:53-58`）。`out()` / `err()` 返回两条互不相干的 `PrintStream`（`:191-192`）。
+而 `PrintStream` 在 `autoFlush` 时对**每次**写入都 flush 底层流：`implWrite(byte[] buf, int off, int len)` 最后是 `if (autoFlush) out.flush();`（JDK 21 `PrintStream.java:645`，无条件）。`print(String)` → `implWrite(String)` → `textOut.flushBuffer()` / `charOut.flushBuffer()`，而 `charOut` 的底层流就是 `PrintStream` 自己（`PrintStream.java:118`：`new OutputStreamWriter(this, charset)`），所以那一步会走回 `implWrite(byte[])` 并触发 flush。
 
-于是：
+结果：**每写一次，`ChunkedStream.flush()` 就被调一次**，`flush()` 把残行连同完整行一起发出去。残行不跨调用滞留，顺序无从翻转。
 
-- **整行**顺序是对的：`println` 触发 autoflush → `write()` → `drainLines()` 立刻发出。两条流各自即时，写入顺序即到达顺序。
-- **残行**顺序是错的：`print("loading")` 不触发 autoflush，字节停在 stdout 的 `pending`；紧随的 stderr 整行立刻发出；`loading` 要等 stdout 下次写入、`flush()` 或 `finish()` 才出现。
+实测序列（本机 JDK 21.0.13.1，autoFlush=true 时 `print` 也调底层 `flush`；autoFlush=false 时不调）与用例 `core/src/test/kotlin/ktsidle/core/RunOutputTest.kt`（5 条，全绿）都指向同一结论：
 
-`flush()` 只在读请求前被调（`KtsSession.kt:304` 的 stdin 回调）与 `finish()`；`finish()` 在整次运行结束时。所以「先 print 再报错」这种最常见的进度提示写法，顺序必翻。
+```
+out().print("loading")  →  sink 立刻收到 Stdout: "loading"
+err().println("failed") →  sink 随后收到 Stderr: "failed\n"
+```
 
-## 与 ADR 的关系（必须先说清）
+## 仍然成立的部分
 
-ADR-0046 §3 写的是：
+ADR-0046 §3 要求「合并发生在写入端」，实现是**两条独立缓冲**——结构上确实没照 §3 做。但 §3 的目的（块的真实产生顺序等于写入顺序）由 `autoFlush` 这一层外部保证达成了，用户看到的就是写入顺序。
 
-> 合并必须发生在**写入端**：子进程把两条 `PrintStream` 指向同一个 writer，于是块的真实产生顺序就是程序的写入顺序。接收端拿到两条独立的管道再按到达时间合并只能靠时间戳猜。
+因此不修：改结构不会改变任何可见行为，只会引入 `ChunkedStream` 边界重写的风险。
 
-现在的实现是「两条独立的流，各自缓冲、各自成块」——**正是 §3 明确否定的那个形态**，只是否定的是接收端版本，实现把它挪到了发送端内部，病根一样：块边界产生在缓冲之后，顺序就成了碰巧。
+## 残留风险（记录在案，不是待办）
 
-这一条不需要新 ADR（§3 已经定了方向），是**实现没照 ADR 做**。但它牵动两句已发布的话：
+这条保证**不在 `ChunkedStream` 内部**，它依赖两处外部事实：
 
-- `docs/releases/0.2.0-alpha.1.md:31`：「stdout 与 stderr 现在是**一个有序流**」。
-- README 已知问题 2 的删除（0.1 线那条「先来后到不一定保序」）。
+1. `RunOutput.out()/err()` 用 `autoFlush = true` 构造 `PrintStream`；
+2. 脚本不绕过 `PrintStream` 直接写 `ChunkedStream`。
 
-按 `AGENTS.md` 的纪律，这里显式说明：**这两句当前不成立**，且不是「措辞过宽」，是残行层面的真实反例。
+任一条被破坏，顺序就退回「残行滞留、后写的整行越过它」。`RunOutputTest` 是这条保证的守卫——它断言的是**当前可见行为**，谁改了 `autoFlush` 或绕开 `PrintStream`，它会红。
 
-## 修法（Q1）
+## 对已发布文档的结论
 
-- **(a) 发出前先排空对方（便宜，推荐先做）**：在 `emit()` 之前，把**另一个**流的 `pending` 残行 `drainAll()` 掉。对方 `pending` 里的字节一定更早写入，所以先发它就对。改动：两条流互相持有引用 + 一行调用。残留：若对方残行以半个 UTF-8 字符结尾，那半个字符仍留在后面，顺序差一个字符（可接受，且 `drainAll` 本来就不会切碎字符）。
-- **(b) 真正写入端合并（照 §3 字面）**：一个 `pending` 缓冲，每次 `write()` 记录该段字节的 channel，drain 时按 channel 切块。代价：`ChunkedStream` 的 `channel` 从构造参数变成每次写入的参数，`RunOutput.out()/err()` 变成同一个 sink 的两个视图。更彻底，但要重写这个类的边界，且着色逻辑（按块 tag 上色）要在切块处一并改。
+- `docs/releases/0.2.0-alpha.1.md:31`「stdout 与 stderr 现在是一个有序流」：**成立**，不必更正。
+- README 已知问题里 0.1 线那条「先来后到不一定保序」的删除：**成立**，不必加回。
 
-我倾向 **(a)**：一行级顺序已经对了，残行只是「半个行」的可见性问题，用最小改动把顺序补上；把 (b) 留给「什么时候需要跨流字符级保序」那个还没出现的问题。
+（原先写的「这两句当前不成立」是错的，此处更正。）
 
-## Q2（需要你定）：已发布的那句话怎么处理
+## 原判断（保留备查，已被推翻）
 
-`0.2.0-alpha.1.md` 是已发布版本的说明，改它就是改历史。
+> `print("loading")` 不触发 autoflush，字节停在 stdout 的 `pending`；紧随的 stderr 整行立刻发出；`loading` 要等 stdout 下次写入、`flush()` 或 `finish()` 才出现。
 
-- (a) 不动 alpha.1，在**下一个版本**的发行说明里写「更正」段，并把 README 已知问题加回一条（我倾向这个）。
-- (b) 直接改 alpha.1 那句话，并同步 README。
-
-## 测试
-
-- `RunOutputTest`（新建）：`out().print("loading")` → `err().println("failed")` → 断言 sink 收到的第一块以 `loading` 开头。
-- `ProcessSessionTest`：起真进程跑 `print("loading")` + `System.err.println("failed")`，断言块序（打 `@Tag("process")`，ADR-0035）。
-- 回归：单流场景（只有 stdout、只有 stderr）块数与内容不变。
-
-## 不做
-
-- 不改协议：帧格式、`stream` 标签、单帧上限都不动，只改子进程内部谁先成块。
-- 不碰接收端的合并逻辑（`RequestOutput`，`HostMain.kt:187`）——顺序不该在那里猜。
+错在「`print` 不触发 autoflush」这一步：autoflush 只是**命名**，`implWrite(byte[])` 的 flush 不区分是否带换行。

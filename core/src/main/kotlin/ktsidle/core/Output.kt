@@ -25,14 +25,18 @@ fun interface OutputSink {
 /**
  * Turns one stream's bytes into chunks (ADR-0046 §4).
  *
- * Two rules, both about what a person can watch happen:
+ * Three rules, all about what a person can watch happen:
  *
  * - **A line is a chunk.** Once a `\n` arrives, everything up to it is sent; `println` is the
  *   granularity a user understands.
- * - **A long line is sent anyway.** After [CHUNK_BYTES] or [FLUSH_MILLIS] the current buffer
- *   goes out without waiting for a newline, so a loop printing without line breaks does not
- *   turn the console into a slideshow — and a prompt printed before a blocking read is
- *   visible without the reader having to guess.
+ * - **A partial line leaves when flushed, or when it grows too old or too long.** Flushing is
+ *   the normal path (see below); [FLUSH_MILLIS] and [CHUNK_BYTES] are checked on the next
+ *   write, so a stream nobody writes to again publishes its tail at [finish], not on a timer.
+ * - **In practice the wait never happens.** The process-wide `PrintStream` is built with
+ *   `autoFlush = true`, and `PrintStream` flushes the underlying stream after *every* write
+ *   (JDK 21, `PrintStream.implWrite(byte[])` — unconditionally, newline or not). A prompt
+ *   printed before a blocking read is therefore on screen before the script blocks, and no
+ *   stream can sit on a partial line while the other one overtakes it.
  *
  * A UTF-8 sequence is never split: cutting mid-character would send a replacement box that
  * no later chunk can repair.
@@ -178,12 +182,15 @@ internal class ChunkedStream(
  * The two modes are exclusive on purpose: a run that streams reports empty text, so there is
  * never a moment where the console could print the same bytes twice.
  */
-internal class RunOutput(private val sink: OutputSink?) {
+internal class RunOutput(
+    private val sink: OutputSink?,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 }
+) {
 
     private val stdoutText = if (sink == null) ByteArrayOutputStream() else null
     private val stderrText = if (sink == null) ByteArrayOutputStream() else null
-    private val stdoutChunks = sink?.let { ChunkedStream(OutputChannel.Stdout, it) }
-    private val stderrChunks = sink?.let { ChunkedStream(OutputChannel.Stderr, it) }
+    private val stdoutChunks = sink?.let { ChunkedStream(OutputChannel.Stdout, it, clock = clock) }
+    private val stderrChunks = sink?.let { ChunkedStream(OutputChannel.Stderr, it, clock = clock) }
 
     fun out(): PrintStream = PrintStream(stream(OutputChannel.Stdout), true, UTF_8)
     fun err(): PrintStream = PrintStream(stream(OutputChannel.Stderr), true, UTF_8)

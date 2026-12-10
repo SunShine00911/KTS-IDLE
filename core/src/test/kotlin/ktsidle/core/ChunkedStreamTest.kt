@@ -76,8 +76,13 @@ class ChunkedStreamTest {
         assertEquals("abcdefghij", text.toString(), "pieces must reassemble in order")
     }
 
+    /**
+     * The interval is checked on the next write, not by a timer — and on the `PrintStream`
+     * path every write flushes anyway, so this branch only matters for a stream written to
+     * directly. The name says which of the two it checks.
+     */
     @Test
-    fun `a silent stream flushes after the interval`() {
+    fun `a line older than the interval goes out on the next write`() {
         var now = 0L
         val stream = stream(clock = { now })
 
