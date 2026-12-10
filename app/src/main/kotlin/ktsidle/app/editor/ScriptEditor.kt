@@ -246,13 +246,13 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         textPane.addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 clearTemporaryMark()
-                if (e.isPopupTrigger) moveCaretTo(e)
+                if (e.isPopupTrigger) rightClickAt(textPane.viewToModel2D(e.point))
             }
 
             // Windows reports the trigger on press, macOS/Linux on release; handling both is
             // cheaper than remembering which platform this build runs on.
             override fun mouseReleased(e: MouseEvent) {
-                if (e.isPopupTrigger) moveCaretTo(e)
+                if (e.isPopupTrigger) rightClickAt(textPane.viewToModel2D(e.point))
             }
         })
         highlight()
@@ -760,13 +760,21 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     }
 
     /**
-     * Ctrl+wheel zooms. Swing does not move the caret to a right-click by itself, so Paste
-     * from the context menu would otherwise insert at wherever the caret happened to be —
-     * the one thing users notice immediately about a hand-rolled menu.
+     * Where a right-click puts the caret (ticket 05). Swing does not move the caret to a
+     * right-click by itself, so Paste from the context menu would otherwise insert at
+     * wherever the caret happened to be — the one thing users notice immediately about a
+     * hand-rolled menu.
+     *
+     * A click **inside** an existing selection is the exception: moving the caret collapses
+     * the selection first, and then the 「复制」 in the very menu about to open has nothing to
+     * copy. IDLE draws the same line (`editor.py:508-518`), so this is parity, not invention.
      */
-    private fun moveCaretTo(e: MouseEvent) {
-        val offset = textPane.viewToModel2D(e.point)
-        if (offset >= 0) textPane.caretPosition = offset
+    internal fun rightClickAt(offset: Int) {
+        if (offset < 0 || offset > textPane.document.length) return
+        val start = textPane.selectionStart
+        val end = textPane.selectionEnd
+        if (start < end && offset in start..end) return
+        textPane.caretPosition = offset
     }
 
     private fun installZoom() {

@@ -240,6 +240,44 @@ class ScriptEditorTest {
         assertEquals(1, asked)
     }
 
+    /**
+     * Ticket 05: the menu's 「复制」 is what a right-click is usually *for*, and a click that
+     * moves the caret collapses the selection before the menu even opens.
+     */
+    @Test
+    fun `a right click inside the selection leaves it selected`() {
+        val editor = ScriptEditor()
+        editor.setText("abcdefghij")
+        onEdt { editor.select(2..6) }
+
+        onEdt { editor.rightClickAt(4) }
+
+        assertEquals("cdefg", editor.selectedText(), "the selection must survive the right-click")
+    }
+
+    @Test
+    fun `a right click outside the selection moves the caret`() {
+        val editor = ScriptEditor()
+        editor.setText("abcdefghij")
+        onEdt { editor.select(2..6) }
+
+        onEdt { editor.rightClickAt(8) }
+
+        assertEquals("", editor.selectedText(), "clicking elsewhere collapses the old selection")
+        assertEquals(8, editor.caretOffset())
+    }
+
+    /** The old behaviour, kept: with nothing selected the caret still follows the click. */
+    @Test
+    fun `a right click with no selection puts the caret there`() {
+        val editor = ScriptEditor()
+        editor.setText("abcdefghij")
+
+        onEdt { editor.rightClickAt(5) }
+
+        assertEquals(5, editor.caretOffset())
+    }
+
     // ---- ticket 36: undo granularity ---------------------------------------
 
     @Test
