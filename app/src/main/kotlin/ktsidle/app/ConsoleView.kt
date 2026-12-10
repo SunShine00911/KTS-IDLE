@@ -245,7 +245,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
      */
     fun showMatches(ranges: List<IntRange>) {
         clearMatchMarks()
-        ranges.forEach { range ->
+        ranges.take(MAX_MARKS).forEach { range ->
             val tag = textPane.highlighter.addHighlight(range.first, range.last + 1, matchPainter)
             matchMarks += Mark(tag, range)
         }
@@ -264,6 +264,19 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
 
     /** The caret's offset, which is where a first F3 starts from. */
     internal fun caretOffset(): Int = textPane.caretPosition
+
+    /** Test seam: the output's text component, so focus ownership can be asserted. */
+    internal fun textPaneView(): JTextPane = textPane
+
+    /**
+     * Whether the keyboard is in the output itself.
+     *
+     * The REPL input line is a child of this panel (`attachInput`), so "the console has focus"
+     * is not enough: while the user types a command, F3 must not start searching the output
+     * that happens to sit above it.
+     */
+    internal fun holdsKeyboard(owner: java.awt.Component?): Boolean =
+        owner != null && (owner === textPane || SwingUtilities.isDescendingFrom(owner, textPane))
 
     /** What `Ctrl+F3` in the console would search for. */
     fun selectedText(): String = textPane.selectedText ?: ""
@@ -447,5 +460,13 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
          * small enough that the EDT gets a chance to paint between the pieces of a huge one.
          */
         const val CHUNK_CHARS = 32 * 1024
+
+        /**
+         * How many hits get painted. Each mark is an object the highlighter walks on every
+         * repaint, and an 8 MB log can hold hundreds of thousands of them for a one-character
+         * query; the counter still reports the true total, but the paint stops here so opening
+         * the bar cannot freeze the event thread.
+         */
+        const val MAX_MARKS = 2_000
     }
 }

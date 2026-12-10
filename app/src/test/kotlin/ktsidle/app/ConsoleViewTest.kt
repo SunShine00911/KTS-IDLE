@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import javax.swing.JTextField
 import javax.swing.SwingUtilities
 
 /** Tickets 03 and 04: the console's clickable input lines and clickable stack frames. */
@@ -328,6 +329,28 @@ class ConsoleViewTest {
         assertEquals("beta", console.selectedText())
     }
 
+    @Test
+    fun `the input line below the output does not count as console focus`() {
+        val console = ConsoleView()
+        val input = JTextField()
+        onEdt { console.attachInput(input) }
+
+        assertTrue(console.holdsKeyboard(console.textPaneView()))
+        assertFalse(console.holdsKeyboard(input), "typing a command must not turn F3 into an output search")
+        assertFalse(console.holdsKeyboard(null))
+    }
+
+    /** An 8 MB log searched for one character would add a mark per hit; the paint is capped. */
+    @Test
+    fun `a huge number of hits is painted up to the cap`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("x".repeat(3_000)) }
+
+        onEdt { console.showMatches((0 until 3_000).map { it..it }) }
+
+        assertEquals(2_000, console.matchRanges().size)
+    }
+
     // ---- ticket v4-04: the context menu ---------------------------------------
 
     @Test
@@ -430,23 +453,6 @@ class ConsoleViewTest {
         assertEquals(1, asked)
     }
 
-
-    /** Appends may be queued; drain until the console stops growing. */
-    private fun settle(console: ConsoleView): String {
-        var snapshot = ""
-        val deadline = System.currentTimeMillis() + 5_000
-        while (System.currentTimeMillis() < deadline) {
-            onEdt { snapshot = console.text() }
-            if (snapshot.count { it == '\n' } > 0) {
-                onEdt { }
-                val again = onEdt { console.text() }
-                if (again == snapshot) return again
-                snapshot = again
-            }
-            Thread.sleep(2)
-        }
-        return snapshot
-    }
 
     @Test
     fun `a short run is shown whole`() {

@@ -1481,7 +1481,10 @@ class KtsIdlePanel(
 
     private fun preferredFocusInConsole(): Boolean {
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return false
-        return SwingUtilities.isDescendingFrom(owner, console)
+        // The REPL input line lives inside the console panel, so "descendant of the console"
+        // would answer yes while the user is typing a command — and F3 would search the output
+        // above the line they are looking at.
+        return console.holdsKeyboard(owner)
     }
 
     private fun focusInFindBar(): Boolean {
@@ -1506,7 +1509,8 @@ class KtsIdlePanel(
         findBar.isVisible = true
         val mayReplace = replacing && surface().canReplace
         findBar.showReplacing(mayReplace)
-        if (replacing && !mayReplace) reportNotice("控制台只读，没有替换")
+        // A dialog here would be louder than the news: the bar simply does not grow a row.
+        if (replacing && !mayReplace) statusLabel.text = CONSOLE_READ_ONLY_REPLACE
         findBar.focusQuery()
         refreshMatches()
     }
@@ -1669,7 +1673,7 @@ class KtsIdlePanel(
 
     private fun replaceCurrentMatch() {
         if (!surface().canReplace) {
-            reportNotice("控制台只读，没有替换")
+            statusLabel.text = CONSOLE_READ_ONLY_REPLACE
             return
         }
         ensureMatches()
@@ -1691,7 +1695,7 @@ class KtsIdlePanel(
 
     private fun replaceAllMatches() {
         if (!surface().canReplace) {
-            reportNotice("控制台只读，没有替换")
+            statusLabel.text = CONSOLE_READ_ONLY_REPLACE
             return
         }
         ensureMatches()
@@ -1709,6 +1713,12 @@ class KtsIdlePanel(
 
     /** `Ctrl+G` accepts `42` or `42:5`; a line that does not exist is reported, not clamped. */
     fun goToLine() {
+        // Decision v5-04: the console has no line numbers to go to, and folding makes "line N"
+        // ambiguous there; jumping the editor behind it would answer a question nobody asked.
+        if (consoleHasFocus()) {
+            statusLabel.text = "控制台没有行号，转到行只在编辑器里可用"
+            return
+        }
         val input = linePrompt("") ?: return
         val (lineText, columnText) = input.trim().split(":", limit = 2).let { it[0] to it.getOrNull(1) }
         val line = lineText.trim().toIntOrNull()
@@ -2171,6 +2181,9 @@ class KtsIdlePanel(
          * which is also where `RecentFiles.DEFAULT_LIMIT` comes from (tickets v5-09, v5-10).
          */
         const val RECENT_POSITIONS = "1234567890ABCDEFGHIJK"
+
+        /** Says why the replace row stayed shut; the console is read-only (ADR-0019). */
+        const val CONSOLE_READ_ONLY_REPLACE = "控制台只读，没有替换"
 
         fun defaultRunExecutor(): Executor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "kts-run").apply { isDaemon = true }

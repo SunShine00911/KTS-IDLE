@@ -2027,13 +2027,57 @@ class KtsIdlePanelTest {
     fun `ctrl-h in the console does not offer a replace row`() {
         val panel = KtsIdlePanel(session(), direct)
         panel.consoleHasFocus = { true }
-        var notice: String? = null
-        panel.reportNotice = { notice = it }
 
         panel.showFind(replacing = true)
 
         assertFalse(panel.findBarView().isReplacing(), "the console is read-only; there is nowhere to replace into")
-        assertTrue(notice != null && "替换" in notice, "the user needs to hear why: $notice")
+        assertEquals("控制台只读，没有替换", panel.statusText(), "the status line says why, without a dialog")
+    }
+
+    @Test
+    fun `shift-f3 walks the console matches backwards`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.consoleHasFocus = { true }
+        onEdt { panel.consoleView().appendOutput("hit 1\nhit 2\n") }
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("hit")
+
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals("2/2", panel.findBarView().counterText())
+
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "p"))
+        assertEquals("1/2", panel.findBarView().counterText())
+    }
+
+    @Test
+    fun `ctrl-f3 uses what is selected in the console`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.consoleHasFocus = { true }
+        onEdt {
+            panel.consoleView().appendOutput("alpha beta beta\n")
+            panel.consoleView().selectRange(6, 10)
+        }
+
+        panel.findSelectionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "sel"))
+
+        assertEquals("beta", panel.findBarView().query())
+        assertEquals("beta", panel.consoleView().selectedText())
+        assertEquals("2/2", panel.findBarView().counterText(), "the caret sits at the end of the selection, so the other `beta` is next")
+    }
+
+    @Test
+    fun `ctrl-g in the console does not move the editor behind it`() {
+        val panel = panelWithText("one\ntwo\nthree\n")
+        panel.consoleHasFocus = { true }
+        var asked = false
+        panel.linePrompt = { asked = true; "2" }
+
+        panel.goToLine()
+
+        assertFalse(asked, "the console has no line numbers, so there is nothing to ask for")
+        assertEquals(1, panel.editorView().selectionLine(), "the editor behind the console must not move")
+        assertTrue("控制台" in panel.statusText(), panel.statusText())
     }
 
     @Test
@@ -2057,23 +2101,6 @@ class KtsIdlePanelTest {
 
         panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "next"))
         assertEquals("needle", panel.consoleView().selectedText())
-    }
-
-    /** Drains the console's chunk queue the way the event loop would, then hands back the text. */
-    private fun settle(console: ConsoleView): String {
-        var snapshot = ""
-        val deadline = System.currentTimeMillis() + 5_000
-        while (System.currentTimeMillis() < deadline) {
-            onEdt { snapshot = console.text() }
-            if (snapshot.count { it == '\n' } > 0) {
-                onEdt { }
-                val again = onEdt { console.text() }
-                if (again == snapshot) return again
-                snapshot = again
-            }
-            Thread.sleep(2)
-        }
-        return snapshot
     }
 
     @Test
