@@ -1,6 +1,6 @@
 # KTS IDLE v4 — 规格：0.2.1 实测修复批次
 
-**Status:** accepted（2026-12-10）。六项已核实，Q1–Q4 已答，六张工单全部 `ready-for-agent`。
+**Status:** done（2026-12-10）。六项全部落地，`0.2.1` 的版本号与发行说明尚未动。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)（IDLE 源码是范围上限）+ 各条现有 ADR
 **前身:** v3（0.2.0-alpha.1，批次 A 七项 + 批次 B 三项全绿）
@@ -21,14 +21,34 @@
 
 | # | 工单 | 现象 | 需要决策 | 状态 |
 | --- | --- | --- | --- | --- |
-| 01 | [另存为 / 复制另存不许静默覆盖](./issues/01-save-copy-overwrite-guard.md) | 换路径写就跳过检查 | 否 | `ready-for-agent` |
-| 02 | [脚本还在跑时关窗要先问](./issues/02-quit-while-running.md) | 只问脏标签，进程无条件被杀 | Q2 | `ready-for-agent` |
-| 03 | [离线帮助还停在 0.1](./issues/03-help-text-matches-02.md) | 四条与当前版本相反 | Q3 | `ready-for-agent` |
-| 04 | [控制台右键菜单只有三项](./issues/04-console-context-menu.md) | 缺 Squeeze / 转到 / 另存 / 选中复制 | Q1 | `ready-for-agent` |
-| 05 | [右键先毁选区](./issues/05-right-click-keeps-selection.md) | 菜单里的「复制」拿不到选区 | 否 | `ready-for-agent` |
-| 06 | [打开/另存对话框不记目录](./issues/06-dialogs-remember-directory.md) | 每次 `new JFileChooser()` | Q4 | `ready-for-agent` |
+| 01 | [另存为 / 复制另存不许静默覆盖](./issues/01-save-copy-overwrite-guard.md) | 换路径写就跳过检查 | 否 | `done` |
+| 02 | [脚本还在跑时关窗要先问](./issues/02-quit-while-running.md) | 只问脏标签，进程无条件被杀 | Q2 | `done` |
+| 03 | [离线帮助还停在 0.1](./issues/03-help-text-matches-02.md) | 四条与当前版本相反 | Q3 | `done` |
+| 04 | [控制台右键菜单只有三项](./issues/04-console-context-menu.md) | 缺 Squeeze / 转到 / 另存 / 选中复制 | Q1 | `done` |
+| 05 | [右键先毁选区](./issues/05-right-click-keeps-selection.md) | 菜单里的「复制」拿不到选区 | 否 | `done` |
+| 06 | [打开/另存对话框不记目录](./issues/06-dialogs-remember-directory.md) | 每次 `new JFileChooser()` | Q4 | `done` |
 
 顺序：01 与 05 可以并行先做（互不相干，且都是「已经说错了的承诺」）。06 独立。03 放在 04 之后——帮助正文要提到控制台右键的实际条目，04 定稿前写进去就是又一轮谎言。02 与其余全部独立。
+
+## 交付情况（2026-12-10）
+
+六项全部 `done`，各自一个提交：
+
+| # | 项 | 提交 |
+| --- | --- | --- |
+| 05 | 右键落在选区内不再清掉选区 | `b0fbb94` |
+| 01 | 另存为 / 保存副本不许静默覆盖 | `b8e2504` |
+| 02 | 脚本还在跑时关窗先问一句 | `81fac22` |
+| 06 | 打开与另存从上次目录开始 | `ebe44f4` |
+| 04 | 控制台右键补到七项 | `a10b95f` + 拆出 `ConsoleMenu` 的 `db12954`（detekt 函数数门槛） |
+| 03 | 离线帮助与 0.2 对齐 | `3d1dc38` |
+
+验证：`:app:fastTest` 622 条全绿；`detekt` 干净。`--acceptance` 未跑（要打包 jlink 运行时，留给发版前那次），三处需要它的断言缺额记在各自工单的 Comments。
+
+两处已知遗留：
+
+- `KtsIdlePanelTest > the waiting state is announced where the user is already looking` 在整轮跑里偶发失败一次，单跑与复跑都绿——是那条用例自身的时间窗口（`awaitAwaiting` 与状态栏文案之间的竞态），本次没有改动它依赖的逻辑，未在本批修。
+- `docs/idle-parity.md` 的折叠行已按七项菜单更新，但该文件里还有本批之前就未提交的改动，所以这一行留在工作区，没有随本批提交。
 
 ## 验收
 
