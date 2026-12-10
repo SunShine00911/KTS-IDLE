@@ -9,13 +9,22 @@
 2. **`F3` 查焦点所在的文本**（焦点在控制台就查控制台）。「F3 跟着我眼前的文本走」是唯一可解释的规则。
 3. **控制台不做 `Ctrl+G`**——折叠让「第 N 行」不稳，要做先得定义逻辑行还是可见行。
 
-## 对标核查：IDLE 没有折叠，这条无从对标（2026-12-10）
+## 对标核查（第二版，更正上一条）：IDLE 有折叠，叫 Auto-Squeeze
 
-`idlelib` 3.15.2 全库搜 `elide` / `fold` 只命中 `folder`（文件对话框与树）。Shell 唯一的显示动作是 `pyshell.py:902` 的 `text.configure(wrap="char")`——长行只是**换行显示**，字符一个不少地留在 Text 里。`math.factorial(1500)` 的 4115 位数字在 IDLE 里就是**一整行原文**（该串实测含 93 处 `0000`、末尾 374 个零），`Ctrl+F` 查 `0000` 能命中。
+第一版核查写错了：只搜了 `elide` / `fold`，没搜 `squeeze`，漏掉整个 `idlelib/squeezer.py`。用户的报告成立。
 
-所以「折叠区算不算进查找范围」不是对标问题，是我方取舍：`FoldedRegions` 折叠时把隐藏行从文档里 `document.remove` 掉（`FoldedRegions.kt:114`），可见文档里根本没有这些字符。这也正是本单卡住的原因——要查就得先有 full↔shown 的双向映射。
+- `squeezer.py:23-82` `count_lines_with_wrapping(s, linewidth)`：**按换行后的显示行**计数。一行 4115 位的 `1500!` 在 80 列宽下算 52 行。
+- `squeezer.py:277-288`：`count_lines(s)` → `count_lines_with_wrapping(s, self.editwin.width)`；`width` 由 `editor.py:317-329` 的 `set_width()` 在每次窗口配置事件中按像素重算。**窗口拉宽、显示行变少，就不再触发**——这就是「放大窗口后不 Squeeze」。
+- `config-main.def:71`：`auto-squeeze-min-lines= 50`。`squeezer.py:252-258`：先 `len(s) < 50` 快筛，再比显示行数，小于阈值就原样写入；只对 `tags == "stdout"` 自动触发（stderr 不自动折）。
+- 触发时 `ExpandingButton` 顶替正文，**原字符串被从 Text 里摘走**，双击才展开重插。所以折叠内容查不到不是「跳过折叠区」，是那串已经不在控件里了。
 
-结论：仍按「算进计数、跳过去自动展开」执行。理由：折叠后查 `0000` 报 `0/0`，是在对一个确实存在的串说「没有」，与台账里反复纠的「不能骗人」相冲突。IDLE 给不出反对意见，因为它没有折叠。
+我们这边的差异：
+
+1. `ConsoleBuffer.folded` 数的是**逻辑行**（`lines.size > foldAfter`）：`1500!` 只有 1 行，我们根本不折；IDLE 折。反过来窄窗口下 40 条短输出摊成 120 显示行时，IDLE 折、我们不折。
+2. 我们的折叠同样是从文档 `document.remove` 掉（`FoldedRegions.kt:114`），机制与 IDLE 一致。
+3. IDLE 只自动折 stdout；我们对 `Output` 与 `Error` 都折。
+
+结论（改）：按 IDLE 办——**折叠内容不参与查找，要查先展开**。原先「算进计数并自动展开」是我基于「0/0 等于撒谎」推出来的；但提示行本身就写着折了多少行，IDLE 也是这个行为，而那条要价是 full↔shown 双向映射，正是本单卡住的地方。阈值按显示行另开单（11）补。
 
 ## 现象
 
