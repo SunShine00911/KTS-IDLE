@@ -58,18 +58,31 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         onBatch: (List<FileHit>) -> Unit = {}
     ): SearchOutcome {
         if (query.isBlank()) return SearchOutcome()
-        val matcher = matcherFor(glob)
         val pattern = try {
             patternFor(query, caseSensitive, wholeWord, regex)
         } catch (broken: java.util.regex.PatternSyntaxException) {
             return SearchOutcome(error = Search.errorText(broken))
         }
 
+        return collect(candidates(root, matcherFor(glob)), pattern, cancel, onBatch)
+    }
+
+    /**
+     * The walk itself, split out of [run] so the two "why it stopped early" answers — cancelled
+     * and truncated — stay next to the loop that produced them instead of piling up returns in
+     * the entry point.
+     */
+    private fun collect(
+        files: Sequence<File>,
+        pattern: Pattern,
+        cancel: () -> Boolean,
+        onBatch: (List<FileHit>) -> Unit
+    ): SearchOutcome {
         val hits = mutableListOf<FileHit>()
         var skipped = 0
         var scanned = 0
 
-        for (file in candidates(root, matcher)) {
+        for (file in files) {
             // Polling instead of interrupting: a read is milliseconds, so the next file is a
             // fine place to notice a cancel.
             if (cancel()) return outcome(hits, skipped, scanned, truncated = false, cancelled = true)

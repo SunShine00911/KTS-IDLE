@@ -160,7 +160,11 @@ class SearchTest {
         val options = Options(regex = true, wholeWord = true)
 
         assertEquals(listOf(0 until 3, 18 until 21), Search.findAll("foo foobar barfoo foo", "foo", options))
-        assertEquals(listOf(4 until 10), Search.findAll("say foobar here", "foo.\\w*", Options(regex = true)), "'.' eats the b, \\w* the rest")
+        assertEquals(
+            listOf(4 until 10),
+            Search.findAll("say foobar here", "foo.\\w*", Options(regex = true)),
+            "'.' eats the b, \\w* the rest"
+        )
     }
 
     /** `\0` is the whole match, `\1..\9` the groups — Python's spelling, since that is the model. */

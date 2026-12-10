@@ -91,19 +91,25 @@ object Search {
         while (i < template.length) {
             val char = template[i]
             val next = template.getOrNull(i + 1)
-            if (char == '\\' && next != null && next.isDigit()) {
-                val group = next - '0'
-                out.append(if (group < match.groupValues.size) match.groupValues[group] else "")
-                i += 2
-                continue
+            // Each branch says how far the cursor moves, so the escapes are decided once here
+            // instead of by two `continue`s that detekt (rightly) reads as a hard loop to follow.
+            val group = if (char == '\\' && next != null && next.isDigit()) next - '0' else -1
+            when {
+                group >= 0 -> {
+                    out.append(if (group < match.groupValues.size) match.groupValues[group] else "")
+                    i += 2
+                }
+
+                char == '\\' && next == '\\' -> {
+                    out.append('\\')
+                    i += 2
+                }
+
+                else -> {
+                    out.append(char)
+                    i++
+                }
             }
-            if (char == '\\' && next == '\\') {
-                out.append('\\')
-                i += 2
-                continue
-            }
-            out.append(char)
-            i++
         }
         return out.toString()
     }
@@ -135,13 +141,11 @@ object Search {
      */
     fun nextIndex(matches: List<IntRange>, index: Int, forward: Boolean = true, wrap: Boolean = true): Int {
         if (matches.isEmpty()) return -1
+        // The first F3 has no current match, so it lands on the nearest end of the list rather
+        // than wrapping: "nothing is current" is not "I ran out".
         if (index !in matches.indices) return if (forward) 0 else matches.lastIndex
-        if (forward) {
-            if (index + 1 < matches.size) return index + 1
-            return if (wrap) 0 else -1
-        }
-        if (index - 1 >= 0) return index - 1
-        return if (wrap) matches.lastIndex else -1
+        val step = if (forward) index + 1 else index - 1
+        return if (step in matches.indices) step else if (wrap) (if (forward) 0 else matches.lastIndex) else -1
     }
 
     /**
