@@ -301,6 +301,109 @@ class ConsoleViewTest {
 
     private fun lines(count: Int) = (1..count).joinToString("") { "line$it\n" }
 
+    // ---- ticket v4-04: the context menu ---------------------------------------
+
+    @Test
+    fun `the context menu offers the output verbs in order`() {
+        val console = ConsoleView()
+
+        assertEquals(
+            listOf("复制选中", "复制可见部分", "复制全部（含折叠内容）", "转到 file:line", "压缩连续空行", "折叠长输出", "另存为…"),
+            onEdt { console.contextMenuLabels() }
+        )
+    }
+
+    @Test
+    fun `copy selection greys out without a selection`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("hello\n") }
+
+        onEdt { console.refreshMenuAt(0) }
+        assertFalse(onEdt { console.menuItemEnabled("复制选中") })
+
+        onEdt { console.selectRange(0, 5) }
+        onEdt { console.refreshMenuAt(2) }
+        assertTrue(onEdt { console.menuItemEnabled("复制选中") })
+    }
+
+    @Test
+    fun `copy selection is only the selection`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("alpha\nbeta\n") }
+
+        onEdt { console.selectRange(6, 10) }
+
+        assertEquals("beta", onEdt { console.copiedSelectionText() })
+    }
+
+    /** The whole point of folding is that the middle still exists; copy must hand it over. */
+    @Test
+    fun `copy selection across a fold hint brings the hidden lines back`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput(lines(500)) }
+        val shown = settle(console)
+        assertTrue("已折叠" in shown, "the console is supposed to be folded here")
+
+        onEdt { console.selectRange(0, shown.length) }
+
+        val copied = onEdt { console.copiedSelectionText() }
+        assertEquals(onEdt { console.fullText() }, copied)
+        assertTrue("line250" in copied, "the folded middle must be in the copy")
+        assertFalse("已折叠" in copied, "a hint is not output")
+    }
+
+    @Test
+    fun `the jump item follows the file and line under the click`() {
+        val console = ConsoleView()
+        var asked: JumpTarget? = null
+        console.onJumpRequested = { asked = it }
+        onEdt { console.appendOutput("failed at demo.kts:12\n") }
+
+        onEdt { console.refreshMenuAt(onEdt { console.text() }.indexOf("demo.kts")) }
+        assertTrue(onEdt { console.menuItemEnabled("转到 file:line") })
+        assertTrue(onEdt { console.clickMenuItem("转到 file:line") })
+
+        assertEquals(JumpTarget("demo.kts", 12, null), asked)
+    }
+
+    @Test
+    fun `the jump item stays grey on a line without a location`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("all good\n") }
+
+        onEdt { console.refreshMenuAt(2) }
+
+        assertFalse(onEdt { console.menuItemEnabled("转到 file:line") })
+    }
+
+    /**
+     * Squeeze is an edit, not typography: the dropped blank lines leave the model, so copy
+     * and save hand over the squeezed text. That is what the verb promises.
+     */
+    @Test
+    fun `squeezing blank lines leaves one between runs`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("a\n\n\n\nb\n\n\nc\n") }
+        settle(console)
+
+        onEdt { console.clickMenuItem("压缩连续空行") }
+
+        assertEquals("a\n\nb\n\nc\n", onEdt { console.text() })
+        assertEquals("a\n\nb\n\nc\n", onEdt { console.fullText() }, "the dropped lines are gone, not folded")
+    }
+
+    @Test
+    fun `save asks the window to write the console`() {
+        val console = ConsoleView()
+        var asked = 0
+        console.onSaveRequested = { asked++ }
+
+        assertTrue(onEdt { console.clickMenuItem("另存为…") })
+
+        assertEquals(1, asked)
+    }
+
+
     /** Appends may be queued; drain until the console stops growing. */
     private fun settle(console: ConsoleView): String {
         var snapshot = ""

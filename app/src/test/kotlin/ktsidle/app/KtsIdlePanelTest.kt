@@ -1714,6 +1714,47 @@ class KtsIdlePanelTest {
         assertEquals("* bound.kts — KTS IDLE", panel.documentTitle())
     }
 
+    /**
+     * Ticket v4-04: the console's 「另存为…」 hands the transcript to the same overwrite guard
+     * a script save uses — a console dump is still a file that can already exist.
+     */
+    @Test
+    fun `saving the console writes its text behind the overwrite guard`() {
+        val target = File(dir, "console.txt").apply { writeText("old") }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.chooseConsoleTarget = { target }
+        onEdt { panel.consolePane().appendOutput("hello from the console\n") }
+        var asked = 0
+        panel.replacePrompt = { file, verb, _ ->
+            asked++
+            assertEquals("console.txt", file.name)
+            assertEquals("另存控制台", verb)
+            true
+        }
+
+        panel.saveConsoleAs()
+
+        assertEquals(1, asked, "an existing file must be confirmed")
+        assertTrue(target.readText().contains("hello from the console"), target.readText())
+        assertTrue(panel.statusText().contains("已保存"), panel.statusText())
+    }
+
+    @Test
+    fun `jump from the console reaches a tab by bare file name`() {
+        val file = File(dir, "demo.kts").apply {
+            writeText((1..9).joinToString("\n") { "val v$it = $it" } + "\n")
+        }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(file)
+        onEdt { panel.consolePane().appendOutput("failed in demo.kts:5\n") }
+        val console = panel.consolePane()
+
+        onEdt { console.refreshMenuAt(onEdt { console.text() }.indexOf("demo.kts")) }
+        onEdt { console.clickMenuItem("转到 file:line") }
+
+        assertEquals(5, panel.editorView().caretLine(), "the console text names the file, not its path")
+    }
+
     @Test
     fun `recent files list the newest first and drop files that vanished`() {
         val settings = MemorySettings()

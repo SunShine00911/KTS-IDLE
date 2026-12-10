@@ -49,6 +49,15 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     /** Called when the user clicks a `file:line` fragment of a stack frame (ticket 04). */
     var onJumpRequested: ((JumpTarget) -> Unit)? = null
 
+    /**
+     * Asks the window to save the console's own text (ticket v4-04). The file dialog and the
+     * status line belong to the panel; this pane only knows what the text is.
+     */
+    var onSaveRequested: (() -> Unit)? = null
+
+    /** Where the last right-click landed, for the menu's 「转到」 item. */
+    private var popupOffset = -1
+
     private val textPane = JTextPane().apply {
         isEditable = false
         font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
@@ -74,6 +83,12 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         isSelected = true
         addActionListener { setFolding(!folded.folding) }
     }
+
+    /** Copy of the selection only, folded middles spliced back (ticket v4-04). */
+    private val copySelectionItem: JMenuItem = menuItem(COPY_SELECTION) { copySelection() }
+
+    /** Jump to the `file:line` the selection or the click points at. */
+    private val jumpItem: JMenuItem = menuItem(JUMP_TO) { jumpTargetFromMenu()?.let { onJumpRequested?.invoke(it) } }
 
     /** One queued append, and how much of it has been written. */
     private class PendingAppend(
@@ -125,12 +140,18 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
             override fun mouseReleased(e: MouseEvent) = maybePopup(e)
         })
 
-        // Copy is the one place the folded middle must never go missing, so both verbs are
-        // offered rather than one clever default (ADR-0046 §6).
-        popup.add(menuItem(COPY_ALL) { copyToClipboard(fullText()) })
+        // Three copy verbs, because a console has three answers to "which text": what you
+        // selected, what is on screen, and everything the script wrote (ADR-0046 §6). The
+        // folded middle must never go missing from the last one.
+        popup.add(copySelectionItem)
         popup.add(menuItem(COPY_VISIBLE) { copyToClipboard(text()) })
+        popup.add(menuItem(COPY_ALL) { copyToClipboard(fullText()) })
+        popup.addSeparator()
+        popup.add(jumpItem)
+        popup.add(menuItem(SQUEEZE) { squeezeBlankLines() })
         popup.addSeparator()
         popup.add(foldItem)
+        popup.add(menuItem(SAVE_AS) { onSaveRequested?.invoke() })
         // A hand cursor is the only cue that a fragment is clickable; without it the
         // underline alone looks like emphasis.
         textPane.addMouseMotionListener(object : MouseAdapter() {
@@ -218,8 +239,58 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
 
     private fun maybePopup(event: MouseEvent) {
         if (!event.isPopupTrigger) return
+        popupOffset = textPane.viewToModel2D(event.point)
+        updateMenuState()
         popup.show(textPane, event.x, event.y)
     }
+
+    /**
+     * Two verbs only mean something with a selection or a location under the cursor; a greyed
+     * item says that up front instead of failing silently when clicked.
+     */
+    private fun updateMenuState() {
+        copySelectionItem.isEnabled = textPane.selectionStart < textPane.selectionEnd
+        jumpItem.isEnabled = jumpTargetFromMenu() != null
+    }
+
+    private fun copySelection() {
+        val text = copiedSelectionText()
+        if (text.isNotEmpty()) copyToClipboard(text)
+    }
+
+    /** What 「复制选中」 puts on the clipboard: the selection, folded middles spliced back. */
+    internal fun copiedSelectionText(): String {
+        val from = textPane.selectionStart
+        val to = textPane.selectionEnd
+        if (from >= to) return ""
+        return folded.textIn(text(), from, to)
+    }
+
+    /** Test seam: selects a range the way dragging over the output would. */
+    internal fun selectRange(from: Int, to: Int) = textPane.select(from, to)
+
+    /**
+     * The `file:line` this menu action should follow: the selection first (a user who
+     * selected text meant that text), then the line the click landed on.
+     */
+    private fun jumpTargetFromMenu(): JumpTarget? {
+        textPane.selectedText?.takeIf { it.isNotBlank() }?.let { selected ->
+            LocationText.find(selected)?.let { return it }
+        }
+        return LocationText.find(lineTextAt(popupOffset))
+    }
+
+    /** The whole line containing [offset], without its newline; empty off the document. */
+    private fun lineTextAt(offset: Int): String {
+        val document = textPane.document
+        if (offset < 0 || offset > document.length) return ""
+        val all = document.getText(0, document.length)
+        val start = all.lastIndexOf('\n', offset - 1) + 1
+        val end = all.indexOf('\n', offset).let { if (it < 0) all.length else it }
+        return all.substring(start, end.coerceAtLeast(start))
+    }
+
+    private fun squeezeBlankLines() = runOnEdt { folded.squeezeAll() }
 
     private fun copyToClipboard(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
@@ -240,6 +311,32 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
 
     /** Test seam: the label of the fold switch, so a UI change cannot silently mislabel it. */
     internal fun foldSwitchLabel(): String = foldItem.text
+
+    /** Test seam: the menu as the user sees it, so a missing verb is a red test. */
+    internal fun contextMenuLabels(): List<String> =
+        (0 until popup.componentCount).mapNotNull { (popup.getComponent(it) as? JMenuItem)?.text }
+
+    /** Test seam: clicks a menu item by label; false when there is no such item. */
+    internal fun clickMenuItem(label: String): Boolean {
+        val item = (0 until popup.componentCount)
+            .mapNotNull { popup.getComponent(it) as? JMenuItem }
+            .firstOrNull { it.text == label } ?: return false
+        item.doClick()
+        return true
+    }
+
+    /** Test seam: greys the menu exactly as a right-click at [offset] would. */
+    internal fun refreshMenuAt(offset: Int) {
+        popupOffset = offset
+        updateMenuState()
+    }
+
+    /** Test seam: whether the menu item is clickable, so "greys out" is assertable. */
+    internal fun menuItemEnabled(label: String): Boolean =
+        (0 until popup.componentCount)
+            .mapNotNull { popup.getComponent(it) as? JMenuItem }
+            .firstOrNull { it.text == label }
+            ?.isEnabled ?: false
 
     /** Test seam: expand the fold whose hint contains [offset], exactly as a click would. */
     internal fun toggleFoldAt(offset: Int): Boolean = folded.toggleAt(offset)
@@ -402,8 +499,12 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
          */
         const val CHUNK_CHARS = 32 * 1024
 
+        const val COPY_SELECTION = "复制选中"
         const val COPY_ALL = "复制全部（含折叠内容）"
         const val COPY_VISIBLE = "复制可见部分"
+        const val JUMP_TO = "转到 file:line"
+        const val SQUEEZE = "压缩连续空行"
+        const val SAVE_AS = "另存为…"
         const val FOLD_LONG = "折叠长输出"
     }
 }

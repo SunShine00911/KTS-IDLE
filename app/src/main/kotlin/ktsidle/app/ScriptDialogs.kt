@@ -33,6 +33,20 @@ internal object ScriptDialogs {
         return chosen
     }
 
+    /** Where the console's own text goes (ticket v4-04); a text file, not a script. */
+    fun chooseConsoleSave(parent: Component, current: File?, directories: DialogDirectories): File? {
+        val chooser = chooser(
+            "另存控制台内容",
+            directories,
+            current,
+            suggestedName = "console.txt",
+            filter = FileNameExtensionFilter("文本文件 (*.txt)", "txt")
+        )
+        val chosen = if (chooser.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+        chosen?.let(directories::remember)
+        return chosen
+    }
+
     /**
      * Asks for the argument line **and** the standard input (ticket 08, ticket 31).
      * Returns null when cancelled — "not this time" is not an edit to the document.
@@ -99,18 +113,25 @@ internal object ScriptDialogs {
      * own default: `new JFileChooser()` starts in the last place the *JVM* used, which after
      * a launcher-driven start is not a place the user has ever been.
      */
-    private fun chooser(title: String, directories: DialogDirectories, current: File?): JFileChooser =
-        JFileChooser().apply {
-            dialogTitle = title
-            fileFilter = FileNameExtensionFilter("Kotlin 脚本 (*.kts)", ScriptFiles.EXTENSION)
-            directories.start(current)?.let { start ->
-                currentDirectory = start
-                // A save dialog that starts in the right folder still needs a *name* to
-                // preselect; keeping the document's own name is what makes "save as a variant"
-                // one keystroke away.
-                selectedFile = File(start, current?.name ?: DEFAULT_NAME)
-            }
+    private fun chooser(
+        title: String,
+        directories: DialogDirectories,
+        current: File?,
+        suggestedName: String = DEFAULT_NAME,
+        filter: FileNameExtensionFilter = KTS_FILTER
+    ): JFileChooser = JFileChooser().apply {
+        dialogTitle = title
+        fileFilter = filter
+        directories.start(current)?.let { start ->
+            currentDirectory = start
+            // A save dialog that starts in the right folder still needs a *name* to
+            // preselect; keeping the document's own name is what makes "save as a variant"
+            // one keystroke away.
+            selectedFile = File(start, current?.name ?: suggestedName)
         }
+    }
+
+    private val KTS_FILTER = FileNameExtensionFilter("Kotlin 脚本 (*.kts)", ScriptFiles.EXTENSION)
 
     /** A save dialog with nothing to suggest still needs a plausible file name. */
     private const val DEFAULT_NAME = "script.kts"

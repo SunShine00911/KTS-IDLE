@@ -111,6 +111,36 @@ class ConsoleBuffer(
         return true
     }
 
+    /**
+     * Collapses runs of blank lines into one (IDLE `Squeeze`, ticket v4-04).
+     *
+     * This is an **edit**, not typography: the dropped lines leave the model, so copy and
+     * save hand over the squeezed text. Folding is reversible and stays that way; squeezing
+     * is a one-way tidy-up the user asked for, which is why the menu can offer it without
+     * contradicting ADR-0046 §6.
+     *
+     * @return true when anything was dropped, so the view knows to redraw.
+     */
+    fun squeeze(): Boolean {
+        if (lines.size < 2) return false
+        val kept = ArrayList<ConsoleLine>(lines.size)
+        var previousBlank = false
+        var changed = false
+        for (line in lines) {
+            val blank = line.text.isBlank()
+            if (blank && previousBlank) {
+                changed = true
+                continue
+            }
+            kept += line
+            previousBlank = blank
+        }
+        if (!changed) return false
+        lines.clear()
+        lines.addAll(kept)
+        return true
+    }
+
     internal companion object {
         /** IDLE's `[PyShell] auto-squeeze-min-lines`. */
         const val FOLD_AFTER = 50

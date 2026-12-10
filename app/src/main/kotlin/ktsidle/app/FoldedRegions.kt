@@ -135,25 +135,108 @@ internal class FoldedRegions(
     fun fullText(shown: String): String {
         if (!hasFoldedWork) return shown
         val builder = StringBuilder(shown.length)
+        walk(shown, { from, to -> builder.append(shown, from, to) }, { hidden -> builder.append(hidden) })
+        return builder.toString()
+    }
+
+    /**
+     * The part of the full text that corresponds to the shown range `[from, to)` — the copy
+     * verb for a selection (ticket v4-04). A selection that runs across a fold hint gets the
+     * hidden lines, not the hint: the user asked for what the script printed.
+     */
+    fun textIn(shown: String, from: Int, to: Int): String {
+        val lo = from.coerceIn(0, shown.length)
+        val hi = to.coerceIn(lo, shown.length)
+        if (!hasFoldedWork) return shown.substring(lo, hi)
+        val full = fullText(shown)
+        val start = fullOffset(shown, lo).coerceAtMost(full.length)
+        val end = fullOffset(shown, hi).coerceAtMost(full.length).coerceAtLeast(start)
+        return full.substring(start, end)
+    }
+
+    /**
+     * Where [offset] of the shown text lands in the full text: each folded middle inserts its
+     * lines where its hint stands.
+     *
+     * A selection edge *inside* the hint has no exact answer — one hint line stands for many
+     * — so it is interpolated across the hidden range instead of snapping to either end.
+     */
+    private fun fullOffset(shown: String, offset: Int): Int {
+        var shift = 0
+        regions.forEach { region ->
+            val start = region.start.coerceAtMost(shown.length)
+            if (offset <= start) return offset + shift
+            val end = (region.start + region.length).coerceAtMost(shown.length)
+            if (!region.buffer.folded) return@forEach
+            if (offset >= end) {
+                shift += region.buffer.hiddenText().length
+                return@forEach
+            }
+            val head = region.rendered.take(region.buffer.headLineCount).sumOf { it.text.length }
+            val hintStart = start + head
+            val hint = region.rendered.getOrNull(region.buffer.headLineCount)?.text?.length ?: 0
+            val hintEnd = hintStart + hint
+            val hidden = region.buffer.hiddenText()
+            return when {
+                offset <= hintStart -> offset + shift
+                offset >= hintEnd -> offset + shift + hidden.length
+                else -> {
+                    val within = offset - hintStart
+                    hintStart + shift + (hidden.length.toLong() * within / hint).toInt()
+                }
+            }
+        }
+        return offset + shift
+    }
+
+    /**
+     * One walker for both copy verbs and for full text: two implementations of "where does
+     * the middle go" would disagree the first time either changed.
+     */
+    private inline fun walk(
+        shown: String,
+        text: (Int, Int) -> Unit,
+        hidden: (String) -> Unit
+    ) {
         var cursor = 0
         regions.forEach { region ->
+            val start = region.start.coerceAtMost(shown.length)
             val end = (region.start + region.length).coerceAtMost(shown.length)
-            if (region.start > cursor) builder.append(shown, cursor, region.start.coerceAtMost(shown.length))
-            val slice = shown.substring(region.start.coerceAtMost(shown.length), end)
+            if (start > cursor) text(cursor, start)
             if (region.buffer.folded) {
                 // The document holds head + hint + tail; the middle goes back where the hint is.
                 val head = region.rendered.take(region.buffer.headLineCount).sumOf { it.text.length }
                 val hint = region.rendered.getOrNull(region.buffer.headLineCount)?.text?.length ?: 0
-                builder.append(slice, 0, head.coerceAtMost(slice.length))
-                builder.append(region.buffer.hiddenText())
-                builder.append(slice, (head + hint).coerceAtMost(slice.length), slice.length)
-            } else {
-                builder.append(slice)
+                val headEnd = (start + head).coerceAtMost(end)
+                if (start < headEnd) text(start, headEnd)
+                hidden(region.buffer.hiddenText())
+                val tailStart = (start + head + hint).coerceAtMost(end)
+                if (tailStart < end) text(tailStart, end)
+            } else if (start < end) {
+                text(start, end)
             }
-            cursor = end
+            cursor = maxOf(cursor, end)
         }
-        if (cursor < shown.length) builder.append(shown, cursor, shown.length)
-        return builder.toString()
+        if (cursor < shown.length) text(cursor, shown.length)
+    }
+
+    /**
+     * Collapses runs of blank lines in every region (IDLE `Squeeze`, ticket v4-04).
+     *
+     * Unlike folding this **edits the model**: the squeezed lines are gone from copy and from
+     * save as well, which is what the action says it does. ADR-0046 §6 protects folding's
+     * reversibility, not this — a user who asks to squeeze is asking to drop the blanks.
+     */
+    fun squeezeAll(): Boolean {
+        var changed = false
+        regions.forEach { region ->
+            if (region.buffer.squeeze()) {
+                sync(region)
+                changed = true
+            }
+        }
+        if (changed) onChanged()
+        return changed
     }
 
     /**

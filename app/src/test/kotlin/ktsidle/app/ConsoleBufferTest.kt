@@ -136,4 +136,26 @@ class ConsoleBufferTest {
                 is IllegalArgumentException
         )
     }
+
+    /**
+     * Squeeze (ticket v4-04) is the one action that edits the model: unlike folding, the
+     * dropped lines are gone from [ConsoleBuffer.fullText] too.
+     */
+    @Test
+    fun `squeezing drops repeated blank lines from the model`() {
+        val buffer = buffer("a", "", "", "", "b", "", "c")
+
+        assertTrue(buffer.squeeze())
+
+        assertEquals("a\n\nb\n\nc\n", buffer.fullText())
+    }
+
+    @Test
+    fun `squeezing a region with nothing to drop changes nothing`() {
+        val buffer = buffer("a", "", "b")
+
+        assertFalse(buffer.squeeze())
+
+        assertEquals("a\n\nb\n", buffer.fullText())
+    }
 }

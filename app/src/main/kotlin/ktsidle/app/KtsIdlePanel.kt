@@ -278,6 +278,7 @@ class KtsIdlePanel(
         }
         // Clicking a `file:line` frame reveals that line in whichever tab owns the file.
         console.onJumpRequested = ::revealInEditor
+        console.onSaveRequested = ::saveConsoleAs
 
         addTab()
         installWindowShortcuts()
@@ -797,6 +798,24 @@ class KtsIdlePanel(
         }
     }
 
+    /**
+     * Saves everything the console holds — folded middles included — as plain text
+     * (ticket v4-04). The text goes out verbatim: it is a transcript, not a script, so
+     * neither ADR-0038's trailing line break nor line-ending conversion applies.
+     */
+    fun saveConsoleAs() {
+        val target = chooseConsoleTarget(currentTab().file) ?: return
+        if (target.exists() && !replacePrompt(target, "另存控制台", false)) return
+        try {
+            val outcome = ScriptFiles.writeCopy(target, console.fullText())
+            val suffix = if (outcome.atomic) "" else "（文件系统不支持原子保存）"
+            statusLabel.text = "控制台已保存 ${target.name}$suffix"
+        } catch (failure: Exception) {
+            statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
+            reportError("无法写入 ${target.name}：${failure.message ?: "未知原因"}")
+        }
+    }
+
     // ---- external changes (ticket 10) ---------------------------------------
 
     /** Called when the window regains focus: the file may have changed while we were away. */
@@ -1181,6 +1200,11 @@ class KtsIdlePanel(
         ) == 0
     }
 
+    /** Where the console's own text goes; null when the user cancels (ticket v4-04). */
+    internal var chooseConsoleTarget: (File?) -> File? = { current ->
+        ScriptDialogs.chooseConsoleSave(this, current, dialogDirectories)
+    }
+
     /** Failure and notice dialogs, so a headless test never opens a window. */
     internal var reportError: (String) -> Unit = { message ->
         JOptionPane.showMessageDialog(this, message, "KTS IDLE", JOptionPane.ERROR_MESSAGE)
@@ -1297,6 +1321,9 @@ class KtsIdlePanel(
     /**
      * Reveals a console frame in the tab that owns the file (ticket 09). A file that is no
      * longer open is not an error: the console line stays clickable and does nothing.
+     *
+     * A bare file name matches by name (ticket v4-04): diagnostics carry absolute paths, but
+     * text the user selected — `demo.kts:12` — carries whatever the script chose to print.
      */
     private fun revealInEditor(target: JumpTarget) {
         val path = target.path
@@ -1306,7 +1333,10 @@ class KtsIdlePanel(
         }
         // A scratch run has a path but no file bound to its tab (ADR-0032): its diagnostics
         // must still land in the document that produced them.
-        val owner = documents.firstOrNull { it.isBoundTo(path) || it.ranFrom(path) } ?: return
+        val bare = File(path).parent == null
+        val owner = documents.firstOrNull {
+            it.isBoundTo(path) || it.ranFrom(path) || (bare && it.file?.name == path)
+        } ?: return
         select(owner)
         owner.editor.reveal(target.line, target.column)
     }
