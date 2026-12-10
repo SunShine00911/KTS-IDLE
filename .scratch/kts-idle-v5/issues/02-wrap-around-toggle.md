@@ -2,7 +2,15 @@
 
 **What to build:** 查找条加 `环绕` 勾选（默认勾上，与 IDLE 一致）；关掉后到文件尾/头就停，不再绕回。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-10）
+
+**结果：** `Search.Options.wrap`（默认 `true`）+ `nextIndex(..., wrap)` / `indexAfter(..., wrap)` 在关掉时返回 `-1`；`FindBar` 第三个勾选 `环绕`（默认选中，`wrapBox`），取消会走 `onQueryChanged` 重算；面板 `findNext` 拿到 `-1` 时不移动、写「已到文件尾／文件开头，未环绕」，计数位保持 `3/3`。
+
+`-1` 的两义按 Q1 前的约定分开：`nextIndex` 只在「当前索引无效」时把 `-1` 当输入（返回起始项），只在「关环绕且到端点」时把 `-1` 当输出——面板那侧先判空匹配表，再判返回值，两义不相遇。
+
+用例：`SearchTest` 3 条（两端停住、中途照走、默认仍环绕）、`FindBarTest` 1 条（默认选中 + 取消后 `options().wrap`）、`KtsIdlePanelTest` 1 条（三处匹配、末处按 F3 不动且状态栏出提示）。
+
+**遗留：** 反向首次按下仍落到 `findMatches.lastIndex`（不看光标），由 03 接手；03 的 `indexBefore` 也要带 `wrap`。
 
 ## 现象
 

@@ -2,6 +2,7 @@ package ktsidle.app.editor
 
 import ktsidle.app.editor.Search.Options
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** Ticket 05: the search box is a plain-text matcher, so every rule is asserted directly. */
@@ -49,5 +50,35 @@ class SearchTest {
         assertEquals(0, Search.indexAfter(matches, 0))
         assertEquals(1, Search.indexAfter(matches, 4))
         assertEquals(0, Search.indexAfter(matches, 99), "past the end wraps to the first match")
+    }
+
+    /**
+     * With wrapping off, the end of the matches is a place to stop, not a place to turn
+     * around. -1 is what tells the caller "there is no next one" — the counters and the
+     * status line are the caller's job (ticket v5-02).
+     */
+    @Test
+    fun `with wrapping off the last match has no next one`() {
+        val matches = listOf(0 until 3, 8 until 11, 16 until 19)
+
+        assertEquals(-1, Search.nextIndex(matches, 2, wrap = false))
+        assertEquals(2, Search.nextIndex(matches, 1, wrap = false), "before the end it still steps")
+        assertEquals(-1, Search.indexAfter(matches, 18, wrap = false), "nothing after the caret")
+        assertEquals(-1, Search.indexAfter(matches, 99, wrap = false))
+    }
+
+    @Test
+    fun `with wrapping off the first match has no previous one`() {
+        val matches = listOf(0 until 3, 8 until 11, 16 until 19)
+
+        assertEquals(-1, Search.nextIndex(matches, 0, forward = false, wrap = false))
+        assertEquals(1, Search.nextIndex(matches, 2, forward = false, wrap = false))
+    }
+
+    /** The default is what the bar has always done: wrapping on, so nothing changes for anyone. */
+    @Test
+    fun `wrapping stays on by default`() {
+        assertTrue(Options().wrap)
+        assertEquals(0, Search.nextIndex(listOf(0 until 1, 2 until 3), 1, wrap = Options().wrap))
     }
 }

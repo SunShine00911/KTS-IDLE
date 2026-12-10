@@ -1575,11 +1575,19 @@ class KtsIdlePanel(
         if (!findBar.isVisible) showFind(replacing = false)
         ensureMatches()
         if (findMatches.isEmpty()) return
-        findIndex = if (findIndex !in findMatches.indices) {
-            if (forward) Search.indexAfter(findMatches, currentTab().editor.caretOffset()) else findMatches.lastIndex
+        val wrap = findBar.options().wrap
+        val next = if (findIndex !in findMatches.indices) {
+            if (forward) Search.indexAfter(findMatches, currentTab().editor.caretOffset(), wrap) else findMatches.lastIndex
         } else {
-            Search.nextIndex(findMatches, findIndex, forward)
+            Search.nextIndex(findMatches, findIndex, forward, wrap)
         }
+        if (next < 0) {
+            // Nothing moved, so the counter still says where the caret is. Saying it out loud is
+            // the whole point of the switch: silence here reads as "the file has no other match".
+            statusLabel.text = if (forward) "已到文件尾，未环绕" else "已到文件开头，未环绕"
+            return
+        }
+        findIndex = next
         currentTab().editor.select(findMatches[findIndex])
         updateFindCounter()
     }

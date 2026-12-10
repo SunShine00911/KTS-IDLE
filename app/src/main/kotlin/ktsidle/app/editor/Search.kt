@@ -6,7 +6,12 @@ package ktsidle.app.editor
  */
 object Search {
 
-    data class Options(val caseSensitive: Boolean = false, val wholeWord: Boolean = false)
+    data class Options(
+        val caseSensitive: Boolean = false,
+        val wholeWord: Boolean = false,
+        /** `Wrap around` in IDLE's dialog: on by default, off means "stop at the end". */
+        val wrap: Boolean = true
+    )
 
     /** Half-open ranges (`first until last`), left to right, never overlapping. */
     fun findAll(text: String, query: String, options: Options = Options()): List<IntRange> {
@@ -29,18 +34,31 @@ object Search {
 
     /**
      * The match after [index] in document order, wrapping at the end. -1 means "no match is
-     * current yet", which is how the first F3 lands on the first match.
+     * current yet", which is how the first F3 lands on the first match — and, with [wrap] off,
+     * also "there is no next one": the end of the list is a place to stop, not to turn around.
      */
-    fun nextIndex(matches: List<IntRange>, index: Int, forward: Boolean = true): Int {
+    fun nextIndex(matches: List<IntRange>, index: Int, forward: Boolean = true, wrap: Boolean = true): Int {
         if (matches.isEmpty()) return -1
         if (index !in matches.indices) return if (forward) 0 else matches.lastIndex
-        return if (forward) (index + 1) % matches.size else (index - 1 + matches.size) % matches.size
+        if (forward) {
+            if (index + 1 < matches.size) return index + 1
+            return if (wrap) 0 else -1
+        }
+        if (index - 1 >= 0) return index - 1
+        return if (wrap) matches.lastIndex else -1
     }
 
-    /** Index of the first match at or after [offset]; the caret decides where the search resumes. */
-    fun indexAfter(matches: List<IntRange>, offset: Int): Int {
+    /**
+     * Index of the first match at or after [offset]; the caret decides where the search
+     * resumes. With [wrap] off, a caret past the last match has nothing left to find.
+     */
+    fun indexAfter(matches: List<IntRange>, offset: Int, wrap: Boolean = true): Int {
         val found = matches.indexOfFirst { it.first >= offset }
-        return if (found >= 0) found else 0
+        return when {
+            found >= 0 -> found
+            wrap -> 0
+            else -> -1
+        }
     }
 
     private fun isWholeWord(text: String, start: Int, end: Int): Boolean {

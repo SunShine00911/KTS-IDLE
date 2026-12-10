@@ -7,6 +7,7 @@ import javax.swing.JComponent
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -61,5 +62,21 @@ class FindBarTest {
         run(action, bar)
 
         assertEquals(1, closed)
+    }
+
+    /**
+     * Wrapping is on by default because the alternative is what people notice: IDLE's own
+     * `wrapvar` starts `True`, and a search that silently stops at the end of the file reads
+     * as "the file has no other match" when it may have plenty above.
+     */
+    @Test
+    fun `the wrap box starts checked and reaches the search options`() {
+        val bar = FindBar()
+
+        assertTrue(bar.options().wrap, "wrapping must be the default, like IDLE's wrapvar")
+
+        SwingUtilities.invokeAndWait { bar.wrapBoxView().doClick() }
+
+        assertEquals(false, bar.options().wrap)
     }
 }

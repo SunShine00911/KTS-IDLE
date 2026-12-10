@@ -1894,6 +1894,25 @@ class KtsIdlePanelTest {
     }
 
     @Test
+    fun `with wrapping off f3 stops at the last match and says so`() {
+        val panel = panelWithText("foo\nfoo\nfoo\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        onEdt { panel.findBarView().wrapBoxView().doClick() }
+
+        repeat(3) {
+            panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        }
+        assertEquals(3, panel.editorView().selectionLine(), "three presses land on the third match")
+
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+
+        assertEquals(3, panel.editorView().selectionLine(), "the last match is the end, not a turn-around")
+        assertEquals("3/3", panel.findBarView().counterText())
+        assertEquals("已到文件尾，未环绕", panel.statusText(), "stopping silently would read as a bug")
+    }
+
+    @Test
     fun `replace all rewrites every match and undoes in one step`() {
         val panel = panelWithText("foo bar\nfoo baz\n")
         panel.showFind(replacing = true)
