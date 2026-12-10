@@ -4,7 +4,7 @@
 
 > 解压即用、能跑 `.kts` 也能当 Shell 用的 Kotlin 开发环境。
 
-**当前版本：0.2.0-alpha.1（Kotlin 2.4.21）** · [发行说明](./docs/releases/0.2.0-alpha.1.md) · 预发布，功能未冻结 · 先读下面的[已知问题](#已知问题与局限)。
+**当前版本：0.2.0-alpha.2（Kotlin 2.4.21）** · [发行说明](./docs/releases/0.2.0-alpha.2.md) · 预发布，功能未冻结 · 先读下面的[已知问题](#已知问题与局限)。
 
 ## 这是什么
 
@@ -14,7 +14,7 @@
 
 ## 快速开始
 
-1. 解压 `kts-idle-0.2.0-alpha.1.zip` 到任意目录。脚本文件名含空格可以正常打开、运行。
+1. 解压 `kts-idle-0.2.0-alpha.2.zip` 到任意目录。脚本文件名含空格可以正常打开、运行。
 2. Windows 双击 `bin\kts-idle.bat`；macOS / Linux 用 `bin/kts-idle`（见[平台](#平台与版本)）。
 3. 文件 → 打开 → `examples/demo.kts`，按 **F5**。
 4. 在控制台底部输入 `greeting` 回车——Shell 里能读到脚本里的变量。
