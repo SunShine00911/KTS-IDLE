@@ -1913,6 +1913,39 @@ class KtsIdlePanelTest {
     }
 
     @Test
+    fun `shift-f3 starts at the caret and walks up`() {
+        val panel = panelWithText("foo\nfoo\nfoo\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        onEdt { panel.editorView().placeCaret(5) } // end of the second line
+
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "prev"))
+
+        assertEquals(2, panel.editorView().selectionLine(), "the nearest match above the caret, not the last one")
+    }
+
+    @Test
+    fun `shift-f3 with nothing above wraps to the last match unless wrapping is off`() {
+        val panel = panelWithText("foo\nfoo\nfoo\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        onEdt { panel.editorView().placeCaret(0) }
+
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "prev"))
+        assertEquals(3, panel.editorView().selectionLine(), "wrapping on: the search continues from the bottom")
+
+        onEdt {
+            panel.editorView().placeCaret(0)
+            panel.findBarView().wrapBoxView().doClick()
+            panel.findBarView().setQuery("foo") // a new search, so the caret decides again
+        }
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "prev"))
+
+        assertEquals(0, panel.editorView().caretOffset(), "wrapping off: the caret stays where it was")
+        assertEquals("已到文件开头，未环绕", panel.statusText())
+    }
+
+    @Test
     fun `replace all rewrites every match and undoes in one step`() {
         val panel = panelWithText("foo bar\nfoo baz\n")
         panel.showFind(replacing = true)

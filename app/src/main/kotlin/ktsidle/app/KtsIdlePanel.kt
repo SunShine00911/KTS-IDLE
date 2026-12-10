@@ -1577,7 +1577,8 @@ class KtsIdlePanel(
         if (findMatches.isEmpty()) return
         val wrap = findBar.options().wrap
         val next = if (findIndex !in findMatches.indices) {
-            if (forward) Search.indexAfter(findMatches, currentTab().editor.caretOffset(), wrap) else findMatches.lastIndex
+            val caret = currentTab().editor.caretOffset()
+            if (forward) Search.indexAfter(findMatches, caret, wrap) else Search.indexBefore(findMatches, caret, wrap)
         } else {
             Search.nextIndex(findMatches, findIndex, forward, wrap)
         }

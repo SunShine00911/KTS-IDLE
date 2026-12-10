@@ -81,4 +81,31 @@ class SearchTest {
         assertTrue(Options().wrap)
         assertEquals(0, Search.nextIndex(listOf(0 until 1, 2 until 3), 1, wrap = Options().wrap))
     }
+
+    /**
+     * Going backwards starts at the caret, not at the end of the file (ticket v5-03).
+     *
+     * Strictly before: a caret sitting on a match's first character must step past it, or
+     * Shift+F3 would keep re-selecting the match the reader is already looking at.
+     */
+    @Test
+    fun `going back resumes before the caret`() {
+        val matches = listOf(0 until 3, 8 until 11, 16 until 19)
+
+        assertEquals(-1, Search.indexBefore(emptyList(), 0))
+        assertEquals(-1, Search.indexBefore(matches, 0, wrap = false), "nothing above the first match")
+        assertEquals(0, Search.indexBefore(matches, 4))
+        assertEquals(1, Search.indexBefore(matches, 10), "the match the caret sits inside is not skipped")
+        assertEquals(0, Search.indexBefore(matches, 8), "a caret on the first character steps past that match")
+        assertEquals(1, Search.indexBefore(matches, 16))
+    }
+
+    /** With wrapping on, running out of matches above means continuing from the bottom. */
+    @Test
+    fun `going back with nothing above falls to the last match unless wrapping is off`() {
+        val matches = listOf(0 until 3, 8 until 11, 16 until 19)
+
+        assertEquals(2, Search.indexBefore(matches, 0, wrap = true))
+        assertEquals(-1, Search.indexBefore(matches, 0, wrap = false))
+    }
 }

@@ -61,6 +61,23 @@ object Search {
         }
     }
 
+    /**
+     * Index of the last match that starts strictly before [offset]: the caret decides where a
+     * backward search resumes, and a caret sitting on a match's first character steps past it
+     * instead of re-selecting what the reader is already looking at.
+     *
+     * With [wrap] off, running out of matches above means "stop"; with it on, continue from
+     * the bottom, which is what F3 has always done.
+     */
+    fun indexBefore(matches: List<IntRange>, offset: Int, wrap: Boolean = true): Int {
+        val found = matches.indexOfLast { it.first < offset }
+        return when {
+            found >= 0 -> found
+            wrap && matches.isNotEmpty() -> matches.lastIndex
+            else -> -1
+        }
+    }
+
     private fun isWholeWord(text: String, start: Int, end: Int): Boolean {
         val before = if (start == 0) null else text[start - 1]
         val after = if (end >= text.length) null else text[end]

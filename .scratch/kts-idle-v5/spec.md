@@ -24,7 +24,7 @@
 | --- | --- | --- | --- | --- |
 | 01 | [查找/替换缺正则](./issues/01-regex-in-find.md) | 三个勾选只做了两个；`\1` 组展开、编译错误定位一并没有 | Q1 三项已定 | `ready-for-agent` |
 | 02 | [环绕没有开关](./issues/02-wrap-around-toggle.md) | `nextIndex` 取模，永远绕回 | 无 | `done` |
-| 03 | [反向查找忽略光标](./issues/03-find-previous-from-caret.md) | 首次 Shift+F3 跳到文件最后一个匹配 | Q1 已定 | `ready-for-agent` |
+| 03 | [反向查找忽略光标](./issues/03-find-previous-from-caret.md) | 首次 Shift+F3 跳到文件最后一个匹配 | Q1 已定 | `done` |
 | 04 | [Shell 正文不能查找](./issues/04-find-in-shell-text.md) | 只读面板没有查找入口，长输出只能肉眼翻 | Q1 三项已定 | `ready-for-agent` |
 | 05 | [两流没在写入端合并](./issues/05-interleaved-output-at-write-end.md) | ~~`print("loading")` 后紧跟 stderr 整行，错误先出现~~ 实测不成立：`PrintStream` 每次写都 flush | 无（已证伪） | `wontfix` |
 | 06 | [残行兜底不是定时器](./issues/06-partial-line-timer.md) | ~~只写一次的半行，静默期间一直不可见~~ 实测不成立：`print` 返回时已发出 | 无（已证伪） | `wontfix` |
