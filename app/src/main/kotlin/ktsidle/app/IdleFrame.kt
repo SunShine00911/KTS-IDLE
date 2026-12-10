@@ -21,7 +21,8 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
     val panel = KtsIdlePanel(
         session,
         textSize = TextSize(settings),
-        editorPreferences = EditorPreferences(settings)
+        editorPreferences = EditorPreferences(settings),
+        dialogDirectories = DialogDirectories(settings)
     )
 
     init {

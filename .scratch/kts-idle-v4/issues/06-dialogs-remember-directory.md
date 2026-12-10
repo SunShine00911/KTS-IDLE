@@ -2,7 +2,17 @@
 
 **What to build:** 文件对话框从「上次用过的地方」开始，而不是每次都从系统默认目录。
 
-**Status:** ready-for-agent（2026-12-10，Q4 定为「落盘记上次目录」）
+**Status:** done（2026-12-10）
+
+## Comments
+
+**起点优先级照决策实现，没有为了「更聪明」改顺序。** 上次目录压过当前文件目录，是因为用户刚在这堆文件里干过活；而「文档在哪就从哪开始」在打开第二个目录的文件时反而更绕。
+
+**只记目录，不记文件。** `remember` 取 `parentFile`，并且只在它仍是目录时写入——一个指向已拔掉的移动盘或已删目录的记忆会在 `start` 里被跳过，退回下一档。
+
+**`ScriptDialogs` 的两个入口都改成接收 `DialogDirectories`**，顺带把「保存对话框预选文件名」从 `File("script.kts")`（相对路径，落在 JVM 工作目录）改成起点目录下的 `current?.name ?: script.kts`。
+
+**面板默认值仍是内存版**，与 `TextSize` / `EditorPreferences` 的约定一致：测试与 `--acceptance` 不写用户注册表，`IdleFrame` 才传 `PrefsSettings`。
 
 ## 现象
 

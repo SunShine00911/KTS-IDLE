@@ -82,7 +82,12 @@ class KtsIdlePanel(
      */
     private val editorPreferences: EditorPreferences = EditorPreferences(MemorySettings()),
     /** Where Find in Files starts next time (ticket 01); per-user, like the run arguments. */
-    private val searchPreferences: SearchPreferences = SearchPreferences()
+    private val searchPreferences: SearchPreferences = SearchPreferences(),
+    /**
+     * Where Open and Save As start (ticket v4-06). In-memory by default so tests never write
+     * the user's registry; `IdleFrame` passes the stored one.
+     */
+    private val dialogDirectories: DialogDirectories = DialogDirectories()
 ) : JPanel(BorderLayout()) {
 
     private val console = ConsoleView(textSize)
@@ -225,7 +230,7 @@ class KtsIdlePanel(
         KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.ALT_DOWN_MASK)
     ) { saveCopyAs() }
     val openAction: Action = action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcut)) {
-        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel)?.let(::loadScript)
+        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel, dialogDirectories)?.let(::loadScript)
     }
     val saveAction: Action = action("保存", KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut)) { saveScript() }
     val saveAsAction: Action = action(
@@ -1056,7 +1061,7 @@ class KtsIdlePanel(
 
     /** Where "save as" points; null when the user cancels. */
     internal var chooseSaveTarget: (File?) -> File? = { current ->
-        ScriptDialogs.chooseScriptToSave(this, current)
+        ScriptDialogs.chooseScriptToSave(this, current, dialogDirectories)
     }
 
     /** The file vanished from disk while the tab held it (ticket 34). */

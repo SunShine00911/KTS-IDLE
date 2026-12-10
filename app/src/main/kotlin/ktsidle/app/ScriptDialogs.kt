@@ -19,16 +19,18 @@ import javax.swing.filechooser.FileNameExtensionFilter
 /** File chooser dialogs for `.kts` scripts, kept apart from the panel's state machine. */
 internal object ScriptDialogs {
 
-    fun chooseScriptToOpen(parent: Component): File? {
-        val chooser = chooser("打开脚本")
-        return if (chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+    fun chooseScriptToOpen(parent: Component, directories: DialogDirectories): File? {
+        val chooser = chooser("打开脚本", directories, current = null)
+        val chosen = if (chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+        chosen?.let(directories::remember)
+        return chosen
     }
 
-    fun chooseScriptToSave(parent: Component, current: File?): File? {
-        val chooser = chooser("另存为").apply {
-            selectedFile = current ?: File("script.kts")
-        }
-        return if (chooser.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+    fun chooseScriptToSave(parent: Component, current: File?, directories: DialogDirectories): File? {
+        val chooser = chooser("另存为", directories, current)
+        val chosen = if (chooser.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+        chosen?.let(directories::remember)
+        return chosen
     }
 
     /**
@@ -92,8 +94,24 @@ internal object ScriptDialogs {
     /** What the dialog collected: the raw argument line and the raw standard input. */
     data class RunInputs(val arguments: String, val stdin: String)
 
-    private fun chooser(title: String) = JFileChooser().apply {
-        dialogTitle = title
-        fileFilter = FileNameExtensionFilter("Kotlin 脚本 (*.kts)", ScriptFiles.EXTENSION)
-    }
+    /**
+     * The starting directory comes from [directories] (ticket v4-06), not from the chooser's
+     * own default: `new JFileChooser()` starts in the last place the *JVM* used, which after
+     * a launcher-driven start is not a place the user has ever been.
+     */
+    private fun chooser(title: String, directories: DialogDirectories, current: File?): JFileChooser =
+        JFileChooser().apply {
+            dialogTitle = title
+            fileFilter = FileNameExtensionFilter("Kotlin 脚本 (*.kts)", ScriptFiles.EXTENSION)
+            directories.start(current)?.let { start ->
+                currentDirectory = start
+                // A save dialog that starts in the right folder still needs a *name* to
+                // preselect; keeping the document's own name is what makes "save as a variant"
+                // one keystroke away.
+                selectedFile = File(start, current?.name ?: DEFAULT_NAME)
+            }
+        }
+
+    /** A save dialog with nothing to suggest still needs a plausible file name. */
+    private const val DEFAULT_NAME = "script.kts"
 }
