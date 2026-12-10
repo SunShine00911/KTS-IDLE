@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.editor.Search
 import ktsidle.core.Log
 import java.io.File
 import java.nio.file.FileSystems
@@ -25,7 +26,9 @@ internal data class SearchOutcome(
     val truncated: Boolean = false,
     val skippedFiles: Int = 0,
     val scannedFiles: Int = 0,
-    val cancelled: Boolean = false
+    val cancelled: Boolean = false,
+    /** Set when the query was a pattern and the pattern does not compile; nothing was read. */
+    val error: String? = null
 )
 
 /**
@@ -50,12 +53,17 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         query: String,
         caseSensitive: Boolean,
         wholeWord: Boolean,
+        regex: Boolean = false,
         cancel: () -> Boolean = { false },
         onBatch: (List<FileHit>) -> Unit = {}
     ): SearchOutcome {
         if (query.isBlank()) return SearchOutcome()
         val matcher = matcherFor(glob)
-        val pattern = patternFor(query, caseSensitive, wholeWord)
+        val pattern = try {
+            patternFor(query, caseSensitive, wholeWord, regex)
+        } catch (broken: java.util.regex.PatternSyntaxException) {
+            return SearchOutcome(error = Search.errorText(broken))
+        }
 
         val hits = mutableListOf<FileHit>()
         var skipped = 0
@@ -160,10 +168,23 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
      * and `\w` is ASCII unless asked otherwise, which would make `整词` behave differently for
      * a name with an accent.
      */
-    private fun patternFor(query: String, caseSensitive: Boolean, wholeWord: Boolean): Pattern {
+    /**
+     * The query as a [Pattern]. Off by default the query is quoted — a file walk that treats
+     * `(` as a syntax error would be unusable for looking up punctuation.
+     *
+     * With [regex] on, the pattern is the user's, wrapped for 整词 exactly the way the find bar
+     * wraps it (`Search.compile`) so the two searches cannot disagree about what 整词 means.
+     */
+    private fun patternFor(query: String, caseSensitive: Boolean, wholeWord: Boolean, regex: Boolean): Pattern {
+        val flags = if (caseSensitive) 0 else Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+        if (regex) {
+            // One rule book for 整词: the find bar's own compiler decides how the query is
+            // wrapped, so the two searches cannot disagree about what the box means.
+            val cooked = Search.compile(query, Search.Options(caseSensitive, wholeWord, regex = true))
+            return Pattern.compile(cooked.regex.pattern, flags)
+        }
         val quoted = Pattern.quote(query)
         val body = if (wholeWord) "(?<![\\p{L}\\p{N}_$])$quoted(?![\\p{L}\\p{N}_$])" else quoted
-        val flags = if (caseSensitive) 0 else Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
         return Pattern.compile(body, flags)
     }
 

@@ -1962,6 +1962,33 @@ class KtsIdlePanelTest {
     }
 
     @Test
+    fun `replace all expands groups when the regex box is checked`() {
+        val panel = panelWithText("a.b(c)\nx.y(z)\n")
+        panel.showFind(replacing = true)
+        panel.findBarView().setQuery("(\\w+)\\.(\\w+)\\((\\w+)\\)")
+        onEdt { panel.findBarView().regexBoxView().doClick() }
+        panel.findBarView().setReplacement("\\2(\\1, \\3)")
+
+        panel.findBarView().let { bar -> bar.onReplaceAll() }
+
+        assertEquals("b(a, c)\ny(x, z)\n", panel.scriptText())
+
+        panel.editorView().undo()
+        assertEquals("a.b(c)\nx.y(z)\n", panel.scriptText(), "one undo must take all of it back")
+    }
+
+    @Test
+    fun `a broken pattern is reported in the counter instead of the event thread`() {
+        val panel = panelWithText("val a = 1\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("(\\w+")
+        onEdt { panel.findBarView().regexBoxView().doClick() }
+
+        assertTrue("模式错误" in panel.findBarView().counterText(), panel.findBarView().counterText())
+        assertEquals("val a = 1\n", panel.scriptText(), "nothing was edited")
+    }
+
+    @Test
     fun `go to line accepts a line or a line and column`() {
         val panel = panelWithText("one\ntwo\nthree\n")
         panel.linePrompt = { "2:3" }

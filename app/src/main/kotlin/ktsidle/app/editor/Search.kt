@@ -1,8 +1,14 @@
 package ktsidle.app.editor
 
+import java.util.regex.PatternSyntaxException
+
 /**
- * Plain-text search for the find bar (ticket 05). No regular expressions: the field is a
- * search box, not a query language, and a user typing `(` should not get a syntax error.
+ * Search for the find bar (ticket 05) and the file walker (ticket 01).
+ *
+ * The field is a search box by default: a `(` typed with `正则` unchecked stays a character.
+ * With it checked it is a query language, and half of every pattern in progress is invalid —
+ * so a broken pattern comes back as [Result.error], never as an exception thrown into the
+ * event thread that is still typing.
  */
 object Search {
 
@@ -10,12 +16,102 @@ object Search {
         val caseSensitive: Boolean = false,
         val wholeWord: Boolean = false,
         /** `Wrap around` in IDLE's dialog: on by default, off means "stop at the end". */
-        val wrap: Boolean = true
+        val wrap: Boolean = true,
+        /** `Regular expression` in IDLE's dialog: off by default, same as IDLE's `revar`. */
+        val regex: Boolean = false
+    )
+
+    /** A compiled pattern, kept so a replacement can expand `\1` against the same rules. */
+    class Compiled internal constructor(val regex: Regex)
+
+    /**
+     * What a search produced. [error] is the only thing a caller must look at before using
+     * [ranges]: an invalid pattern has no ranges and says why.
+     */
+    data class Result(
+        val ranges: List<IntRange> = emptyList(),
+        val error: String? = null,
+        val compiled: Compiled? = null
     )
 
     /** Half-open ranges (`first until last`), left to right, never overlapping. */
-    fun findAll(text: String, query: String, options: Options = Options()): List<IntRange> {
-        if (query.isEmpty()) return emptyList()
+    fun findAll(text: String, query: String, options: Options = Options()): List<IntRange> =
+        find(text, query, options).ranges
+
+    fun find(text: String, query: String, options: Options = Options()): Result {
+        if (query.isEmpty()) return Result()
+        if (!options.regex) return Result(literalMatches(text, query, options))
+        val compiled = try {
+            compile(query, options)
+        } catch (broken: PatternSyntaxException) {
+            return Result(error = errorText(broken))
+        }
+        val ranges = compiled.regex.findAll(text)
+            .map { it.range }
+            .filterNot { it.isEmpty() } // `a*` matches the gap between characters; a gap has nothing to show
+            .toList()
+        return Result(ranges, compiled = compiled)
+    }
+
+    /**
+     * Compiles [query] as a pattern, wrapping it for `整词` the way IDLE's `getcookedpat` does.
+     *
+     * The raw pattern is compiled first on purpose: a syntax error then points at the character
+     * the user just typed, instead of five characters into `\b(?:`.
+     */
+    fun compile(query: String, options: Options): Compiled {
+        val raw = Regex(query, flags(options))
+        if (!options.wholeWord) return Compiled(raw)
+        return Compiled(Regex("\\b(?:$query)\\b", flags(options)))
+    }
+
+    /** One sentence a person can act on, with the offset where the pattern stopped making sense. */
+    fun errorText(broken: PatternSyntaxException): String {
+        val description = broken.description.orEmpty()
+        val index = broken.index
+        return if (index >= 0) "模式错误 @$index：$description" else "模式错误：$description"
+    }
+
+    /**
+     * The text to insert at [range]: [template] verbatim outside regex mode, group-expanded in it.
+     *
+     * `\0` is the whole match and `\1`..`\9` are the groups — Python's spelling, because IDLE
+     * is the model and `$1` is the one people get wrong after switching.
+     */
+    fun expandAt(text: String, compiled: Compiled?, range: IntRange, template: String): String {
+        if (compiled == null) return template
+        val match = compiled.regex.find(text, range.first) ?: return template
+        if (match.range != range) return template
+        return expand(template, match)
+    }
+
+    fun expand(template: String, match: MatchResult): String {
+        val out = StringBuilder(template.length)
+        var i = 0
+        while (i < template.length) {
+            val char = template[i]
+            val next = template.getOrNull(i + 1)
+            if (char == '\\' && next != null && next.isDigit()) {
+                val group = next - '0'
+                out.append(if (group < match.groupValues.size) match.groupValues[group] else "")
+                i += 2
+                continue
+            }
+            if (char == '\\' && next == '\\') {
+                out.append('\\')
+                i += 2
+                continue
+            }
+            out.append(char)
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun flags(options: Options): Set<RegexOption> =
+        if (options.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+
+    private fun literalMatches(text: String, query: String, options: Options): List<IntRange> {
         val haystack = if (options.caseSensitive) text else text.lowercase()
         val needle = if (options.caseSensitive) query else query.lowercase()
         val found = mutableListOf<IntRange>()

@@ -2,7 +2,15 @@
 
 **What to build:** 查找条加第三个勾选 `正则`（默认关），非正则路径保持现状不变。
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-10）
+
+**结果（按 Q1 三项落地，其中一项与 IDLE 不一致，见下）：**
+1. `Search.Options.regex`（默认关）。`Search.find` 返回 `Result(ranges, error, compiled)`；正则路径先按原文编译（错误偏移落在用户实际打错的位置），再按整词包裹。
+2. 替换走 `Search.expand`：`\0` 整段、`\1..\9` 组、`\\` → 一个反斜杠，其余反斜杠原样。`ScriptEditor.replaceAll(edits: List<Pair<IntRange, String>>)` 支持逐段不同替换文本，仍是**一次** `applyTextEdit`，所以 `Ctrl+Z` 一次撤回。
+3. 编译失败写进计数位（`模式错误 @1：Unclosed group`），面板不抛异常；`SearchInFiles` 编译失败写进对话框状态栏，且**不读任何文件**（`scannedFiles = 0`）。
+4. `FindBar` / `FindInFilesWindow` 各加第三个勾选 `正则`；查找条打开文件内查找时，把当前三个勾选作为种子传过去。
+
+**与 IDLE 不一致的一处（已知差异，不改）：** IDLE 在「整词 + `(?i)foo`」时报 `global flags not at the start`，因为 Python 要求全局标志在模式最前、而整词包裹把 `\b(?:` 放在前面。Java 允许内联标志出现在模式中间，所以我们直接命中。这属于我们多给的能力，记进台账措辞，不人为复刻那条错误。
 
 **决策（2026-12-10，用户确认，三项均按推荐）：**
 1. **`\1` 只做 `\1..\9` 与 `\0`**，不做 `\g<name>` 命名组——那要自己解析 `m.expand` 的语法，日常重排用不到。

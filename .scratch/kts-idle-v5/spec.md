@@ -1,6 +1,6 @@
 # KTS IDLE v5 — 规格：台账判错收口批次
 
-**Status:** 就绪（2026-12-10）。条目已列完：**7 处判错，拆出 10 单**；九项 Q1 全部定案，其中 05/06 两单在实测中**被证伪**（`wontfix`），其余 8 单 `ready-for-agent`。第 7 项（上下文帮助出处）只需改台账、不产生工单。已完成：09、07、10、08。
+**Status:** 就绪（2026-12-10）。条目已列完：**7 处判错，拆出 10 单**；九项 Q1 全部定案，其中 05/06 两单在实测中**被证伪**（`wontfix`），其余 8 单 `ready-for-agent`。第 7 项（上下文帮助出处）只需改台账、不产生工单。已完成：09、07、10、08、02、03、01。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)（IDLE 源码是范围上限）+ 各条现有 ADR
 **前身:** v4（实测修复批次，六项全 `done`，已发版为 `0.2.0-alpha.2`——不是 `0.2.1`）
@@ -22,7 +22,7 @@
 
 | # | 工单 | 现象 | 决策 | 状态 |
 | --- | --- | --- | --- | --- |
-| 01 | [查找/替换缺正则](./issues/01-regex-in-find.md) | 三个勾选只做了两个；`\1` 组展开、编译错误定位一并没有 | Q1 三项已定 | `ready-for-agent` |
+| 01 | [查找/替换缺正则](./issues/01-regex-in-find.md) | 三个勾选只做了两个；`\1` 组展开、编译错误定位一并没有 | Q1 三项已定 | `done` |
 | 02 | [环绕没有开关](./issues/02-wrap-around-toggle.md) | `nextIndex` 取模，永远绕回 | 无 | `done` |
 | 03 | [反向查找忽略光标](./issues/03-find-previous-from-caret.md) | 首次 Shift+F3 跳到文件最后一个匹配 | Q1 已定 | `done` |
 | 04 | [Shell 正文不能查找](./issues/04-find-in-shell-text.md) | 只读面板没有查找入口，长输出只能肉眼翻 | Q1 三项已定 | `ready-for-agent` |

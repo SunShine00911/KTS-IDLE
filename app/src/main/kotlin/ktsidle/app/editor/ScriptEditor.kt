@@ -405,6 +405,10 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     fun findMatches(query: String, options: Search.Options): List<IntRange> =
         Search.findAll(text(), query, options)
 
+    /** The same search, with the error a broken pattern produces and the pattern itself. */
+    fun findResult(query: String, options: Search.Options): Search.Result =
+        Search.find(text(), query, options)
+
     /** Paints every match; marks live in the highlighter, never in the document. */
     fun showMatches(ranges: List<IntRange>) {
         clearMatchMarks()
@@ -433,14 +437,21 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
      * Replaces every match in one step (ticket 05). Doing it as N separate edits would make
      * `Ctrl+Z` walk back N times, which is not what undoing "replace all" means.
      */
-    fun replaceAll(ranges: List<IntRange>, replacement: String, label: String = "全部替换"): Int {
-        if (ranges.isEmpty()) return 0
+    fun replaceAll(ranges: List<IntRange>, replacement: String, label: String = "全部替换"): Int =
+        replaceAll(ranges.map { it to replacement }, label)
+
+    /**
+     * The same, with one replacement per match — what a regex needs, because `\1` means a
+     * different string for every hit.
+     */
+    fun replaceAll(edits: List<Pair<IntRange, String>>, label: String = "全部替换"): Int {
+        if (edits.isEmpty()) return 0
         var updated = text()
-        ranges.sortedByDescending { it.first }.forEach { range ->
+        edits.sortedByDescending { it.first.first }.forEach { (range, replacement) ->
             updated = updated.replaceRange(range.first, range.last + 1, replacement)
         }
         applyTextEdit(updated, label)
-        return ranges.size
+        return edits.size
     }
 
     fun toggleComment(): Boolean = applyLineEdit("注释") { start, end ->

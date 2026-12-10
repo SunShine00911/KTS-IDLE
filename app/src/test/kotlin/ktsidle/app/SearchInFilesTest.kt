@@ -31,9 +31,10 @@ class SearchInFilesTest {
         glob: String = "*.kts",
         caseSensitive: Boolean = true,
         wholeWord: Boolean = false,
+        regex: Boolean = false,
         limit: Int = SearchInFiles.DEFAULT_LIMIT,
         cancel: () -> Boolean = { false }
-    ): SearchOutcome = SearchInFiles(limit).run(dir, glob, query, caseSensitive, wholeWord, cancel)
+    ): SearchOutcome = SearchInFiles(limit).run(dir, glob, query, caseSensitive, wholeWord, regex, cancel)
 
     @Test
     fun `reports one hit per matching line with its line and column`() {
@@ -189,5 +190,33 @@ class SearchInFilesTest {
         preferences.glob = "   "
 
         assertEquals("*.kts", preferences.glob)
+    }
+
+    @Test
+    fun `a pattern query matches by pattern when the box is checked`() {
+        write("a.kts", "val one = 1\nval two = 2\n")
+
+        val outcome = search("val \\w+ = \\d", regex = true)
+
+        assertEquals(listOf(1, 2), outcome.hits.map { it.line }, "literal matching would find nothing here")
+    }
+
+    /** A pattern in progress is the normal state of that field, so it cannot throw. */
+    @Test
+    fun `a broken pattern is reported instead of read as a file walk`() {
+        write("a.kts", "anything\n")
+
+        val outcome = search("(", regex = true)
+
+        assertTrue(outcome.hits.isEmpty())
+        assertTrue(outcome.error!!.contains("@1"), outcome.error)
+        assertEquals(0, outcome.scannedFiles, "nothing should be read when the pattern does not compile")
+    }
+
+    @Test
+    fun `without the box a bracket is just a bracket`() {
+        write("a.kts", "print(\"x\")\n")
+
+        assertEquals(1, search("(").hits.size)
     }
 }

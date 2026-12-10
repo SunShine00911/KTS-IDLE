@@ -31,6 +31,7 @@ class FindBar : JPanel(BorderLayout()) {
     private val counter = JLabel("")
     private val caseBox = JCheckBox("区分大小写")
     private val wordBox = JCheckBox("整词")
+    private val regexBox = JCheckBox("正则")
     private val wrapBox = JCheckBox("环绕", true)
     private val replaceRow = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0))
     private val history = mutableListOf<String>()
@@ -55,6 +56,7 @@ class FindBar : JPanel(BorderLayout()) {
         findRow.add(counter)
         findRow.add(caseBox)
         findRow.add(wordBox)
+        findRow.add(regexBox)
         findRow.add(wrapBox)
         findRow.add(JButton("下一个").apply { isFocusable = false; addActionListener { onNext() } })
         findRow.add(JButton("全部选中").apply { isFocusable = false; addActionListener { onSelectAll() } })
@@ -78,6 +80,7 @@ class FindBar : JPanel(BorderLayout()) {
         replaceField.document.addDocumentListener(watcher)
         caseBox.addActionListener { onQueryChanged() }
         wordBox.addActionListener { onQueryChanged() }
+        regexBox.addActionListener { onQueryChanged() }
         wrapBox.addActionListener { onQueryChanged() }
 
         // Enter walks the matches; Shift+Enter walks back; Alt+Enter takes them all.
@@ -127,10 +130,14 @@ class FindBar : JPanel(BorderLayout()) {
         }
     }
 
-    fun options(): Search.Options = Search.Options(caseBox.isSelected, wordBox.isSelected, wrapBox.isSelected)
+    fun options(): Search.Options =
+        Search.Options(caseBox.isSelected, wordBox.isSelected, wrapBox.isSelected, regexBox.isSelected)
 
     /** Test seam: the box that decides whether stepping past the last match turns around. */
     internal fun wrapBoxView(): JCheckBox = wrapBox
+
+    /** Test seam: the box that turns the query into a pattern. */
+    internal fun regexBoxView(): JCheckBox = regexBox
 
     fun query(): String = queryField.text
 

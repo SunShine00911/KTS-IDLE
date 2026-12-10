@@ -37,11 +37,11 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Undo / Redo | `undo.py` 按字符类合并 | 齐（ADR-0040） | 对齐 |
 | Select All / Cut / Copy / Paste | 标准绑定 | 齐 | 对齐 |
 | Find… / Find Again / Find Selection | `search.py`；三个勾选在 `searchbase.py:172-176` | 查找条：区分大小写 / 整词、计数、Ctrl+F3 用选区、↑/↓ 历史 | 对齐（形态差异：方向由 Shift+F3／「查找上一个」表达，不做 Up/Down 单选；不含下面一行 `Regular expression`） |
-| Regular expression（查找面板的第三个勾选；替换与文件内查找共用同一份 `SearchEngine`） | `searchbase.py:172-176`；`searchengine.py:84-101`：按原文编译模式、错误报到正确位置，与 Whole word 同用而模式含 `(?i)` 类全局前缀时给专门提示；`replace.py:108-118`：`m.expand` 展开 `\1`，非法替换表达式就地报错 | 无 | 补（v5-01）：三个勾选只做了 `Match case` 与 `Whole word`；连带丢的是编译错误定位、替换里的组展开。`Search.kt` 的注释以「查找框不是查询语言、用户打 `(` 不该报错」为理由，但那只支持默认关闭（IDLE 也默认关），不支持没有。范围待 Q1（`\1` 做到哪、整词与正则同用、错误提示落点） |
+| Regular expression（查找面板的第三个勾选；替换与文件内查找共用同一套编译规则） | `searchbase.py:172-176`；`searchengine.py:84-101`：按原文编译模式、错误报到正确位置，与 Whole word 同用而模式含 `(?i)` 类全局前缀时给专门提示；`replace.py:108-118`：`m.expand` 展开 `\1`，非法替换表达式就地报错 | 查找条第三个勾选 `正则`（默认关，同 `revar`）；`Search.find` 捕获 `PatternSyntaxException` 并把偏移写进计数位；替换走 `Search.expand`（`\0` 整段、`\1..\9` 组、`\\` 一个反斜杠）；`SearchInFiles` 用同一套 `Search.compile` 包整词，编译失败写进对话框状态栏 | 对齐（v5 绿，2026-12-10；`SearchTest` +6、`SearchInFilesTest` +3、`KtsIdlePanelTest` +2）。**两处已知差异**：① `整词 + (?i)` 在 IDLE/Python 里报「global flags not at the start」，Java 允许模式中间出现内联标志，所以我们直接命中——这是我们多给的，不是缺口；② 引擎是 Java `Regex` 而非 Python `re`，`\Z`、占有量词等构造语义有出入 |
 | `Wrap around`（关掉它，到文件尾 / 头就停，不绕回） | `searchbase.py:178-179`（`needwrapbutton` 为真才出现该勾选）；`searchengine.py:32`（`wrapvar` 默认 `True`）、`:140-158`（`search_forward(..., wrap, ...)`） | 查找条第三个勾选 `环绕`（`FindBar`，默认选中，同 `wrapvar`），`Search.Options.wrap` 传到 `nextIndex` / `indexAfter`：关掉后到端点返回 -1，面板停住并写「已到文件尾／文件开头，未环绕」 | 对齐（v5 绿，2026-12-10）：`SearchTest` +3（关掉后两端各自停住、默认仍环绕）+ `FindBarTest` +1（默认选中、取消后 `options().wrap == false`）+ `KtsIdlePanelTest` +1（三处匹配、末处按 F3 光标不动且状态栏出提示） |
 | Find Previous 的起点（反向首次按下从光标往上找） | `searchengine.py:180`：`search_backward(text, prog, line, col, wrap, ok)` 从光标行列起算，接受条件是 `m.start() < col`（严格在起点之前） | `Search.indexBefore(matches, offset, wrap)`：最后一个 `first < offset` 的匹配；`findNext(forward=false)` 的首次分支用它，与正向的 `indexAfter` 对称 | 对齐（v5 绿，2026-12-10）：`SearchTest` +2（严格小于的四个端点、无上方匹配时按环绕设置）+ `KtsIdlePanelTest` +2（光标在第二处之后按 Shift+F3 选中第二处；环绕关且上方无匹配则不动并提示）。**未并进本行的第二处表现**：点别处再按 F3 仍从旧 `findIndex` 推进，`Q1` 选了只修首次，那一处待单开工单 |
 | Replace… | `replace.py`（组展开见「Regular expression」行） | 替换条：单次 / 全部，整体一次撤销 | 对齐（不含 `\1` 组展开，见「Regular expression」行） |
-| Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | `SearchInFiles` + `FindInFilesWindow`（编辑 → 查找在文件里… Alt+F3） | 对齐（A1 绿，2026-12-09；正则同样缺，见「Regular expression」行；另 IDLE 有 `Recurse down subdirectories` 开关，我们总是递归）：目录 + 通配 + 区分大小写/整词，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 14 + `KtsIdlePanelTest` 3 + `MenuBarTest` 1） |
+| Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | `SearchInFiles` + `FindInFilesWindow`（编辑 → 查找在文件里… Alt+F3） | 对齐（A1 绿，2026-12-09；正则与编译报错见「Regular expression」行，v5 已补；另 IDLE 有 `Recurse down subdirectories` 开关，我们总是递归）：目录 + 通配 + 区分大小写/整词/正则，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 17 + `KtsIdlePanelTest` 5 + `MenuBarTest` 1） |
 | Go to Line… | `editor.goto_line_event` | 齐（Ctrl+G） | 对齐 |
 | Show Completions（Ctrl+Space，闲置 2000 ms 自动弹） | `autocomplete.py` + `autocomplete_w.py` | 无 | 延后：需要 K2 分析 API 拿到符号集；与调试器并列为两个最大单项 |
 | Expand Word（Alt+/） | `autoexpand.py` | 齐（ADR-0040，只回收缓冲区里已有的词） | 对齐 |
@@ -167,7 +167,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `undo.py` | 撤销分组 | 齐（按字符类合并，ADR-0040） | 对齐 |
 | `filelist.py`、`window.py` | 窗口/文档登记，IDLE 多窗口的中心 | `documents` + `JTabbedPane` | 对齐（形态见 ADR-0025） |
 | `search.py`、`searchbase.py`、`searchengine.py`、`replace.py`、`query.py` | 查找、替换、对话框基类 | `Search`、`FindBar`、`ScriptDialogs` | 对齐（不含 `searchengine.py` 的正则引擎、环绕开关与反向起点，见第 1 节对应行） |
-| `grep.py` | 文件内搜索 | `SearchInFiles` + `FindInFilesWindow` | 对齐（A1；正则缺，见第 1 节） |
+| `grep.py` | 文件内搜索 | `SearchInFiles` + `FindInFilesWindow` | 对齐（A1；正则与整词同用一套 `Search.compile`，见第 1 节） |
 | `history.py` | Shell 历史环 | `SubmissionHistory` | 对齐 |
 | `pyshell.py` | Shell：提示符、中断、重启、跳转 | `ConsoleView` + `ReplInput` + `SessionController` | 对齐（底栏输入，ADR-0019；不含 Shell 正文的查找，见第 2 节） |
 | `squeezer.py` | 长输出折叠 | 齐（`ConsoleBuffer` + `FoldedRegions`，50 行阈值、点提示展开） | 对齐（B3，ADR-0046 §6） |

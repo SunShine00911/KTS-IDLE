@@ -109,6 +109,12 @@ class KtsIdlePanel(
     /** Matches of the current query in the current tab, and which one the caret sits on. */
     private var findMatches: List<IntRange> = emptyList()
     private var findIndex = -1
+
+    /** The pattern behind the current matches, so a replacement can expand `\1` against it. */
+    private var findCompiled: Search.Compiled? = null
+
+    /** Why the current query produced nothing, when it is the pattern's fault rather than the file's. */
+    private var findError: String? = null
     private var findText = ""
 
     private val documents = mutableListOf<EditorTab>()
@@ -1514,8 +1520,16 @@ class KtsIdlePanel(
             ?: File(System.getProperty("user.home"))
         val selection = tab.editor.selectedText().takeIf { it.isNotBlank() && '\n' !in it }
         val query = selection ?: Words.at(tab.editor.text(), tab.editor.caretOffset()) ?: ""
+        val options = findBar.options()
         displayFindInFiles(
-            FindInFilesWindow.FindInFilesRequest(directory, searchPreferences.glob, query)
+            FindInFilesWindow.FindInFilesRequest(
+                directory,
+                searchPreferences.glob,
+                query,
+                caseSensitive = options.caseSensitive,
+                wholeWord = options.wholeWord,
+                regex = options.regex
+            )
         )
     }
 
@@ -1545,7 +1559,14 @@ class KtsIdlePanel(
     private fun refreshMatches() {
         val editor = currentTab().editor
         findText = findBar.query()
-        findMatches = if (findText.isEmpty()) emptyList() else editor.findMatches(findText, findBar.options())
+        val result = if (findText.isEmpty()) {
+            Search.Result()
+        } else {
+            editor.findResult(findText, findBar.options())
+        }
+        findMatches = result.ranges
+        findCompiled = result.compiled
+        findError = result.error
         findIndex = -1
         editor.showMatches(findMatches)
         updateFindCounter()
@@ -1564,6 +1585,7 @@ class KtsIdlePanel(
     private fun updateFindCounter() {
         findBar.setCounter(
             when {
+                findError != null -> findError!!
                 findBar.query().isEmpty() -> ""
                 findMatches.isEmpty() -> "0/0"
                 else -> "${(findIndex + 1).coerceAtLeast(0)}/${findMatches.size}"
@@ -1606,7 +1628,14 @@ class KtsIdlePanel(
             findNext(forward = true)
             return
         }
-        currentTab().editor.replace(findMatches[findIndex], findBar.replacement())
+        val range = findMatches[findIndex]
+        val replacement = Search.expandAt(
+            currentTab().editor.text(),
+            findCompiled,
+            range,
+            findBar.replacement()
+        )
+        currentTab().editor.replace(range, replacement)
         refreshMatches()
         findNext(forward = true)
     }
@@ -1614,10 +1643,13 @@ class KtsIdlePanel(
     private fun replaceAllMatches() {
         ensureMatches()
         if (findMatches.isEmpty()) {
-            statusLabel.text = "没有匹配"
+            statusLabel.text = if (findError != null) findError!! else "没有匹配"
             return
         }
-        val count = currentTab().editor.replaceAll(findMatches, findBar.replacement())
+        val text = currentTab().editor.text()
+        val template = findBar.replacement()
+        val edits = findMatches.map { it to Search.expandAt(text, findCompiled, it, template) }
+        val count = currentTab().editor.replaceAll(edits)
         statusLabel.text = "已替换 $count 处"
         refreshMatches()
     }

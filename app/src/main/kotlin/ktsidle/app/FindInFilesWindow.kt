@@ -49,6 +49,7 @@ internal class FindInFilesWindow(
     private val queryField = JTextField(seed.query, 16)
     private val caseBox = JCheckBox("区分大小写", seed.caseSensitive)
     private val wordBox = JCheckBox("整词", seed.wholeWord)
+    private val regexBox = JCheckBox("正则", seed.regex)
     private val searchButton = JButton("搜索")
     private val statusLabel = JLabel(" ")
     private val model = DefaultListModel<String>()
@@ -85,7 +86,7 @@ internal class FindInFilesWindow(
             border = BorderFactory.createEmptyBorder(10, 10, 4, 10)
             add(row(JLabel("目录："), directoryField, browseButton()))
             add(row(JLabel("文件名："), globField, JLabel("查询："), queryField))
-            add(row(searchButton, caseBox, wordBox))
+            add(row(searchButton, caseBox, wordBox, regexBox))
         }
 
         val content = JPanel(BorderLayout()).apply {
@@ -110,7 +111,8 @@ internal class FindInFilesWindow(
         val glob: String,
         val query: String,
         val caseSensitive: Boolean = false,
-        val wholeWord: Boolean = false
+        val wholeWord: Boolean = false,
+        val regex: Boolean = false
     )
 
     internal fun directory(): String = directoryField.text
@@ -171,9 +173,10 @@ internal class FindInFilesWindow(
         val glob = globField.text
         val caseSensitive = caseBox.isSelected
         val wholeWord = wordBox.isSelected
+        val regex = regexBox.isSelected
         worker.execute {
             val outcome = SearchInFiles().run(
-                root, glob, query, caseSensitive, wholeWord,
+                root, glob, query, caseSensitive, wholeWord, regex,
                 cancel = { cancelled.get() },
                 onBatch = { batch -> SwingUtilities.invokeLater { if (searching) append(batch, root) } }
             )
@@ -197,6 +200,7 @@ internal class FindInFilesWindow(
         searching = false
         searchButton.text = "搜索"
         statusLabel.text = when {
+            outcome.error != null -> outcome.error
             outcome.cancelled -> "已取消，已找到 ${outcome.hits.size} 处"
             outcome.hits.isEmpty() -> "没有匹配（扫了 ${outcome.scannedFiles} 个文件）"
             else -> buildString {

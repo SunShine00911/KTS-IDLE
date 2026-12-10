@@ -108,4 +108,71 @@ class SearchTest {
         assertEquals(2, Search.indexBefore(matches, 0, wrap = true))
         assertEquals(-1, Search.indexBefore(matches, 0, wrap = false))
     }
+
+    // ---- regular expressions (ticket v5-01) ---------------------------------
+
+    /**
+     * The old comment in `Search` said a search box must not be a query language. The honest
+     * version is "off by default": a `(` typed with the box unchecked stays a character.
+     */
+    @Test
+    fun `a pattern-looking query is literal unless the box is checked`() {
+        assertEquals(listOf(0 until 3), Search.findAll("a(b)c", "a(b"))
+        assertEquals(null, Search.find("a(b)c", "a(b").error)
+        assertTrue(Search.find("a(b)c", "a(b", Options(regex = true)).error != null, "regex mode reads it as an unclosed group")
+    }
+
+    @Test
+    fun `regex matches by pattern and never overlaps`() {
+        assertEquals(listOf(0 until 3), Search.findAll("aaa", "a+", Options(regex = true)))
+        assertEquals(listOf(0 until 2, 2 until 4), Search.findAll("abab", "ab", Options(regex = true)))
+        assertEquals(listOf(6 until 9), Search.findAll("Foo x foo", "foo", Options(regex = true, caseSensitive = true)))
+    }
+
+    /**
+     * A broken pattern is a message, not an exception: it is typed into a text field one
+     * keystroke at a time, so half of every pattern in progress is invalid.
+     */
+    @Test
+    fun `an invalid pattern reports where it went wrong`() {
+        val result = Search.find("x", "(", Options(regex = true))
+
+        assertEquals(emptyList<IntRange>(), result.ranges)
+        assertTrue(result.error!!.contains("@1"), result.error)
+    }
+
+    /**
+     * IDLE refuses `(?i)foo` with 整词 on because Python's `re` insists a global flag be the
+     * first thing in the pattern, and the wrap puts `\b(?:` in front of it. Java lets an
+     * embedded flag appear mid-pattern, so the same combination just works here. Recorded as a
+     * divergence in the parity ledger rather than reproduced as an error.
+     */
+    @Test
+    fun `whole word tolerates an embedded flag that Python would refuse`() {
+        val result = Search.find("FOO foo", "(?i)foo", Options(regex = true, wholeWord = true, caseSensitive = true))
+
+        assertEquals(null, result.error)
+        assertEquals(listOf(0 until 3, 4 until 7), result.ranges)
+    }
+
+    @Test
+    fun `whole word wraps a pattern without changing what it matches`() {
+        val options = Options(regex = true, wholeWord = true)
+
+        assertEquals(listOf(0 until 3, 18 until 21), Search.findAll("foo foobar barfoo foo", "foo", options))
+        assertEquals(listOf(4 until 10), Search.findAll("say foobar here", "foo.\\w*", Options(regex = true)), "'.' eats the b, \\w* the rest")
+    }
+
+    /** `\0` is the whole match, `\1..\9` the groups — Python's spelling, since that is the model. */
+    @Test
+    fun `the replacement expands groups the way IDLE does`() {
+        val text = "a.b(c)"
+        val match = Search.compile("(\\w+)\\.(\\w+)\\((\\w+)\\)", Options(regex = true)).regex.find(text)!!
+
+        assertEquals("b(a, c)", Search.expand("\\2(\\1, \\3)", match))
+        assertEquals("a.b(c)", Search.expand("\\0", match))
+        assertEquals("\\", Search.expand("\\\\", match), "a doubled backslash is one backslash")
+        assertEquals("x\\q", Search.expand("x\\q", match), "a backslash before anything else stays literal")
+        assertEquals("plain", Search.expand("plain", match))
+    }
 }
