@@ -217,7 +217,8 @@ class KtsIdlePanelTest {
         fake.emit(ktsidle.core.SessionEvent.StateChanged(ktsidle.core.SessionState.Starting))
         drainEdt()
 
-        assertTrue("首次" in panel.statusText() && "4 秒" in panel.statusText(), panel.statusText())
+        val starting = statusLine(panel)
+        assertTrue("首次" in starting && "4 秒" in starting, starting)
         assertTrue(panel.busyIndicatorVisible(), "a silent four-second wait needs a sign of life")
 
         fake.currentState = ktsidle.core.SessionState.Ready
@@ -2596,6 +2597,16 @@ class KtsIdlePanelTest {
     // ---- ADR-0046 §5: the line belongs to the script for a while -------------
 
     /** Polls a flag the controller posts to the event thread; the answer is the whole point. */
+    /**
+     * One snapshot of the status line, taken on the EDT.
+     *
+     * Reading it from the test thread twice around an assertion is a race: the window updates
+     * the label while the first read is being decided, so `assertFalse("x" in statusText(),
+     * statusText())` could test the old text and print the new one — a failure that says
+     * "expected false but was true" while showing a message that plainly lacks the string.
+     */
+    private fun statusLine(panel: KtsIdlePanel): String = onEdt { panel.statusText() }
+
     private fun awaitAwaiting(panel: KtsIdlePanel, want: Boolean = true): Boolean {
         val deadline = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < deadline) {
@@ -2695,14 +2706,16 @@ class KtsIdlePanelTest {
 
             assertTrue(asked.await(5, TimeUnit.SECONDS), "the run never started")
             assertTrue(awaitAwaiting(panel), "the window never offered a place to answer")
-            assertTrue("脚本正在等待输入" in panel.statusText(), panel.statusText())
+            val waiting = statusLine(panel)
+            assertTrue("脚本正在等待输入" in waiting, waiting)
 
             // Esc is the way out, and the window has to stop asking for an answer: the prompt
             // goes back to the shell's, and the status line no longer says "waiting".
             panel.replInputArea().pressEscape()
 
             assertTrue(awaitAwaiting(panel, want = false), "the window stayed in the waiting state")
-            assertFalse("脚本正在等待输入" in panel.statusText(), panel.statusText())
+            val settled = statusLine(panel)
+            assertFalse("脚本正在等待输入" in settled, settled)
             assertEquals(">>>", panel.replInputArea().promptText(), "the shell prompt did not come back")
         } finally {
             worker.shutdownNow()
