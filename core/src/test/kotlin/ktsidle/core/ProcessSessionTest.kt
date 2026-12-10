@@ -150,12 +150,28 @@ class ProcessSessionTest {
         assertEquals(pid, process.childPid)
     }
 
+    /**
+     * ADR-0024's startup budget, measured the way [ProcessSessionLifecycleTest] measures a
+     * rebuild: the cheapest of three attempts rather than one wall clock.
+     *
+     * A flat 8 s on the shared runner measured Gradle's fork count, not our cold start — the
+     * same 4.4 s start came in at 9–11 s when `:app:test` ran beside this class, and the whole
+     * job spent 19 minutes instead of 14. Contention is transient and a regression is not: a
+     * start that really got slower is slower on all three attempts, so the cheapest one still
+     * fails it. The message prints every attempt so the next reader can tell which happened.
+     */
     @Test
     fun `cold start stays inside the ticket budget`() {
-        // Spike measured 4.4 s on this machine; the budget leaves room for a busy CI box.
+        val attempts = (1..3).map {
+            ProcessSession().use { fresh ->
+                fresh.start()
+                fresh.startupMillis
+            }
+        }
+
         assertTrue(
-            process.startupMillis in 1..8_000,
-            "cold start took ${process.startupMillis} ms, budget is 8 s"
+            attempts.min() in 1..8_000,
+            "cold starts took $attempts ms (cheapest ${attempts.min()}), budget is 8 s"
         )
     }
 
