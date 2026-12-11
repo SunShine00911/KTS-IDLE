@@ -1,11 +1,10 @@
 ---
-status: superseded
-superseded-by: 0048
+status: accepted
 ---
 
 # 内置运行时基于 JDK 21 LTS
 
-> **已被 [ADR-0048](./0048-jdk-25-baseline.md) 取代（2026-12-11）**：基线升到 JDK 25 LTS。下面保留原文，作为当时取舍的记录。
+> **2026-12-11 回到本条生效**：[ADR-0048](./0048-jdk-25-baseline.md) 曾把基线改到 JDK 25，同日由 [ADR-0049](./0049-lock-jdk-21-and-kotlin-24.md) 撤回，本条继续有效。
 
 打包时用 JDK 21 LTS 生成精简运行时，Kotlin 编译目标也对齐 JVM 21。理由：生态兼容最稳，jlink + Swing 组合成熟，长期支持周期足够覆盖项目早期。
 

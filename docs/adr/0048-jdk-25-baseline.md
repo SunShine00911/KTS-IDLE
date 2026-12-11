@@ -1,8 +1,11 @@
 ---
-status: accepted
+status: superseded
+superseded-by: 0049
 ---
 
 # 内置运行时升到 JDK 25 LTS
+
+> **已被 [ADR-0049](./0049-lock-jdk-21-and-kotlin-24.md) 取代（2026-12-11，同日）**：升级撤回，基线回到 JDK 21。下面保留原文，作为当时取舍的记录；随之拆掉的机器见 ADR-0049 的 Consequences。
 
 ADR-0009 定的基线是 JDK 21。现在 25 是当前 LTS，21 变成上一代：Java 25 于 2025-09-16 GA，Oracle 高级支持到 2030-09、延伸支持到 2033-09；Temurin 25 支持到 2031-09（oracle.com/cn/news/announcement/oracle-releases-java-25-2025-09-16、oracle.com/java/technologies/downloads，2026-12-11 查）。留在 21 不算错，但也没有收益：新发布的库会逐渐把 25 当默认下限，越晚换成本越高。这次升级也不是「换个 jlink 源」，它把字节码、测试 JVM、打包运行时三件事绑在一起。
 

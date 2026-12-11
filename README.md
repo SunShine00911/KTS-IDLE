@@ -4,7 +4,7 @@
 
 > 解压即用、能跑 `.kts` 也能当 Shell 用的 Kotlin 开发环境。
 
-**当前版本：0.2.0-alpha.3（Kotlin 2.4.21 / JDK 25 LTS）** · [发行说明](./docs/releases/0.2.0-alpha.3.md) · 预发布，功能未冻结 · 先读下面的[已知问题](#已知问题与局限)。
+**当前版本：0.2.0-alpha.4（Kotlin 2.4.21 / JDK 21 LTS）** · [发行说明](./docs/releases/0.2.0-alpha.4.md) · 预发布，功能未冻结 · 先读下面的[已知问题](#已知问题与局限)。
 
 ## 这是什么
 
@@ -14,7 +14,7 @@
 
 ## 快速开始
 
-1. 解压 `kts-idle-0.2.0-alpha.3.zip` 到任意目录。脚本文件名含空格可以正常打开、运行。
+1. 解压 `kts-idle-0.2.0-alpha.4.zip` 到任意目录。脚本文件名含空格可以正常打开、运行。
 2. Windows 双击 `bin\kts-idle.bat`；macOS / Linux 用 `bin/kts-idle`（见[平台](#平台与版本)）。
 3. 文件 → 打开 → `examples/demo.kts`，按 **F5**。
 4. 在控制台底部输入 `greeting` 回车——Shell 里能读到脚本里的变量。
@@ -87,15 +87,15 @@ Windows 上控制台输出的换行是 CRLF。把控制台内容复制去喂在�
 ## 平台与版本
 
 - **Windows 10/11 是唯一验证过的平台**：`.bat` 启动器、Job Object 防孤儿、`cmd /c` 的引号规则都只在这里有真实语义。`bin/kts-idle` 也存在，但 macOS / Linux 未经验证。
-- 内置 JRE 25（jlink，Microsoft OpenJDK 25.0.5.1），**不需要**本机装 JDK 或设 `JAVA_HOME`。脚本里可以用 JDK 25 的 API。
-- 产品版本与 Kotlin 版本分开走：`0.2.x` 绑定 Kotlin 2.4 线，编译器补丁升级不改变产品版本号。跨线（2.5）另行决策。`alpha` 期间可以加功能，但不做破坏性变更。
+- 内置 JRE 21（jlink，Temurin 21.0.13.1），**不需要**本机装 JDK 或设 `JAVA_HOME`。脚本里可以用 JDK 21 的 API。
+- 产品版本与 Kotlin 版本分开走：`0.2.x` 绑定 Kotlin 2.4 线，编译器补丁升级不改变产品版本号；Kotlin 线锁定在 2.4，不排跨线升级（ADR-0036/0049）。`alpha` 期间可以加功能，但不做破坏性变更。
 - 版本号与 Kotlin 版本的对应记在 `docs/adr/`，不在版本号字面里。
 
 ## 从源码构建
 
 依赖与 Gradle 发行包走阿里云镜像，不使用官方源。
 
-构建要两个 JDK（ADR-0048）：`JAVA_HOME` 指向 **21**（Gradle 与 detekt 只能跑在这里），`local.properties` 的 `ktsidle.jlinkJdk` 指向 **25**（测试 JVM 与 jlink 用它）。字节码目标固定 25。
+构建只要一个 JDK 21（ADR-0009/0049）：`JAVA_HOME` 与 `local.properties` 的 `ktsidle.jlinkJdk` 都指向它，字节码目标固定 21。
 
 ```bash
 ./gradlew build                 # 全部模块：编译、测试、detekt、编译器警告检查
@@ -104,7 +104,7 @@ Windows 上控制台输出的换行是 CRLF。把控制台内容复制去喂在�
 ./gradlew :app:fastTest         # 界面层快档（约 15s）
 ./gradlew test                  # 全量（约 3 分钟，含真进程用例）
 
-# 启动包（jlink 需要本机 JDK 25，路径写在 local.properties 的 ktsidle.jlinkJdk）
+# 启动包（jlink 需要本机 JDK 21，路径写在 local.properties 的 ktsidle.jlinkJdk）
 ./gradlew :distribution:bundle       # 产出 distribution/build/bundle/kts-idle/
 ./gradlew :distribution:checkBundle  # 在打包出的运行时里自检，不用外部 JDK
 ./gradlew :distribution:bundleZip    # 压缩成 distribution/build/dist/kts-idle-<版本>.zip

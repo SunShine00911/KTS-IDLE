@@ -20,20 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ADR-0048: two JDKs live side by side. Gradle and detekt run on 21 (detekt 1.23.8's
-      # bundled Kotlin compiler cannot parse a 25 JVM's version); the bytecode target, the
-      # test JVMs and the jlink image are all 25. The 25 setup comes first so that the 21 one
-      # wins JAVA_HOME for the Gradle step; setup-java still exports JAVA_HOME_25_X64.
-      #
-      # Microsoft, not Temurin, for the 25: Temurin's 25 archive (and the one pre-cached on
-      # windows-latest) ships bin\jlink.exe but no jmods, and jlink cannot build an image from
-      # a JDK that has no jmods — `requireJdk25` refused it twice before this was measured.
-      # Microsoft's 25 is the vendor we ship anyway (25.0.5.1+2 locally).
-      - uses: actions/setup-java@v4
-        with:
-          distribution: microsoft
-          java-version: "25"
-
+      # ADR-0009/0049: one JDK, version 21. It compiles the bytecode, runs the tests and
+      # builds the jlink image; nothing else is installed.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,27 +30,12 @@ jobs:
           # a cached workspace would hide "passes here, fails there".
           cache: gradle
 
-      # The path setup-java exposes is JAVA_HOME_25_X64; keep the check here so a future
-      # image change fails with "no jmods" instead of a bare jlink error inside Gradle.
-      - name: JDK 25 for the tests and the bundle
-        shell: pwsh
-        run: |
-          $jdk25 = $env:JAVA_HOME_25_X64
-          Write-Host "JDK 25: $jdk25"
-          Write-Host "has jlink.exe: $(Test-Path "$jdk25\bin\jlink.exe"); has jmods: $(Test-Path "$jdk25\jmods")"
-          if (-not ((Test-Path "$jdk25\bin\jlink.exe") -and (Test-Path "$jdk25\jmods"))) {
-            Write-Host "::error::JDK 25 at $jdk25 cannot build a jlink image (bin\jlink.exe and jmods are required)"
-            Get-ChildItem $jdk25 | ForEach-Object { Write-Host "  $($_.Name)" }
-            exit 1
-          }
-          "KTSIDLE_JDK25=$jdk25" >> $env:GITHUB_ENV
-
       # `build` runs the tests, `check` (thus `detekt`) and assembles the jars.
       # `checkBundle` must come after `bundle` because it compiles and runs a script
-      # inside the freshly packaged runtime. The jlink JDK is the 25 resolved above; the
-      # bundle carries its own runtime, so neither JDK ships.
+      # inside the freshly packaged runtime. The jlink JDK is the same one setup-java
+      # installed; the bundle carries its own runtime, so this JDK never ships.
       - name: Build, test, analyze, bundle
-        run: ./gradlew.bat --no-daemon build :distribution:bundle :distribution:checkBundle "-Pktsidle.jlinkJdk=$env:KTSIDLE_JDK25"
+        run: ./gradlew.bat --no-daemon build :distribution:bundle :distribution:checkBundle "-Pktsidle.jlinkJdk=$env:JAVA_HOME"
 
       - name: Upload reports on failure
         if: failure()
@@ -85,8 +58,5 @@ jobs:
     runs-on: [self-hosted, windows, x64, desktop]
     steps:
       - uses: actions/checkout@v4
-      # ADR-0048: this machine keeps the two JDKs itself — JAVA_HOME on 21 for Gradle and
-      # detekt, and the 25 for tests/jlink in its git-ignored `local.properties`. Passing
-      # `-Pktsidle.jlinkJdk=$env:JAVA_HOME` here would now point jlink at 21 and fail loudly.
       - name: Acceptance (needs a desktop session)
-        run: ./gradlew.bat --no-daemon :distribution:acceptance
+        run: ./gradlew.bat --no-daemon :distribution:acceptance "-Pktsidle.jlinkJdk=$env:JAVA_HOME"

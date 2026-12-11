@@ -11,7 +11,7 @@ status: accepted
 **Considered options**: 模块化镜像（需为全部依赖补 `module-info`，且 `kotlin-compiler-embeddable` 的拆包不现实）；fat jar + 要求本机 JDK（违反 ADR-0004 的开箱即用）。
 
 **Consequences**:
-- 镜像由 JDK 21 构建（版本已由 [ADR-0048](./0048-jdk-25-baseline.md) 改为 25，机制不变）：先读 `-Pktsidle.jlinkJdk`，再读机器本地的 `local.properties`（已 gitignore），都没有就报错并说明怎么配。版本与基线不符时构建直接失败——静默用别的 JDK 会让「内置运行时」与 ADR 的名义不符。
+- 镜像由 JDK 21 构建（ADR-0009/0049）：先读 `-Pktsidle.jlinkJdk`，再读机器本地的 `local.properties`（已 gitignore），都没有就报错并说明怎么配。版本不是 21 时构建直接失败——静默用别的 JDK 会让「内置运行时」与 ADR-0009 的名义不符。
 - 模块清单是把 `jdeps --print-module-deps` 的输出抄进脚本，再补 `java.compiler`、`java.xml`、`java.logging`、`jdk.zipfs`（脚本编译器反射触达）。不在构建期现算：jdeps 看不见反射，人工判断不可避免。清单是否够用不靠人眼，由 `checkBundle` 在镜像里编译并运行一个脚本兜底。
 - `checkBundle` 跑的是打包出来的启动器（`bin/kts-idle.bat --selftest` / `bin/kts-idle --selftest`），不是 `runtime/bin/java`——否则启动脚本里的相对路径与引号永远没人验证。启动器对 `--selftest` 走前台 `java`，其余情况走 `javaw`。
 - 启动器分 `.bat`（`javaw`，避免控制台闪烁；内容保持 ASCII，cmd 在中文 Windows 下按 OEM 代码页读取批处理）与 `sh`（macOS/Linux 用 `bin/kts-idle`）。
