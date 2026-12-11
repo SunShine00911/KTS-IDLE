@@ -17,6 +17,7 @@ Read these before exploring or changing anything:
 - **事实自己查**：环境、文档、代码能查到的不要问用户；只有取舍才交给用户。
 - **实现纪律**：每个 ticket 走 `tdd` 红—绿—重构；收尾用 `code-review` 做 Standards + Spec 双轴审查。
 - **用例起真进程就打分**：任何新用例若会启动执行子进程，必须打 `@Tag("process")`，否则它会混进 `fastTest`，把 37 秒的快档变成三分钟（ADR-0035）。
+- **发行说明的链接写绝对地址**：`docs/releases/*.md` 的正文会被原样贴成 GitHub Release 正文，那里的相对链接按 `/releases/tag/<tag>` 解析，一律 404。链接写成 `https://github.com/SunShine00911/KTS-IDLE/blob/v<版本>/...`，用发布版本自己的标签钉住。
 
 ## Agent skills
 
