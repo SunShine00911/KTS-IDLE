@@ -9,6 +9,7 @@ import javax.swing.JTextPane
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.text.BadLocationException
+import ktsidle.app.ui.Palette
 
 /**
  * Row header that paints line numbers for a non-wrapping [JTextPane].
@@ -19,8 +20,8 @@ class LineNumberGutter(private val textPane: JTextPane) : JComponent() {
 
     init {
         isOpaque = true
-        background = java.awt.Color(0xF2F2F2)
-        foreground = java.awt.Color(0x9A9A9A)
+        background = Palette.SURFACE_RECESSED
+        foreground = Palette.FAINT
         font = textPane.font.deriveFont(Font.PLAIN, textPane.font.size2D - 1f)
         textPane.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent) = revalidate()

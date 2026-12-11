@@ -5,6 +5,7 @@ import javax.swing.text.AttributeSet
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
+import ktsidle.app.ui.Palette
 
 /**
  * Paints [KotlinSyntax] tokens onto a document. Colour only — no layout, no
@@ -36,6 +37,6 @@ class KotlinHighlighter {
     }
 
     private companion object {
-        val DEFAULT_TEXT: Color = Color(0x1F1F1F)
+        val DEFAULT_TEXT: Color = Palette.INK
     }
 }

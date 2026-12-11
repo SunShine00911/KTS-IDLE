@@ -5,6 +5,7 @@ import java.awt.Component
 import javax.swing.JTextPane
 import javax.swing.SwingUtilities
 import javax.swing.text.DefaultHighlighter
+import ktsidle.app.ui.Palette
 
 /**
  * 查找在控制台上要的那几件事：命中标记、单条选中、光标与焦点归属（ADR-0047）。
@@ -18,7 +19,7 @@ internal class ConsoleFind(private val textPane: JTextPane) {
     private class Mark(val tag: Any, val range: IntRange)
 
     /** Search hits, yellow like the editor's; kept out of the document (ticket v5-04). */
-    private val painter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xF2, 0xB0))
+    private val painter = DefaultHighlighter.DefaultHighlightPainter(Palette.MATCH)
     private val marks = mutableListOf<Mark>()
 
     /** Test seam: the output's text component, so focus ownership can be asserted. */

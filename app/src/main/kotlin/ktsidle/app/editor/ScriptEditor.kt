@@ -33,6 +33,7 @@ import javax.swing.text.StyleConstants
 import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
 import javax.swing.undo.UndoableEdit
+import ktsidle.app.ui.Palette
 import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 
@@ -60,8 +61,8 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         }
     }.apply {
         font = Font(Font.MONOSPACED, Font.PLAIN, textSize.size)
-        background = java.awt.Color(0xFDFDFD)
-        caretColor = java.awt.Color(0x1F1F1F)
+        background = Palette.SURFACE_EDITOR
+        caretColor = Palette.INK
         border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
     }
 
@@ -76,8 +77,8 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         isFocusable = false
         lineWrap = false
         isOpaque = true
-        background = java.awt.Color(0xF4F4F4)
-        foreground = java.awt.Color(0x6B6B6B)
+        background = Palette.SURFACE_CONTEXT
+        foreground = Palette.MUTED
         font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
         border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
         isVisible = false
@@ -95,18 +96,18 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
     private var typingRun: TypingRun? = null
 
     /** Background of a line a diagnostic points at, and of the line revealed by a click. */
-    private val errorPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xE5, 0xE9))
-    private val revealPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xCD, 0xD2))
+    private val errorPainter = DefaultHighlighter.DefaultHighlightPainter(Palette.ERROR_RANGE)
+    private val revealPainter = DefaultHighlighter.DefaultHighlightPainter(Palette.REVEAL_RANGE)
 
     /** Every match of the current search (ticket 05); separate from error marks. */
-    private val matchPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xF2, 0xB0))
+    private val matchPainter = DefaultHighlighter.DefaultHighlightPainter(Palette.MATCH)
     private val matchMarks = mutableListOf<Mark>()
 
     /**
      * The bracket pair next to the caret (ticket 44). A colour of its own so it cannot be
      * confused with a search hit (yellow) or a diagnostic (pink).
      */
-    private val bracketPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xDD, 0xE8, 0xF6))
+    private val bracketPainter = DefaultHighlighter.DefaultHighlightPainter(Palette.BRACKET_RANGE)
     private val bracketMarks = mutableListOf<Mark>()
 
     /** State of the Alt+/ cycle (ticket 45); null between runs. */
@@ -1111,6 +1112,12 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         revealMark = Mark(tag, start until end)
     }
 
+    /** Takes every mark back out; `removeHighlight` throws when one is already gone. */
+    private fun clearMarks(marks: MutableList<Mark>) {
+        marks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
+        marks.clear()
+    }
+
     /** Removes the temporary reveal mark; error marks are kept until the next run. */
     internal fun clearTemporaryMark() {
         val mark = revealMark ?: return
@@ -1118,15 +1125,9 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         runCatching { textPane.highlighter.removeHighlight(mark.tag) }
     }
 
-    private fun clearErrorMarks() {
-        errorMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
-        errorMarks.clear()
-    }
+    private fun clearErrorMarks() = clearMarks(errorMarks)
 
-    private fun clearMatchMarks() {
-        matchMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
-        matchMarks.clear()
-    }
+    private fun clearMatchMarks() = clearMarks(matchMarks)
 
     /**
      * Repaints the pair of brackets next to the caret (ticket 44).
@@ -1147,10 +1148,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         }
     }
 
-    private fun clearBracketMarks() {
-        bracketMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
-        bracketMarks.clear()
-    }
+    private fun clearBracketMarks() = clearMarks(bracketMarks)
 
     /** Test seam: the ranges currently painted as a bracket pair. */
     internal fun bracketRanges(): List<IntRange> = bracketMarks.map { it.range }

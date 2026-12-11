@@ -20,6 +20,8 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.text.DefaultEditorKit
 import javax.swing.undo.UndoManager
+import ktsidle.app.ui.Palette
+import ktsidle.app.ui.bindKey
 
 /**
  * The `>>>` line at the foot of the console (ADR-0019): Enter submits, Shift+Enter inserts a
@@ -60,7 +62,7 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
 
     private val prompt = JLabel(IDLE_PROMPT).apply {
         font = Font(Font.MONOSPACED, Font.BOLD, textSize.secondary)
-        foreground = Color(0x1565C0)
+        foreground = Palette.LINK
         border = BorderFactory.createEmptyBorder(6, 10, 0, 6)
         verticalAlignment = JLabel.TOP
     }
@@ -88,8 +90,8 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
 
     init {
         isOpaque = true
-        background = Color(0xFBFBFB)
-        border = BorderFactory.createMatteBorder(1, 0, 0, 0, Color(0xE0E0E0))
+        background = Palette.SURFACE
+        border = BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.RULE)
         add(prompt, BorderLayout.WEST)
         add(scroller, BorderLayout.CENTER)
 
@@ -106,24 +108,24 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
             KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK),
             DefaultEditorKit.insertBreakAction
         )
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "ktsidle.submit") { submit() }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.end-input") {
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "ktsidle.submit") { submit() }
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.end-input") {
             // Guarded here rather than at the call site: the window always installs a handler,
             // and Esc in the ordinary shell must not end anything.
             if (waiting) onEndInput?.invoke()
         }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "ktsidle.history-up") { historyUp() }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "ktsidle.history-down") { historyDown() }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut), "ktsidle.complete") {
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "ktsidle.history-up") { historyUp() }
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "ktsidle.history-down") { historyDown() }
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut), "ktsidle.complete") {
             onCompleteRequested()
         }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut), "ktsidle.callTip") {
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut), "ktsidle.callTip") {
             onCallTipRequested()
         }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuShortcut), "ktsidle.undo") {
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuShortcut), "ktsidle.undo") {
             if (undo.canUndo()) undo.undo()
         }
-        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuShortcut), "ktsidle.redo") {
+        field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuShortcut), "ktsidle.redo") {
             if (undo.canRedo()) undo.redo()
         }
 
@@ -162,12 +164,12 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
         prompt.text = currentPrompt
         if (waiting) {
             field.isEnabled = true
-            field.background = Color(0xFFFDF6E3.toInt())
+            field.background = Palette.SURFACE_WAITING
             focusInput()
             syncRows()
         } else {
             field.isEnabled = false
-            field.background = Color(0xF2F2F2)
+            field.background = Palette.SURFACE_RECESSED
         }
     }
 
@@ -242,7 +244,7 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
 
     fun setInputEnabled(enabled: Boolean) {
         field.isEnabled = enabled
-        field.background = if (enabled) Color.WHITE else Color(0xF2F2F2)
+        field.background = if (enabled) Color.WHITE else Palette.SURFACE_RECESSED
     }
 
     fun focusInput() = field.requestFocusInWindow()
@@ -312,13 +314,6 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
 
     private fun run(target: JTextArea, actionName: String) {
         target.actionMap.get(actionName)?.actionPerformed(ActionEvent(target, ActionEvent.ACTION_PERFORMED, actionName))
-    }
-
-    private fun bind(target: JTextArea, key: KeyStroke, name: String, body: () -> Unit) {
-        target.inputMap.put(key, name)
-        target.actionMap.put(name, object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = body()
-        })
     }
 
     private val menuShortcut: Int get() = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx

@@ -9,10 +9,11 @@ import java.awt.event.MouseEvent
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
+import ktsidle.app.ui.Palette
 
 /** Grey while the mouse is elsewhere, red once it is over the ×. */
-private val CLOSE_IDLE = Color(0x6B6B6B)
-private val CLOSE_OVER = Color(0xC42B1C)
+private val CLOSE_IDLE = Palette.MUTED
+private val CLOSE_OVER = Palette.DANGER_HOVER
 
 /**
  * What a tab shows of itself: the document's title and the × that closes it (ADR-0031).
@@ -36,7 +37,7 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
      */
     val sessionMark = JLabel("▲").apply {
         font = font.deriveFont(Font.PLAIN, 8f)
-        foreground = Color(0x1565C0)
+        foreground = Palette.LINK
         toolTipText = "会话属于这份文档"
         isVisible = false
     }

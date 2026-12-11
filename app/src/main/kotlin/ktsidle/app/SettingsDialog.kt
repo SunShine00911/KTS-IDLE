@@ -15,6 +15,7 @@ import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JSpinner
 import javax.swing.SpinnerNumberModel
+import ktsidle.app.ui.Palette
 
 /**
  * The four values 「视图 → 设置…」 edits, as one object.
@@ -88,7 +89,7 @@ internal class SettingsForm(current: EditorSettings) : JPanel(GridBagLayout()) {
     private fun hint(text: String): JLabel =
         JLabel(text).apply {
             font = font.deriveFont(Font.PLAIN, font.size2D - 1f)
-            foreground = java.awt.Color(0x6B6B6B)
+            foreground = Palette.MUTED
         }
 
     private fun labelCell(x: Int, y: Int) = GridBagConstraints().apply {

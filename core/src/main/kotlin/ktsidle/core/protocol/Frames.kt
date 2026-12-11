@@ -364,7 +364,6 @@ object Frames {
         return readResponseBody(source)
     }
 
-
     private fun readPayload(input: InputStream): DataInputStream? {
         // No buffering wrapper here: a BufferedInputStream created per call would swallow
         // bytes that belong to the next frame.
@@ -385,11 +384,14 @@ object Frames {
         }
         return DataInputStream(payload.inputStream())
     }
-
-
-
 }
 
+/**
+ * The response body, shared by [Frames.readResponse] and [Frames.readChildFrame].
+ *
+ * At file level rather than inside one of the two objects because both directions' readers
+ * need it, and duplicating it would be the one copy that drifts when the layout gains a field.
+ */
 private fun readResponseBody(source: DataInputStream): EvalResponse {
     val requestId = source.readLong()
     val status = ResponseStatus.fromCode(source.readByte())
@@ -432,7 +434,30 @@ private fun DataInputStream.readString(): String? {
     return String(bytes, Charsets.UTF_8)
 }
 
-    internal fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
+/**
+ * The writer half of [readString]: a length prefix in bytes, and `-1` for null.
+ *
+ * File level, like its reader, because both [Frames] and [HostFrames] write strings; the
+ * two must agree about the null encoding or a request and a response stop meaning the same
+ * thing by the same bytes.
+ */
+private fun DataOutputStream.writeString(value: String?) {
+    if (value == null) {
+        writeInt(-1)
+        return
+    }
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    writeInt(bytes.size)
+    write(bytes)
+}
+
+/**
+ * Writes one length-prefixed frame, whatever its body.
+ *
+ * File level for the same reason [readResponseBody] is: [Frames] and [HostFrames] each write
+ * their own frames, and the length prefix is the one part neither may get subtly different.
+ */
+private fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
     val buffer = ByteArrayOutputStream()
     val sink = DataOutputStream(buffer)
     body(sink)
@@ -458,60 +483,51 @@ private fun DataInputStream.readString(): String? {
 object HostFrames {
 
     fun writeResponse(out: OutputStream, response: EvalResponse) {
-    writeFrame(out) { sink ->
-        sink.writeByte(TAG_RESPONSE)
-        sink.writeLong(response.requestId)
-        sink.writeByte(response.status.code.toInt())
-        if (response.value == null && response.valueType == null) {
-            sink.writeByte(0)
-        } else {
-            sink.writeByte(1)
-            sink.writeString(response.value)
-            sink.writeString(response.valueType)
-        }
-        sink.writeInt(response.diagnostics.size)
-        response.diagnostics.forEach { diagnostic ->
-            sink.writeString(diagnostic.message)
-            sink.writeByte(diagnostic.severity.wireCode().toInt())
-            sink.writeString(diagnostic.path)
-            sink.writeInt(diagnostic.line ?: -1)
-            sink.writeInt(diagnostic.column ?: -1)
-            sink.writeInt(diagnostic.frames.size)
-            diagnostic.frames.forEach { frame ->
-                sink.writeString(frame.className)
-                sink.writeString(frame.methodName)
-                sink.writeString(frame.fileName)
-                sink.writeInt(frame.line ?: -1)
-                sink.writeByte(if (frame.isUserCode) 1 else 0)
+        writeFrame(out) { sink ->
+            sink.writeByte(TAG_RESPONSE)
+            sink.writeLong(response.requestId)
+            sink.writeByte(response.status.code.toInt())
+            if (response.value == null && response.valueType == null) {
+                sink.writeByte(0)
+            } else {
+                sink.writeByte(1)
+                sink.writeString(response.value)
+                sink.writeString(response.valueType)
+            }
+            sink.writeInt(response.diagnostics.size)
+            response.diagnostics.forEach { diagnostic ->
+                sink.writeString(diagnostic.message)
+                sink.writeByte(diagnostic.severity.wireCode().toInt())
+                sink.writeString(diagnostic.path)
+                sink.writeInt(diagnostic.line ?: -1)
+                sink.writeInt(diagnostic.column ?: -1)
+                sink.writeInt(diagnostic.frames.size)
+                diagnostic.frames.forEach { frame ->
+                    sink.writeString(frame.className)
+                    sink.writeString(frame.methodName)
+                    sink.writeString(frame.fileName)
+                    sink.writeInt(frame.line ?: -1)
+                    sink.writeByte(if (frame.isUserCode) 1 else 0)
+                }
             }
         }
     }
-}
 
     fun writeChunk(out: OutputStream, chunk: OutputChunk) {
-    writeFrame(out) { sink ->
-        sink.writeByte(TAG_OUTPUT)
-        sink.writeLong(chunk.requestId)
-        sink.writeByte(chunk.channel.code.toInt())
-        sink.writeLong(chunk.seq)
-        sink.writeString(chunk.text)
+        writeFrame(out) { sink ->
+            sink.writeByte(TAG_OUTPUT)
+            sink.writeLong(chunk.requestId)
+            sink.writeByte(chunk.channel.code.toInt())
+            sink.writeLong(chunk.seq)
+            sink.writeString(chunk.text)
+        }
     }
-}
 
     fun writeReadRequest(out: OutputStream, request: ReadRequest) {
-    writeFrame(out) { sink ->
-        sink.writeByte(TAG_READ_REQUEST)
-        sink.writeLong(request.requestId)
-        sink.writeString(request.prompt)
+        writeFrame(out) { sink ->
+            sink.writeByte(TAG_READ_REQUEST)
+            sink.writeLong(request.requestId)
+            sink.writeString(request.prompt)
+        }
     }
-}}
-
-private fun DataOutputStream.writeString(value: String?) {
-    if (value == null) {
-        writeInt(-1)
-        return
-    }
-    val bytes = value.toByteArray(Charsets.UTF_8)
-    writeInt(bytes.size)
-    write(bytes)
 }

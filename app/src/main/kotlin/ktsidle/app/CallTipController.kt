@@ -9,6 +9,7 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.text.JTextComponent
 import ktsidle.app.editor.CompletionText
+import ktsidle.app.ui.bindKey
 
 /**
  * Shows one signature under the line being typed (ticket v6-03).
@@ -138,10 +139,7 @@ internal class CallTipController(
         if (savedEscape != null) return
         val key = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)
         savedEscape = field.inputMap.get(key) ?: NOTHING
-        field.inputMap.put(key, ESCAPE)
-        field.actionMap.put(ESCAPE, object : AbstractAction() {
-            override fun actionPerformed(event: ActionEvent) = close()
-        })
+        field.bindKey(key, ESCAPE) { close() }
     }
 
     private fun restoreEscape() {

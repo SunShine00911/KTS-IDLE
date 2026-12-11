@@ -1,0 +1,229 @@
+package ktsidle.app
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.awt.HeadlessException
+import java.awt.event.ActionEvent
+import java.awt.print.PrinterException
+
+/**
+ * The menu bar that does not touch the document: help, about, the word under the caret,
+ * and printing (ADR-0032).
+ */
+class PanelMenuTest : PanelFixture() {
+
+    // ---- help and about ---------------------------------------------------
+
+    @Test
+    fun `help opens the kotlin documentation`() {
+        val panel = KtsIdlePanel(session(), direct)
+        var opened: java.net.URI? = null
+        panel.openBrowser = { opened = it }
+
+        onEdt { panel.openKotlinDocs() }
+
+        assertEquals(java.net.URI.create("https://kotlinlang.org/docs/home.html"), opened)
+    }
+
+    /**
+     * S8: "no browser" must produce a message, not a dead keystroke. The address is printed
+     * so the user can still get there by hand.
+     */
+    @Test
+    fun `a failed browser launch explains itself instead of going quiet`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val notices = mutableListOf<String>()
+        panel.reportNotice = { notices += it }
+        panel.openBrowser = { throw UnsupportedOperationException("当前系统没有可用的浏览器") }
+
+        onEdt { panel.openKotlinDocs() }
+
+        assertEquals(1, notices.size, notices.toString())
+        assertTrue("无法打开浏览器" in notices.single(), notices.single())
+        assertTrue("kotlinlang.org" in notices.single(), "the address must be shown: ${notices.single()}")
+    }
+
+    @Test
+    fun `the help menu exists and lists the kotlin docs entry`() {
+        val panel = KtsIdlePanel(session(), direct)
+
+        val helpMenu = (0 until panel.menuBar.menuCount)
+            .map { panel.menuBar.getMenu(it) }
+            .firstOrNull { it.text == "帮助" }
+        assertTrue(helpMenu != null, "there is no Help menu")
+        val labels = (0 until helpMenu!!.menuComponentCount)
+            .mapNotNull { helpMenu.getMenuComponent(it) as? javax.swing.JMenuItem }
+            .map { it.text }
+        assertTrue("Kotlin 文档" in labels, labels.toString())
+    }
+
+    @Test
+    fun `help is an offline document that carries the live shortcut list`() {
+        val panel = KtsIdlePanel(session(), direct)
+        var html: String? = null
+        panel.displayHelp = { html = it }
+
+        panel.openHelp()
+
+        val document = html.orEmpty()
+        assertTrue("快捷键" in document, "the document must have a shortcut section")
+        assertTrue("F5" in document, "a shortcut the menu binds must be in it: $document")
+        assertTrue("已知限制" in document, document)
+    }
+
+    @Test
+    fun `about goes through the dialog the panel was given`() {
+        val panel = KtsIdlePanel(session(), direct)
+        var shown = 0
+        panel.displayAbout = { shown++ }
+
+        panel.openAbout()
+
+        assertEquals(1, shown)
+    }
+
+    // ---- the word under the caret -----------------------------------------
+
+    @Test
+    fun `shift-f1 looks up the word under the caret`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val greeting = 1")
+        panel.editorView().placeCaret(8)
+        var opened: java.net.URI? = null
+        panel.openBrowser = { opened = it }
+
+        panel.contextHelp()
+
+        assertTrue(opened != null, "nothing was opened")
+        assertTrue("greeting" in opened.toString(), opened.toString())
+        assertTrue("greeting" in panel.statusText(), panel.statusText())
+    }
+
+    @Test
+    fun `shift-f1 on whitespace says so instead of opening anything`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val a = 1")
+        // Column 8 sits on a space with a non-word character on both sides; the caret adjacent
+        // to an identifier still counts as being on it (that is the point of the anchor rule).
+        panel.editorView().placeCaret(7)
+        var opened = false
+        panel.openBrowser = { opened = true }
+
+        panel.contextHelp()
+
+        assertEquals(false, opened)
+        assertTrue("没有可查的词" in panel.statusText(), panel.statusText())
+    }
+
+    @Test
+    fun `a bare number is not looked up`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val a = 42")
+        panel.editorView().placeCaret(9)
+        var opened = false
+        panel.openBrowser = { opened = true }
+
+        panel.contextHelp()
+
+        assertEquals(false, opened)
+    }
+
+    @Test
+    fun `a missing browser prints the address instead of failing silently`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("val greeting = 1")
+        panel.editorView().placeCaret(8)
+        panel.openBrowser = { throw UnsupportedOperationException("没有浏览器") }
+
+        panel.contextHelp()
+        drainEdt()
+
+        assertTrue("无法打开浏览器" in panel.consoleText(), panel.consoleText())
+        assertTrue("kotlinlang.org" in panel.consoleText(), panel.consoleText())
+    }
+
+    // ---- printing ---------------------------------------------------------
+
+    @Test
+    fun `ctrl-p hands the current document to the printer`() {
+        val panel = panelWithText("println(1)\n")
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(into = printed) }
+
+        onEdt { panel.printAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "print")) }
+
+        assertEquals(1, printed.size, "the printer was asked once, or not at all")
+        assertEquals("println(1)\n", printed[0].text)
+        assertEquals("edit.kts", printed[0].title)
+    }
+
+    /** ADR-0032: the buffer is in memory, so there is nothing to save before printing it. */
+    @Test
+    fun `an untitled document prints too and says it has no file`() {
+        val panel = KtsIdlePanel(session(), direct)
+        panel.setScriptText("println(2)")
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(into = printed) }
+
+        onEdt { panel.printDocument() }
+
+        assertEquals(PrintLayout.UNTITLED, printed.single().title)
+        assertEquals("println(2)", printed.single().text)
+    }
+
+    @Test
+    fun `a cancelled print dialog prints nothing and says nothing`() {
+        val panel = panelWithText("println(1)\n")
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(accept = false, into = printed) }
+        var reported = ""
+        panel.reportError = { reported = it }
+        val statusBefore = panel.statusText()
+
+        onEdt { panel.printDocument() }
+
+        assertTrue(printed.isEmpty())
+        assertEquals("", reported, "a cancel is the user's own decision, not a failure")
+        assertEquals(statusBefore, panel.statusText())
+    }
+
+    @Test
+    fun `a refused job is reported in one sentence`() {
+        val panel = panelWithText("println(1)\n")
+        panel.printer = { FakePrinter(failure = PrinterException("no paper")) }
+        var reported = ""
+        panel.reportError = { reported = it }
+
+        onEdt { panel.printDocument() }
+
+        assertEquals("打印失败：no paper", reported)
+    }
+
+    @Test
+    fun `a machine that cannot make a job at all is reported, not thrown`() {
+        val panel = panelWithText("println(1)\n")
+        panel.printer = { throw HeadlessException("no desktop") }
+        var reported = ""
+        panel.reportError = { reported = it }
+
+        onEdt { panel.printDocument() }
+
+        assertEquals("打印失败：no desktop", reported)
+    }
+}
+
+/** Stands in for the printer: no dialog, no paper, but it records what it was given. */
+private class FakePrinter(
+    private val accept: Boolean = true,
+    private val failure: Exception? = null,
+    private val into: MutableList<PrintDocument> = mutableListOf()
+) : Printer {
+
+    override fun confirm(): Boolean = accept
+
+    override fun print(document: PrintDocument) {
+        if (failure != null) throw failure
+        into += document
+    }
+}

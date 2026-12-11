@@ -1,6 +1,8 @@
 package ktsidle.app
 
 import ktsidle.app.editor.Search
+import ktsidle.app.ui.action
+import ktsidle.app.ui.bindKey
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
@@ -84,32 +86,19 @@ class FindBar : JPanel(BorderLayout()) {
         wrapBox.addActionListener { onQueryChanged() }
 
         // Enter walks the matches; Shift+Enter walks back; Alt+Enter takes them all.
-        queryField.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "find-next")
-        queryField.actionMap.put("find-next", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                remember(queryField.text)
-                onNext()
-            }
-        })
-        queryField.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK), "find-previous")
-        queryField.actionMap.put("find-previous", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                remember(queryField.text)
-                onPrevious()
-            }
-        })
-        queryField.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.ALT_DOWN_MASK), "find-all")
-        queryField.actionMap.put("find-all", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = onSelectAll()
-        })
-        queryField.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "find-history-back")
-        queryField.actionMap.put("find-history-back", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = walkHistory(-1)
-        })
-        queryField.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "find-history-forward")
-        queryField.actionMap.put("find-history-forward", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = walkHistory(1)
-        })
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "find-next") {
+            remember(queryField.text)
+            onNext()
+        }
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK), "find-previous") {
+            remember(queryField.text)
+            onPrevious()
+        }
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.ALT_DOWN_MASK), "find-all") {
+            onSelectAll()
+        }
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "find-history-back") { walkHistory(-1) }
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "find-history-forward") { walkHistory(1) }
 
         // Esc anywhere in the bar puts the user back in the text.
         //
@@ -118,9 +107,9 @@ class FindBar : JPanel(BorderLayout()) {
         // WHEN_ANCESTOR_OF_FOCUSED_COMPONENT maps and never consults a parent's WHEN_FOCUSED
         // one. The query field always holds the keyboard, so a panel-only binding left Esc dead.
         val escapes = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)
-        val close = object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = onClose()
-        }
+        // A lambda, not `body = onClose`: the panel assigns `onClose` after this runs, and
+        // capturing the property here would leave Esc wired to the constructor default.
+        val close = action("find-close") { onClose() }
         actionMap.put("find-close", close)
         inputMap.put(escapes, "find-close")
         getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(escapes, "find-close")

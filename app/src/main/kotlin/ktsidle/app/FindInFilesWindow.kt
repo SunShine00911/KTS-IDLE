@@ -27,6 +27,7 @@ import javax.swing.JTextField
 import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
 import javax.swing.SwingUtilities
+import ktsidle.app.ui.bindWindowKey
 
 /**
  * Ticket 01: the "search every file here" window (IDLE's Find in Files).
@@ -219,14 +220,10 @@ internal class FindInFilesWindow(
 
     /** Esc closes; the listener lives on the root pane so it works from any field. */
     private fun closeOnEscape() {
-        rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-            .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.close")
-        rootPane.actionMap.put("ktsidle.close", object : AbstractAction() {
-            override fun actionPerformed(event: java.awt.event.ActionEvent) {
-                cancelled.set(true)
-                dispose()
-            }
-        })
+        rootPane.bindWindowKey(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.close") {
+            cancelled.set(true)
+            dispose()
+        }
     }
 
     override fun dispose() {

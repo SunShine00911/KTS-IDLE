@@ -14,6 +14,7 @@ import ktsidle.app.editor.Candidates
 import ktsidle.app.editor.CompletionAt
 import ktsidle.app.editor.CompletionText
 import ktsidle.app.editor.KotlinSyntax
+import ktsidle.app.ui.bindKey
 
 /**
  * Drives one completion popup for one text surface (ticket v6-02).
@@ -203,12 +204,7 @@ internal class CompletionController(
             val inputName = field.inputMap.get(key)
             SavedKey(key, inputName, name)
         }
-        bindings.forEach { (key, name) ->
-            field.inputMap.put(key, name)
-            field.actionMap.put(name, object : AbstractAction() {
-                override fun actionPerformed(event: ActionEvent) = handle(name)
-            })
-        }
+        bindings.forEach { (key, name) -> field.bindKey(key, name) { handle(name) } }
     }
 
     private fun restoreKeys() {

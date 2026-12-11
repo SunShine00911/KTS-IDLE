@@ -106,7 +106,7 @@ class ScriptFilesTest {
         val original = File(dir, "source.kts").apply { writeText("val a = 1") }
         val copy = File(dir, "copy.kts")
 
-        ScriptFiles.writeCopy(copy, "val a = 2")
+        ScriptFiles.writeAtomically(copy, "val a = 2")
 
         assertEquals("val a = 1", original.readText())
         assertEquals("val a = 2", copy.readText())

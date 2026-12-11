@@ -9,6 +9,7 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JWindow
 import javax.swing.text.JTextComponent
+import ktsidle.app.ui.Palette
 
 /**
  * Where the call tip is painted (ticket v6-03).
@@ -56,13 +57,13 @@ internal class SwingCallTipView : CallTipView {
             font = Font(Font.MONOSPACED, Font.PLAIN, 12)
             border = BorderFactory.createEmptyBorder(3, 8, 3, 8)
             isOpaque = true
-            background = Color(0xFFFFF8DC.toInt())
+            background = Palette.SURFACE_POPUP
         }
         val created = JWindow().apply {
             setFocusableWindowState(false)
             contentPane = JPanel(BorderLayout()).apply {
-                background = Color(0xC8C8C8)
-                border = BorderFactory.createLineBorder(Color(0xB0B0B0))
+                background = Palette.BORDER
+                border = BorderFactory.createLineBorder(Palette.BORDER_STRONG)
                 add(tip, BorderLayout.CENTER)
             }
         }

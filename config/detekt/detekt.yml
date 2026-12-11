@@ -35,10 +35,13 @@ complexity:
   # Collapsing them would erase the distinction the UI uses to decide between "reset the
   # session" and "tell the user".
 
-  # Swing panels are assembly points: KtsIdlePanel (74) wires menus, tabs, console and
-  # status bar; ScriptEditor (61) wires document listeners, actions and highlighting. The
-  # function count tracks the number of widgets, not the number of responsibilities.
-  # Splitting them is a refactor with its own ticket, not a lint fix.
+  # Swing panels are assembly points: KtsIdlePanel (133) wires menus, tabs, console and
+  # status bar; ScriptEditor (95) wires document listeners, actions and highlighting. The
+  # function count tracks the number of user-visible actions, not the number of
+  # responsibilities. ADR-0051 took the refactor as far as it goes without rewriting the
+  # window — it moved the find bar, the tab set and the palette out of the panel, and the
+  # panel still has 133 functions because every menu entry and key binding is one. What is
+  # left below are the only two exemptions of this kind; the test-file one is gone.
   TooManyFunctions:
     thresholdInClasses: 30
     # `Frames` is the protocol's serializer: one read/write pair per payload type, so the
@@ -47,14 +50,19 @@ complexity:
     thresholdInObjects: 15
     # Test classes are collections of cases by design; their function count is the number
     # of scenarios, and splitting one class into three would only scatter the setup.
-    excludes: ['**/KtsIdlePanel.kt', '**/ScriptEditor.kt', '**/SessionContract.kt', '**/src/test/**']
+    excludes: ['**/KtsIdlePanel.kt', '**/ScriptEditor.kt', '**/src/test/**']
 
   # `Acceptance` is the scenario harness that proves the shipped zip works: one block per
   # user-visible step, in order. Its size is the number of steps, and the file is read top to
   # bottom as the scenario runs. Splitting it would scatter one sequence across files, which
   # is why the same file is already excluded from `LongMethod` and `CyclomaticComplexMethod`.
+  # `KtsIdlePanel` is the window itself: 1,293 lines of code holding the menu tree, the key
+  # bindings and the assembly of every widget. ADR-0051 moved the collaborators out (2,306 →
+  # 2,047 lines) and what is left is the layout, which cannot leave without a rewrite. The
+  # test file that used to be listed here no longer exists: ADR-0051 split it into seven
+  # themed suites, and each of them clears the threshold on its own.
   LargeClass:
-    excludes: ['**/KtsIdlePanel.kt', '**/KtsIdlePanelTest.kt', '**/Acceptance.kt']
+    excludes: ['**/KtsIdlePanel.kt', '**/Acceptance.kt']
 
   # A hand-written lexer is a state machine: `tokenize` and `scanNumber` branch on one
   # character at a time and carry an index plus a mode. Cutting them into smaller functions

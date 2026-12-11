@@ -9,6 +9,7 @@ import javax.swing.JScrollPane
 import javax.swing.JWindow
 import javax.swing.ListSelectionModel
 import javax.swing.text.JTextComponent
+import ktsidle.app.ui.Palette
 
 /**
  * Where the completion controller paints its candidates (ticket v6-02).
@@ -92,7 +93,7 @@ internal class SwingCompletionView : CompletionView {
             })
         }
         val scroller = JScrollPane(rows).apply {
-            border = javax.swing.BorderFactory.createLineBorder(java.awt.Color(0xC8C8C8))
+            border = javax.swing.BorderFactory.createLineBorder(Palette.BORDER)
         }
         val created = JWindow().apply {
             // A popup that takes focus would pull the caret out of the text component.

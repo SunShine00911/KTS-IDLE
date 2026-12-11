@@ -43,6 +43,10 @@ import javax.swing.JToolBar
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.text.JTextComponent
+import ktsidle.app.ui.Palette
+import ktsidle.app.ui.action
+import ktsidle.app.ui.askChoice
+import ktsidle.app.ui.bindWindowKey
 
 /** What the user decided when asked about a tab with unsaved edits. */
 internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
@@ -104,27 +108,19 @@ class KtsIdlePanel(
         onSubmit = { submitRepl(it) }
         onEndInput = { endScriptInput() }
     }
-    private val findBar = FindBar().apply { isVisible = false }
+    /**
+     * The bar and everything about the current search. It asks for the editor per call
+     * rather than holding one, so a tab switch cannot leave it on the tab that was in front.
+     */
+    private val find = FindController(
+        bar = FindBar().apply { isVisible = false },
+        console = console,
+        currentEditor = { currentTab().editor },
+        holdsConsole = { consoleHasFocus() },
+        report = { message -> statusLabel.text = message },
+        notice = { message -> reportNotice(message) }
+    )
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
-
-    /** Matches of the current query in the current tab, and which one the caret sits on. */
-    private var findMatches: List<IntRange> = emptyList()
-    private var findIndex = -1
-
-    /** The pattern behind the current matches, so a replacement can expand `\1` against it. */
-    private var findCompiled: Search.Compiled? = null
-
-    /** Why the current query produced nothing, when it is the pattern's fault rather than the file's. */
-    private var findError: String? = null
-    private var findText = ""
-
-    private val documents = mutableListOf<EditorTab>()
-    /** The tab strip component of each document, so a title change has one place to land. */
-    private val tabHeaders = mutableMapOf<EditorTab, TabHeader>()
-
-    /** Typing aids per document (tickets v6-02/03); one controller per text surface. */
-    private val completionByTab = mutableMapOf<EditorTab, CompletionController>()
-    private val callTipByTab = mutableMapOf<EditorTab, CallTipController>()
 
     /**
      * The REPL's aids, created on first use. `by lazy` keeps construction order irrelevant:
@@ -139,11 +135,10 @@ class KtsIdlePanel(
         focusTraversalKeysEnabled = false
     }
 
-    private val statusLabel = JLabel("就绪").apply {
-        font = font.deriveFont(Font.PLAIN, 12f)
-        foreground = Color(0x6B6B6B)
-        border = BorderFactory.createEmptyBorder(4, 10, 4, 10)
-    }
+    /** The documents, their headers and their typing aids, kept in step in one place. */
+    private val tabSet = TabSet(tabs)
+
+    private val statusLabel = chromeLabel("就绪")
 
     /**
      * Who the live session belongs to, kept on screen at all times (ADR-0032). The console
@@ -151,11 +146,7 @@ class KtsIdlePanel(
      * previous document's variables, and until this label existed the only clue was a notice
      * printed at the moment of the switch — which is exactly when the user was not looking.
      */
-    private val sessionLabel = JLabel(SESSION_NONE).apply {
-        font = font.deriveFont(Font.PLAIN, 12f)
-        foreground = Color(0x6B6B6B)
-        border = BorderFactory.createEmptyBorder(4, 0, 4, 10)
-    }
+    private val sessionLabel = chromeLabel(SESSION_NONE, left = 0)
 
     /** Startup is the one wait with no output to watch; a moving bar says "still working". */
     private val busyBar = JProgressBar().apply {
@@ -170,14 +161,10 @@ class KtsIdlePanel(
      * unrelated things: one is "what the session is doing", the other is "where you are in
      * the document". Overloading the same label meant a run's status erased the position.
      */
-    private val positionLabel = JLabel("Ln 1, Col 1").apply {
-        font = font.deriveFont(Font.PLAIN, 12f)
-        foreground = Color(0x6B6B6B)
-        border = BorderFactory.createEmptyBorder(4, 10, 4, 10)
-    }
+    private val positionLabel = chromeLabel("Ln 1, Col 1")
     private val statusBar = JPanel(BorderLayout()).apply {
-        background = Color(0xF7F7F7)
-        border = BorderFactory.createMatteBorder(1, 0, 0, 0, Color(0xE0E0E0))
+        background = Palette.SURFACE_STRIP
+        border = BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.RULE)
         preferredSize = Dimension(0, 26)
         add(statusLabel, BorderLayout.WEST)
         add(sessionLabel, BorderLayout.CENTER)
@@ -278,9 +265,9 @@ class KtsIdlePanel(
             // Each tab has its own caret, so the position shown must be the new tab's.
             refreshCaret()
             // Switching to a tab is the moment the user could notice someone else's edit.
-            tabOf(tabs.selectedComponent)?.let(::checkExternalChange)
+            tabSet.of(tabs.selectedComponent)?.let(::checkExternalChange)
             // The matches belonged to the tab that was open; search the new one.
-            if (findBar.isVisible) refreshMatches()
+            find.refreshIfShown()
             // A popup anchored to the old caret belongs to the old tab (ticket v6-03).
             closeTypingAids()
         }
@@ -306,7 +293,6 @@ class KtsIdlePanel(
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         refreshRecentMenu()
-        wireFindBar()
         replInput.onCompleteRequested = { replCompletion.forceOpen() }
         replInput.onCallTipRequested = { replCallTip.forceOpen() }
         replAidsReady = true
@@ -331,21 +317,10 @@ class KtsIdlePanel(
         // the status bar must describe what is on screen, not what emits the event.
         tab.editor.onCaretMoved = { line, column -> if (tab === currentTab()) showCaret(line, column) }
         tab.editor.onGoToLine = { goToLine() }
-        documents += tab
-        tabs.addTab(tab.tabTitle(), tab.editor)
-        val index = tabs.indexOfComponent(tab.editor)
-        // The title is no longer painted by the tabbed pane itself: it comes from this
-        // component, which also carries the × (ADR-0031). Both are refreshed together.
-        tabHeaders[tab] = TabHeader(tab.tabTitle()).apply {
-            toolTipText = tab.tooltip()
-            onClose = { closeTab(tab) }
-            onSelect = {
-                select(tab)
-                tab.editor.focus()
-            }
-            tabs.setTabComponentAt(index, this)
-        }
-        tabs.setToolTipTextAt(index, tab.tooltip())
+        tabSet.add(tab, onClose = { closeTab(tab) }, onSelect = {
+            select(tab)
+            tab.editor.focus()
+        })
         attachTypingAids(tab)
         return tab
     }
@@ -358,8 +333,7 @@ class KtsIdlePanel(
     private fun attachTypingAids(tab: EditorTab) {
         val completion = completionFor(tab.editor.textComponent())
         val callTip = callTipFor(tab.editor.textComponent())
-        completionByTab[tab] = completion
-        callTipByTab[tab] = callTip
+        tabSet.attachAids(tab, completion, callTip)
         tab.editor.onCompleteRequested = { completion.forceOpen() }
         tab.editor.onCallTipRequested = { callTip.forceOpen() }
     }
@@ -384,10 +358,10 @@ class KtsIdlePanel(
 
     /** Which surface the Edit menu acts on: wherever the keyboard was last (ADR-0047). */
     private fun activeCompletion(): CompletionController? =
-        if (replAidsReady && focusIsInRepl()) replCompletion else completionByTab[currentTab()]
+        if (replAidsReady && focusIsInRepl()) replCompletion else tabSet.completionOf(currentTab())
 
     private fun activeCallTip(): CallTipController? =
-        if (replAidsReady && focusIsInRepl()) replCallTip else callTipByTab[currentTab()]
+        if (replAidsReady && focusIsInRepl()) replCallTip else tabSet.callTipOf(currentTab())
 
     private fun focusIsInRepl(): Boolean {
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
@@ -395,12 +369,12 @@ class KtsIdlePanel(
     }
 
     private fun closeCompletions() {
-        completionByTab.values.forEach { it.close() }
+        tabSet.closeAids()
         if (replAidsReady) replCompletion.close()
     }
 
     private fun closeCallTips() {
-        callTipByTab.values.forEach { it.close() }
+        tabSet.closeAids()
         if (replAidsReady) replCallTip.close()
     }
 
@@ -410,31 +384,20 @@ class KtsIdlePanel(
         closeCallTips()
     }
 
-    internal fun tabCount(): Int = documents.size
+    internal fun tabCount(): Int = tabSet.size
 
-    internal fun tabTitles(): List<String> = documents.map { it.tabTitle() }
+    internal fun tabTitles(): List<String> = tabSet.titles()
 
     /** Test seam: the strip component of a tab, or null when the index is out of range. */
-    internal fun tabHeader(index: Int): TabHeader? =
-        if (index in 0 until tabs.tabCount) tabs.getTabComponentAt(index) as? TabHeader else null
+    internal fun tabHeader(index: Int): TabHeader? = tabSet.header(index)
 
     internal fun selectedTabIndex(): Int = tabs.selectedIndex
 
-    internal fun currentTab(): EditorTab = tabOf(tabs.selectedComponent) ?: documents.first()
+    internal fun currentTab(): EditorTab = tabSet.current()
 
-    private fun tabOf(component: java.awt.Component?): EditorTab? =
-        documents.firstOrNull { it.editor === component }
+    internal fun selectTab(index: Int) = tabSet.selectIndex(index)
 
-    internal fun selectTab(index: Int) {
-        if (index !in documents.indices) return
-        tabs.selectedComponent = documents[index].editor
-        documents[index].editor.focus()
-    }
-
-    private fun select(tab: EditorTab) {
-        val index = tabs.indexOfComponent(tab.editor)
-        if (index >= 0) tabs.selectedIndex = index
-    }
+    private fun select(tab: EditorTab) = tabSet.select(tab)
 
     // ---- status bar position and Help (ticket 11) ---------------------------
 
@@ -444,7 +407,7 @@ class KtsIdlePanel(
 
     /** Re-reads the caret of whichever tab is now in front. */
     private fun refreshCaret() {
-        val tab = tabOf(tabs.selectedComponent) ?: return
+        val tab = tabSet.of(tabs.selectedComponent) ?: return
         showCaret(tab.editor.caretLine(), tab.editor.caretColumn())
     }
 
@@ -562,18 +525,13 @@ class KtsIdlePanel(
                 CloseChoice.DISCARD -> Unit
             }
         }
-        val index = tabs.indexOfComponent(tab.editor)
-        if (index >= 0) tabs.remove(index)
-        completionByTab.remove(tab)?.close()
-        callTipByTab.remove(tab)?.close()
-        documents.remove(tab)
-        tabHeaders.remove(tab)
+        tabSet.forget(tab)
         // A closed document cannot be what the session answers to; the session itself stays
         // alive, so the label goes back to "no owner" rather than to the next tab's name.
         if (sessionOwner === tab) forgetSession()
         discardScratch(tab)
         // Closing the last tab is not quitting: the window stays usable.
-        if (documents.isEmpty()) addTab()
+        if (tabSet.size == 0) addTab()
         refreshTabTitles()
         notifyTitle()
         currentTab().editor.focus()
@@ -602,7 +560,7 @@ class KtsIdlePanel(
      * cancels halfway should not discover that the earlier tabs were already closed.
      */
     fun confirmCloseAll(): Boolean {
-        for (tab in documents.toList().asReversed()) {
+        for (tab in tabSet.all().asReversed()) {
             if (!tab.isDirty) continue
             when (confirmClosePrompt(tab)) {
                 CloseChoice.CANCEL -> return false
@@ -615,7 +573,7 @@ class KtsIdlePanel(
         }
         // The window is going away and nothing will run from these again, so the scratch file
         // does not outlive the session that needed it (ADR-0033).
-        documents.forEach(::discardScratch)
+        tabSet.all().forEach(::discardScratch)
         return true
     }
 
@@ -624,24 +582,9 @@ class KtsIdlePanel(
         if (tab === currentTab()) notifyTitle()
     }
 
-    /**
-     * One place where a title lands: the tabbed pane keeps `getTitleAt` (accessibility, and
-     * the tests that read it), the visible text lives in the header next to the ×.
-     */
-    private fun syncTabTitle(tab: EditorTab) {
-        val index = tabs.indexOfComponent(tab.editor)
-        if (index < 0) return
-        tabs.setTitleAt(index, tab.tabTitle())
-        tabs.setToolTipTextAt(index, tab.tooltip())
-        tabHeaders[tab]?.apply {
-            setTitle(tab.tabTitle())
-            toolTipText = tab.tooltip()
-        }
-    }
+    private fun syncTabTitle(tab: EditorTab) = tabSet.syncTitle(tab)
 
-    private fun refreshTabTitles() {
-        documents.forEach(::syncTabTitle)
-    }
+    private fun refreshTabTitles() = tabSet.syncTitles()
 
     // ---- document state -----------------------------------------------------
 
@@ -674,7 +617,7 @@ class KtsIdlePanel(
      * session identity needs a path before a run rather than at one.
      */
     fun newScript() {
-        val untitled = documents.firstOrNull { it.file == null }
+        val untitled = tabSet.all().firstOrNull { it.file == null }
         if (untitled != null) {
             select(untitled)
             untitled.editor.focus()
@@ -701,7 +644,7 @@ class KtsIdlePanel(
      * file twice must not produce two buffers that can drift apart.
      */
     fun loadScript(file: File) {
-        val open = documents.firstOrNull { it.isBoundTo(file) }
+        val open = tabSet.all().firstOrNull { it.isBoundTo(file) }
         if (open != null) {
             select(open)
             open.editor.focus()
@@ -723,7 +666,7 @@ class KtsIdlePanel(
         val source = loaded.text
         // The one empty untitled tab is a placeholder, not a document: opening a file into it
         // is what the user expects, and it keeps the tab bar from growing a blank page.
-        val placeholder = documents.singleOrNull()
+        val placeholder = tabSet.all().singleOrNull()
             ?.takeIf { it.file == null && !it.isDirty && it.editor.text().isEmpty() }
         val tab = placeholder ?: addTab()
         tab.file = file
@@ -801,11 +744,7 @@ class KtsIdlePanel(
             tab.lastKnown = ScriptFiles.stamp(target)
             refreshTabTitles()
             notifyTitle()
-            statusLabel.text = if (outcome.atomic) {
-                "已保存 ${target.name}"
-            } else {
-                "已保存 ${target.name}（文件系统不支持原子保存）"
-            }
+            statusLabel.text = wrote("已保存", target, outcome)
             recentFiles.remember(target)
             refreshRecentMenu()
             // The old path keeps its own line: the file it names may still exist, and it is
@@ -820,8 +759,7 @@ class KtsIdlePanel(
         } catch (failure: Exception) {
             // A failed save must be visible: silently keeping the dirty marker is how people
             // lose a morning of work.
-            statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
-            reportError("无法保存 ${target.name}：${failure.message ?: "未知原因"}")
+            reportWriteFailure("保存", "保存", target, failure)
             false
         }
     }
@@ -860,8 +798,28 @@ class KtsIdlePanel(
     private fun confirmReplace(tab: EditorTab, target: File, verb: String): Boolean {
         if (tab.isBoundTo(target)) return true
         if (!target.exists()) return true
-        val shared = documents.any { it !== tab && it.isBoundTo(target) }
+        val shared = tabSet.all().any { it !== tab && it.isBoundTo(target) }
         return replacePrompt(target, verb, shared)
+    }
+
+    /**
+     * What the status bar says after a write succeeded: the verb, the file, and whether the
+     * rename could be atomic (a filesystem that cannot rename says so instead of pretending).
+     */
+    private fun wrote(verb: String, target: File, outcome: SaveOutcome): String =
+        "$verb ${target.name}" + if (outcome.atomic) "" else "（文件系统不支持原子保存）"
+
+    /**
+     * A failed write, said twice on purpose: one line in the status bar, one dialog.
+     *
+     * [statusVerb] is what the action is called from the user's side ("保存"/"复制"), and
+     * [dialogVerb] is what was done to the file ("保存"/"写入") — the two sentences have
+     * always read that way, and this keeps both while deleting the copy-paste.
+     */
+    private fun reportWriteFailure(statusVerb: String, dialogVerb: String, target: File, failure: Exception) {
+        val reason = failure.message ?: "未知原因"
+        statusLabel.text = "${statusVerb}失败：$reason"
+        reportError("无法$dialogVerb ${target.name}：$reason")
     }
 
     /** `Save Copy As`: writes the text elsewhere and leaves the tab bound to its own file. */
@@ -871,17 +829,12 @@ class KtsIdlePanel(
         val target = ScriptFiles.withKtsExtension(chosen)
         if (!confirmReplace(tab, target, "副本")) return
         try {
-            val outcome = ScriptFiles.writeCopy(target, tab.editor.text(), tab.eol)
-            statusLabel.text = if (outcome.atomic) {
-                "已复制到 ${target.name}"
-            } else {
-                "已复制到 ${target.name}（文件系统不支持原子保存）"
-            }
+            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text(), tab.eol)
+            statusLabel.text = wrote("已复制到", target, outcome)
             recentFiles.remember(target)
             refreshRecentMenu()
         } catch (failure: Exception) {
-            statusLabel.text = "复制失败：${failure.message ?: "未知原因"}"
-            reportError("无法写入 ${target.name}：${failure.message ?: "未知原因"}")
+            reportWriteFailure("复制", "写入", target, failure)
         }
     }
 
@@ -894,12 +847,10 @@ class KtsIdlePanel(
         val target = chooseConsoleTarget(currentTab().file) ?: return
         if (target.exists() && !replacePrompt(target, "另存控制台", false)) return
         try {
-            val outcome = ScriptFiles.writeCopy(target, console.fullText())
-            val suffix = if (outcome.atomic) "" else "（文件系统不支持原子保存）"
-            statusLabel.text = "控制台已保存 ${target.name}$suffix"
+            val outcome = ScriptFiles.writeAtomically(target, console.fullText())
+            statusLabel.text = wrote("控制台已保存", target, outcome)
         } catch (failure: Exception) {
-            statusLabel.text = "保存失败：${failure.message ?: "未知原因"}"
-            reportError("无法写入 ${target.name}：${failure.message ?: "未知原因"}")
+            reportWriteFailure("保存", "写入", target, failure)
         }
     }
 
@@ -909,7 +860,7 @@ class KtsIdlePanel(
     fun checkExternalChanges() = checkExternalChange(currentTab())
 
     private fun checkExternalChange(tab: EditorTab) {
-        if (tab !in documents) return
+        if (tabSet.indexOf(tab) < 0) return
         val file = tab.file ?: return
         val known = tab.lastKnown ?: return
         val now = ScriptFiles.stamp(file)
@@ -920,7 +871,7 @@ class KtsIdlePanel(
                 DeletedChoice.CLOSE -> closeTab(tab)
                 DeletedChoice.SAVE_AS -> {
                     select(tab)
-                    if (tab in documents) saveDocumentAs(tab)
+                    if (tabSet.indexOf(tab) >= 0) saveDocumentAs(tab)
                 }
                 // Keeping the buffer means the question is settled: ask again only after the
                 // user saves, which is the point where the file gets recreated.
@@ -1047,7 +998,7 @@ class KtsIdlePanel(
         } else {
             "REPL 与控制台属于这个会话；切换文档不会重置它，改变运行文件的路径才会"
         }
-        documents.forEach { tab -> tabHeaders[tab]?.setSessionOwner(tab === sessionOwner) }
+        tabSet.all().forEach { tab -> tabSet.headerOf(tab)?.setSessionOwner(tab === sessionOwner) }
     }
 
     /**
@@ -1161,13 +1112,13 @@ class KtsIdlePanel(
     internal fun busyIndicatorVisible(): Boolean = busyBar.isVisible
 
     /** Test seams for the typing aids: the window, not the popup, is what a headless test sees. */
-    internal fun completionVisible(): Boolean = completionByTab[currentTab()]?.isOpen == true
+    internal fun completionVisible(): Boolean = tabSet.completionOf(currentTab())?.isOpen == true
 
-    internal fun completionShown(): List<String> = completionByTab[currentTab()]?.shown ?: emptyList()
+    internal fun completionShown(): List<String> = tabSet.completionOf(currentTab())?.shown ?: emptyList()
 
-    internal fun callTipVisible(): Boolean = callTipByTab[currentTab()]?.isShowing == true
+    internal fun callTipVisible(): Boolean = tabSet.callTipOf(currentTab())?.isShowing == true
 
-    internal fun callTipShown(): String? = callTipByTab[currentTab()]?.shown
+    internal fun callTipShown(): String? = tabSet.callTipOf(currentTab())?.shown
 
     internal fun replCompletionVisible(): Boolean = replAidsReady && replCompletion.isOpen
 
@@ -1190,15 +1141,13 @@ class KtsIdlePanel(
 
     /** The file vanished from disk while the tab held it (ticket 34). */
     internal var fileDeletedPrompt: (EditorTab) -> DeletedChoice = { tab ->
-        val choice = JOptionPane.showOptionDialog(
+        val choice = askChoice(
             this,
             "「${tab.displayName}」在磁盘上已不存在（可能被删除或改名）。",
             "文件已不存在",
-            JOptionPane.YES_NO_CANCEL_OPTION,
-            JOptionPane.WARNING_MESSAGE,
-            null,
             arrayOf("关闭标签", "另存为", "保留内容"),
-            "保留内容"
+            initial = "保留内容",
+            optionType = JOptionPane.YES_NO_CANCEL_OPTION
         )
         when (choice) {
             0 -> DeletedChoice.CLOSE
@@ -1209,15 +1158,13 @@ class KtsIdlePanel(
 
     /** The file changed on disk while the tab was open. */
     internal var externalChangePrompt: (EditorTab) -> ExternalChangeChoice = { tab ->
-        val reload = JOptionPane.showOptionDialog(
+        val reload = askChoice(
             this,
             "「${tab.displayName}」已在外部修改。要重新加载磁盘上的内容吗？",
             "文件已在外部修改",
-            JOptionPane.YES_NO_OPTION,
-            JOptionPane.QUESTION_MESSAGE,
-            null,
             arrayOf("重新加载", "保留当前内容"),
-            "重新加载"
+            initial = "重新加载",
+            messageType = JOptionPane.QUESTION_MESSAGE
         )
         if (reload == 0) ExternalChangeChoice.RELOAD else ExternalChangeChoice.KEEP
     }
@@ -1241,15 +1188,12 @@ class KtsIdlePanel(
             "「${tab.displayName}」已在外部修改，保存会覆盖它。"
         }
         val options = if (deleted) arrayOf("另存为", "放弃") else arrayOf("覆盖", "放弃", "另存为")
-        val choice = JOptionPane.showOptionDialog(
+        val choice = askChoice(
             this,
             message,
             "文件已在外部修改",
-            JOptionPane.YES_NO_CANCEL_OPTION,
-            JOptionPane.WARNING_MESSAGE,
-            null,
             options,
-            options[0]
+            optionType = JOptionPane.YES_NO_CANCEL_OPTION
         )
         when {
             deleted -> if (choice == 0) OverwriteChoice.SAVE_AS else OverwriteChoice.DISCARD
@@ -1269,15 +1213,12 @@ class KtsIdlePanel(
             append("${verb}会替换「${target.name}」，磁盘上的内容将丢失。")
             if (shared) append("\n\n它也开在另一个标签里，那个标签里的内容不会跟着变。")
         }
-        JOptionPane.showOptionDialog(
+        askChoice(
             this,
             message,
             "文件已存在",
-            JOptionPane.YES_NO_OPTION,
-            JOptionPane.WARNING_MESSAGE,
-            null,
             arrayOf("覆盖", "取消"),
-            "取消"
+            initial = "取消"
         ) == 0
     }
 
@@ -1293,15 +1234,12 @@ class KtsIdlePanel(
         } else {
             "脚本还在运行。退出会终止它，脚本里的变量会丢弃——和「停止」的结果一样。"
         }
-        JOptionPane.showOptionDialog(
+        askChoice(
             this,
             message,
             "脚本还在运行",
-            JOptionPane.YES_NO_OPTION,
-            JOptionPane.WARNING_MESSAGE,
-            null,
             arrayOf("退出并终止", "取消"),
-            "取消"
+            initial = "取消"
         ) == 0
     }
 
@@ -1320,15 +1258,14 @@ class KtsIdlePanel(
     }
 
     private fun askCloseChoice(tab: EditorTab): CloseChoice {
-        val choice = JOptionPane.showOptionDialog(
+        val choice = askChoice(
             this,
             "「${tab.displayName}」有未保存的修改，是否保存？",
             "KTS IDLE",
-            JOptionPane.YES_NO_CANCEL_OPTION,
-            JOptionPane.QUESTION_MESSAGE,
-            null,
             arrayOf("保存", "不保存", "取消"),
-            "保存"
+            initial = "保存",
+            optionType = JOptionPane.YES_NO_CANCEL_OPTION,
+            messageType = JOptionPane.QUESTION_MESSAGE
         )
         return when (choice) {
             0 -> CloseChoice.SAVE
@@ -1416,9 +1353,7 @@ class KtsIdlePanel(
     /** Test seams: the shell input and the console, so UI wiring can be asserted. */
     internal fun replInputArea(): ReplInput = replInput
 
-    /** Test seam: the console pane, so folding can be driven the way a reader drives it. */
-    internal fun consolePane(): ConsoleView = console
-
+    /** Test seam: the console pane, so folding and searching can be driven from outside. */
     internal fun consoleView(): ConsoleView = console
 
     internal fun editorView(): ScriptEditor = currentTab().editor
@@ -1439,7 +1374,7 @@ class KtsIdlePanel(
         // A scratch run has a path but no file bound to its tab (ADR-0032): its diagnostics
         // must still land in the document that produced them.
         val bare = File(path).parent == null
-        val owner = documents.firstOrNull {
+        val owner = tabSet.all().firstOrNull {
             it.isBoundTo(path) || it.ranFrom(path) || (bare && it.file?.name == path)
         } ?: return
         select(owner)
@@ -1475,7 +1410,7 @@ class KtsIdlePanel(
         )
         add(
             JPanel(BorderLayout()).apply {
-                add(findBar, BorderLayout.NORTH)
+                add(find.bar, BorderLayout.NORTH)
                 add(tabs, BorderLayout.CENTER)
             },
             BorderLayout.CENTER
@@ -1483,16 +1418,6 @@ class KtsIdlePanel(
     }
 
     // ---- find, replace, go to line (ticket 05) --------------------------------
-
-    private fun wireFindBar() {
-        findBar.onQueryChanged = { refreshMatches() }
-        findBar.onNext = { findNext(forward = true) }
-        findBar.onPrevious = { findNext(forward = false) }
-        findBar.onSelectAll = { selectAllMatches() }
-        findBar.onReplace = { replaceCurrentMatch() }
-        findBar.onReplaceAll = { replaceAllMatches() }
-        findBar.onClose = { hideFind() }
-    }
 
     val findAction: Action = action("查找…", KeyStroke.getKeyStroke(KeyEvent.VK_F, menuShortcut)) {
         showFind(replacing = false)
@@ -1510,12 +1435,12 @@ class KtsIdlePanel(
         showFind(replacing = true)
     }
     val findNextAction: Action = action("查找下一个", KeyStroke.getKeyStroke(KeyEvent.VK_F3, 0)) {
-        findNext(forward = true)
+        find.next(forward = true)
     }
     val findPreviousAction: Action = action(
         "查找上一个",
         KeyStroke.getKeyStroke(KeyEvent.VK_F3, KeyEvent.SHIFT_DOWN_MASK)
-    ) { findNext(forward = false) }
+    ) { find.next(forward = false) }
 
     /**
      * `Ctrl+F3` (ticket 39): search for what is selected, with no trip through the clipboard.
@@ -1572,17 +1497,6 @@ class KtsIdlePanel(
     /** The live checkbox, once the menu bar exists; kept in step with [trimOnSave]. */
     private var trimOnSaveItem: JCheckBoxMenuItem? = null
 
-    /**
-     * Where the bar looks: whichever text the keyboard was in when it was asked for
-     * (ticket v5-04).
-     *
-     * Decided once, before the bar takes the keyboard, and then remembered while the bar stays
-     * open — typing into the query field moves focus out of the text, and re-deciding on every
-     * keystroke would flip the search back to the editor behind the console. `F3` and the
-     * buttons re-decide from focus, but only when the keyboard is not in the bar.
-     */
-    private var findInConsole = false
-
     /** Seam: headless tests cannot take keyboard focus, so they say where the keyboard is. */
     internal var consoleHasFocus: () -> Boolean = { preferredFocusInConsole() }
 
@@ -1594,68 +1508,15 @@ class KtsIdlePanel(
         return console.find.holdsKeyboard(owner)
     }
 
-    private fun focusInFindBar(): Boolean {
-        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return false
-        return SwingUtilities.isDescendingFrom(owner, findBar)
-    }
+    /** Opens the bar (or reopens it) on whichever text the keyboard is pointing at. */
+    fun showFind(replacing: Boolean) = find.show(replacing)
 
-    /** Built fresh every time, so switching tabs cannot leave the bar on a stale editor. */
-    private fun surface(): FindSurface =
-        if (findInConsole) ConsoleFindSurface(console) else EditorFindSurface(currentTab().editor)
+    fun hideFind() = find.close()
 
-    /** `F3` and the bar's buttons follow the keyboard, unless the keyboard is in the bar. */
-    private fun refreshSourceFromFocus() {
-        if (focusInFindBar()) return
-        findInConsole = consoleHasFocus()
-    }
+    /** `Ctrl+F3`: search for the selection without putting the caret in the query field. */
+    fun findSelection() = find.selectFromSelection()
 
-    fun showFind(replacing: Boolean) {
-        // Reopening the bar while the caret is already in it (Ctrl+F, again) must not flip the
-        // search back to the editor behind a console the user was reading.
-        if (!focusInFindBar()) findInConsole = consoleHasFocus()
-        findBar.isVisible = true
-        val mayReplace = replacing && surface().canReplace
-        findBar.showReplacing(mayReplace)
-        // A dialog here would be louder than the news: the bar simply does not grow a row.
-        if (replacing && !mayReplace) statusLabel.text = CONSOLE_READ_ONLY_REPLACE
-        findBar.focusQuery()
-        refreshMatches()
-    }
-
-    fun hideFind() {
-        findBar.isVisible = false
-        findMatches = emptyList()
-        findIndex = -1
-        surface().highlight(emptyList())
-        surface().focus()
-    }
-
-    /**
-     * Uses the selection as the query and jumps to the next match (ticket 39).
-     *
-     * A multi-line selection is refused rather than squeezed into the single-line field: the
-     * newline would either be dropped or quoted, and either way the user would be searching
-     * for something they did not select.
-     */
-    fun findSelection() {
-        refreshSourceFromFocus()
-        val selected = surface().selection()
-        if (selected.isBlank()) {
-            reportNotice("先选中要查找的文本")
-            return
-        }
-        if ('\n' in selected) {
-            reportNotice("选中的内容跨多行，查找框只接受单行")
-            return
-        }
-        findBar.setQuery(selected)
-        findBar.isVisible = true
-        findBar.showReplacing(findBar.isReplacing() && surface().canReplace)
-        refreshMatches()
-        findNext(forward = true)
-    }
-
-    internal fun findBarView(): FindBar = findBar
+    internal fun findBarView(): FindBar = find.bar
 
     /**
      * Opens the search window, seeded from the document in front: its directory, the selection
@@ -1671,7 +1532,7 @@ class KtsIdlePanel(
             ?: File(System.getProperty("user.home"))
         val selection = tab.editor.selectedText().takeIf { it.isNotBlank() && '\n' !in it }
         val query = selection ?: Words.at(tab.editor.text(), tab.editor.caretOffset()) ?: ""
-        val options = findBar.options()
+        val options = find.options()
         displayFindInFiles(
             FindInFilesWindow.FindInFilesRequest(
                 directory,
@@ -1699,123 +1560,11 @@ class KtsIdlePanel(
      * same ways a manual open fails (not UTF-8, gone), and the status bar has already said so.
      */
     internal fun openHit(hit: FileHit) {
-        val already = documents.firstOrNull { it.isBoundTo(hit.file) }
+        val already = tabSet.all().firstOrNull { it.isBoundTo(hit.file) }
         if (already == null) loadScript(hit.file)
-        val tab = documents.firstOrNull { it.isBoundTo(hit.file) } ?: return
+        val tab = tabSet.all().firstOrNull { it.isBoundTo(hit.file) } ?: return
         select(tab)
         tab.editor.reveal(hit.line, hit.column)
-    }
-
-    /** Recomputes matches from the surface in front; the bar shows `current/total`. */
-    private fun refreshMatches() {
-        val surface = surface()
-        findText = findBar.query()
-        val result = if (findText.isEmpty()) {
-            Search.Result()
-        } else {
-            surface.find(findText, findBar.options())
-        }
-        findMatches = result.ranges
-        findCompiled = result.compiled
-        findError = result.error
-        findIndex = -1
-        surface.highlight(findMatches)
-        // Leaving tints behind on the text the user is no longer searching would read as
-        // "these are still hits".
-        if (findInConsole) currentTab().editor.showMatches(emptyList()) else console.find.show(emptyList())
-        updateFindCounter()
-    }
-
-    /** Ranges go stale as soon as the text changes, so F3 re-runs the search when needed. */
-    private fun ensureMatches() {
-        if (findMatches.isEmpty() || findText != findBar.query() || surface().text() != findSourceText) {
-            refreshMatches()
-            findSourceText = surface().text()
-        }
-    }
-
-    private var findSourceText = ""
-
-    private fun updateFindCounter() {
-        findBar.setCounter(
-            when {
-                findError != null -> findError!!
-                findBar.query().isEmpty() -> ""
-                findMatches.isEmpty() -> "0/0"
-                else -> "${(findIndex + 1).coerceAtLeast(0)}/${findMatches.size}"
-            }
-        )
-    }
-
-    private fun findNext(forward: Boolean) {
-        refreshSourceFromFocus()
-        if (!findBar.isVisible) showFind(replacing = false)
-        ensureMatches()
-        if (findMatches.isEmpty()) return
-        val wrap = findBar.options().wrap
-        val next = if (findIndex !in findMatches.indices) {
-            val caret = surface().caret()
-            if (forward) Search.indexAfter(findMatches, caret, wrap) else Search.indexBefore(findMatches, caret, wrap)
-        } else {
-            Search.nextIndex(findMatches, findIndex, forward, wrap)
-        }
-        if (next < 0) {
-            // Nothing moved, so the counter still says where the caret is. Saying it out loud is
-            // the whole point of the switch: silence here reads as "the file has no other match".
-            statusLabel.text = if (forward) "已到文件尾，未环绕" else "已到文件开头，未环绕"
-            return
-        }
-        findIndex = next
-        surface().select(findMatches[findIndex])
-        updateFindCounter()
-    }
-
-    private fun selectAllMatches() {
-        refreshSourceFromFocus()
-        ensureMatches()
-        surface().highlight(findMatches)
-        statusLabel.text = if (findMatches.isEmpty()) "没有匹配" else "共 ${findMatches.size} 处匹配"
-        updateFindCounter()
-    }
-
-    private fun replaceCurrentMatch() {
-        if (!surface().canReplace) {
-            statusLabel.text = CONSOLE_READ_ONLY_REPLACE
-            return
-        }
-        ensureMatches()
-        if (findIndex !in findMatches.indices) {
-            findNext(forward = true)
-            return
-        }
-        val range = findMatches[findIndex]
-        val replacement = Search.expandAt(
-            currentTab().editor.text(),
-            findCompiled,
-            range,
-            findBar.replacement()
-        )
-        currentTab().editor.replace(range, replacement)
-        refreshMatches()
-        findNext(forward = true)
-    }
-
-    private fun replaceAllMatches() {
-        if (!surface().canReplace) {
-            statusLabel.text = CONSOLE_READ_ONLY_REPLACE
-            return
-        }
-        ensureMatches()
-        if (findMatches.isEmpty()) {
-            statusLabel.text = if (findError != null) findError!! else "没有匹配"
-            return
-        }
-        val text = currentTab().editor.text()
-        val template = findBar.replacement()
-        val edits = findMatches.map { it to Search.expandAt(text, findCompiled, it, template) }
-        val count = currentTab().editor.replaceAll(edits)
-        statusLabel.text = "已替换 $count 处"
-        refreshMatches()
     }
 
     /** `Ctrl+G` accepts `42` or `42:5`; a line that does not exist is reported, not clamped. */
@@ -1878,7 +1627,7 @@ class KtsIdlePanel(
      */
     fun setLineNumbers(visible: Boolean) {
         editorPreferences.lineNumbers = visible
-        documents.forEach { it.editor.setLineNumbersVisible(visible) }
+        eachTab { it.setLineNumbersVisible(visible) }
         lineNumbersItem?.isSelected = visible
         statusLabel.text = if (visible) "已显示行号" else "已隐藏行号"
     }
@@ -1892,7 +1641,7 @@ class KtsIdlePanel(
      */
     fun setCodeContext(visible: Boolean) {
         editorPreferences.codeContext = visible
-        documents.forEach { it.editor.setCodeContextVisible(visible) }
+        eachTab { it.setCodeContextVisible(visible) }
         codeContextItem?.isSelected = visible
         statusLabel.text = if (visible) "已显示代码上下文" else "已隐藏代码上下文"
     }
@@ -1901,17 +1650,24 @@ class KtsIdlePanel(
 
     private var codeContextItem: JCheckBoxMenuItem? = null
 
-    private fun codeContextItem(): JCheckBoxMenuItem =
-        JCheckBoxMenuItem("显示代码上下文", editorPreferences.codeContext).apply {
-            addActionListener { setCodeContext(isSelected) }
-            codeContextItem = this
-        }
+    /**
+     * Applies a window-level preference to every tab — background ones included, because it
+     * describes the window rather than the document that happens to be in front. A tab opened
+     * later is built from the same preference, so there is nothing to replay onto it.
+     */
+    private fun eachTab(change: (ScriptEditor) -> Unit) {
+        tabSet.all().forEach { change(it.editor) }
+    }
 
-    private fun lineNumbersItem(): JCheckBoxMenuItem =
-        JCheckBoxMenuItem("显示行号", editorPreferences.lineNumbers).apply {
-            addActionListener { setLineNumbers(isSelected) }
-            lineNumbersItem = this
-        }
+    /** A view switch's menu box: built ticked from the stored preference, wired to its door. */
+    private fun viewCheckBox(label: String, initial: Boolean, onToggle: (Boolean) -> Unit): JCheckBoxMenuItem =
+        JCheckBoxMenuItem(label, initial).apply { addActionListener { onToggle(isSelected) } }
+
+    private fun codeContextMenuItem(): JCheckBoxMenuItem =
+        viewCheckBox("显示代码上下文", editorPreferences.codeContext, ::setCodeContext).also { codeContextItem = it }
+
+    private fun lineNumbersMenuItem(): JCheckBoxMenuItem =
+        viewCheckBox("显示行号", editorPreferences.lineNumbers, ::setLineNumbers).also { lineNumbersItem = it }
 
     /**
      * Ticket 05: full height, same width, same x — IDLE's Alt+2.
@@ -2010,7 +1766,7 @@ class KtsIdlePanel(
     fun setIndentWidth(width: Int) {
         val style = IndentStyle.of(width)
         editorPreferences.indentWidth = style.width
-        documents.forEach { it.editor.setIndentWidth(style.width) }
+        eachTab { it.setIndentWidth(style.width) }
     }
 
     /** Test seam: the width the tab in front would use for its next Enter. */
@@ -2123,8 +1879,8 @@ class KtsIdlePanel(
         // Ticket 04: the "how it looks" switches live together instead of being mixed into
         // 格式, which is about changing the text. IDLE keeps the same split in Options.
         val viewMenu = JMenu("视图").apply {
-            add(lineNumbersItem())
-            add(codeContextItem())
+            add(lineNumbersMenuItem())
+            add(codeContextMenuItem())
             add(zoomHeightItem())
             addSeparator()
             add(item(zoomInAction))
@@ -2166,14 +1922,20 @@ class KtsIdlePanel(
         }
     }
 
-    private fun cycleTab(step: Int) {
-        if (documents.size < 2) return
-        val from = tabs.selectedIndex
-        val next = Math.floorMod(from + step, documents.size)
-        selectTab(next)
-    }
-
     private fun item(action: Action) = JMenuItem(action)
+
+    /**
+     * The look every status-bar label shares: small, grey, with room to breathe.
+     *
+     * One factory rather than three copies of the same four lines. [left] is the only thing
+     * that differs — the session label sits flush against the status label's text, so it
+     * carries no left padding of its own.
+     */
+    private fun chromeLabel(text: String, left: Int = 10): JLabel = JLabel(text).apply {
+        font = font.deriveFont(Font.PLAIN, 12f)
+        foreground = Palette.MUTED
+        border = BorderFactory.createEmptyBorder(4, left, 4, 10)
+    }
 
     /**
      * Tab switching used to reach the keyboard through a `标签` menu, whose accelerators did
@@ -2182,13 +1944,13 @@ class KtsIdlePanel(
      */
     private fun installWindowShortcuts() {
         val ctrl = KeyEvent.CTRL_DOWN_MASK
-        bindWindowShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, ctrl), "ktsidle.nextTab") { cycleTab(1) }
-        bindWindowShortcut(
+        bindWindowKey(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, ctrl), "ktsidle.nextTab") { tabSet.cycle(1) }
+        bindWindowKey(
             KeyStroke.getKeyStroke(KeyEvent.VK_TAB, ctrl or KeyEvent.SHIFT_DOWN_MASK),
             "ktsidle.previousTab"
-        ) { cycleTab(-1) }
+        ) { tabSet.cycle(-1) }
         for (slot in 1..9) {
-            bindWindowShortcut(
+            bindWindowKey(
                 KeyStroke.getKeyStroke(KeyEvent.VK_1 + slot - 1, ctrl),
                 "ktsidle.tab$slot"
             ) { selectTab(slot - 1) }
@@ -2200,25 +1962,6 @@ class KtsIdlePanel(
      * while the caret is in the editor, the REPL input, or the find bar. The editor keeps its
      * own bindings for everything that acts on text.
      */
-    private fun bindWindowShortcut(key: KeyStroke, name: String, body: () -> Unit) {
-        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(key, name)
-        actionMap.put(
-            name,
-            object : AbstractAction() {
-                override fun actionPerformed(event: ActionEvent) = body()
-            }
-        )
-    }
-
-    private fun action(name: String, accelerator: KeyStroke?, body: () -> Unit): Action =
-        object : AbstractAction(name) {
-            init {
-                if (accelerator != null) putValue(ACCELERATOR_KEY, accelerator)
-            }
-
-            override fun actionPerformed(e: ActionEvent) = body()
-        }
-
     private fun requestCloseThroughWindow() {
         val window = SwingUtilities.getWindowAncestor(this) as? JFrame ?: return
         window.dispatchEvent(java.awt.event.WindowEvent(window, java.awt.event.WindowEvent.WINDOW_CLOSING))
@@ -2295,9 +2038,6 @@ class KtsIdlePanel(
          * which is also where `RecentFiles.DEFAULT_LIMIT` comes from (tickets v5-09, v5-10).
          */
         const val RECENT_POSITIONS = "1234567890ABCDEFGHIJK"
-
-        /** Says why the replace row stayed shut; the console is read-only (ADR-0019). */
-        const val CONSOLE_READ_ONLY_REPLACE = "控制台只读，没有替换"
 
         fun defaultRunExecutor(): Executor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "kts-run").apply { isDaemon = true }

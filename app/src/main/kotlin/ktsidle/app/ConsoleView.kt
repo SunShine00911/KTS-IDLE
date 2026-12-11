@@ -24,6 +24,7 @@ import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
 import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
+import ktsidle.app.ui.Palette
 
 /**
  * The console pane: a read-only text stream fed by [ConsoleSink], with the REPL input
@@ -55,7 +56,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     private val textPane = JTextPane().apply {
         isEditable = false
         font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
-        background = Color(0xFBFBFB)
+        background = Palette.SURFACE
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
     }
 
@@ -114,7 +115,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         add(
             JLabel("控制台").apply {
                 font = font.deriveFont(Font.PLAIN, 12f)
-                foreground = Color(0x6B6B6B)
+                foreground = Palette.MUTED
                 border = BorderFactory.createEmptyBorder(4, 8, 4, 0)
             },
             BorderLayout.NORTH

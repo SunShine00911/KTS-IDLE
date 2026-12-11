@@ -179,10 +179,6 @@ object ScriptFiles {
         }
     }
 
-    /** `Save Copy As`: same safety, different file; the caller keeps its binding. */
-    fun writeCopy(file: File, source: String, eol: Eol = Eol.LF): SaveOutcome =
-        writeAtomically(file, source, eol)
-
     /** `demo` becomes `demo.kts`; `notes.txt` and `demo.kts` keep their names. */
     fun withKtsExtension(file: File): File =
         if (file.name.contains('.')) file else File(file.parentFile, "${file.name}.$EXTENSION")

@@ -56,3 +56,4 @@
 - [0048 内置运行时升到 JDK 25 LTS](./0048-jdk-25-baseline.md) — **superseded**（由 [0049](./0049-lock-jdk-21-and-kotlin-24.md) 取代）
 - [0049 基线锁在 JDK 21，Kotlin 线锁在 2.4](./0049-lock-jdk-21-and-kotlin-24.md)
 - [0050 补全与调用提示：边界是「反射可及」，不是类型系统](./0050-reflection-scoped-completion.md)
+- [0051 面板按协作对象拆分，不按扩展函数分文件](./0051-panel-split-by-collaborators.md)

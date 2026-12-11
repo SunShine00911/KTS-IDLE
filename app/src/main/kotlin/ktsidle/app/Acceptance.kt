@@ -732,7 +732,7 @@ object Acceptance {
             val hint = console.lastIndexOf(FOLD_HINT)
             if (hint < 0) {
                 problem("no fold hint was written")
-            } else if (!onEdt { panel.consolePane().toggleFoldAt(hint) }) {
+            } else if (!onEdt { panel.consoleView().toggleFoldAt(hint) }) {
                 problem("the fold hint did not take a click")
             } else {
                 val expanded = onEdt { panel.consoleText() }
