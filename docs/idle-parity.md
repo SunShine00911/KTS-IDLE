@@ -44,9 +44,10 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Replace… | `replace.py`（组展开见「Regular expression」行） | 替换条：单次 / 全部，整体一次撤销 | 对齐（不含 `\1` 组展开，见「Regular expression」行） |
 | Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | `SearchInFiles` + `FindInFilesWindow`（编辑 → 查找在文件里… Alt+F3） | 对齐（A1 绿，2026-12-09；正则与编译报错见「Regular expression」行，v5 已补；另 IDLE 有 `Recurse down subdirectories` 开关，我们总是递归）：目录 + 通配 + 区分大小写/整词/正则，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 17 + `KtsIdlePanelTest` 5 + `MenuBarTest` 1） |
 | Go to Line… | `editor.goto_line_event` | 齐（Ctrl+G） | 对齐 |
-| Show Completions（Ctrl+Space，闲置 2000 ms 自动弹） | `autocomplete.py` + `autocomplete_w.py` | 无 | 延后：需要 K2 分析 API 拿到符号集；与调试器并列为两个最大单项 |
+| Show Completions（Ctrl+Space，`.` 后闲置 2000 ms 自动弹） | `autocomplete.py` + `autocomplete_w.py`；`autocomplete.py:165-189,223` 在用户子进程里 `eval("dir()")` / `dir(eval(what))`，`HyperParser` 只用来找光标前的表达式 | 无 | 补（v6-01/02，[ADR-0050](./adr/0050-reflection-scoped-completion.md)）：边界改为「反射可及」——活会话命名空间 + 可反射解析的限定符成员 + 关键字。三条排除：**扩展函数**（门面类过滤 86%–93% 是噪音，真过滤要类型分析 → K2）、**调用型限定符**（`bump().` 返回空；IDLE 会 eval，我们不跟）、**数组成员**（纯反射为空）。依据 [spike 2026-12-11](./spikes/2026-12-11-completion-and-calltip-spike.md)：新请求 0.35 ms/次；`Evaluate` 探针 233 ms/次且 `history.pop()` 会把历史弄坏（不可回滚） |
 | Expand Word（Alt+/） | `autoexpand.py` | 齐（ADR-0040，只回收缓冲区里已有的词） | 对齐 |
-| Show Call Tip（Ctrl+\） | `calltip.py` + `calltip_w.py` | 无 | 延后：与补全同源，都要类型信息；无类型时只能退化成「参数个数」猜测，不值得单独做 |
+| Show Call Tip（Ctrl+\） | `calltip.py` + `calltip_w.py` | 无 | 补（v6-03，[ADR-0050](./adr/0050-reflection-scoped-completion.md)）：用户函数用 kotlin-reflect 取「参数名 + 类型 + 默认值」（Java 反射只有 `arg0/arg1`），丢掉第一个隐式接收者；库函数退化成 `(...)`，与 IDLE 的退路一致 |
+| Tab 补全（Tab 有前缀时先试补全，无候选再落回缩进） | `editor.py:267-283`：Tab 绑 `<<autocomplete>>`，`autocomplete_event` 无候选时 `return None` 落回 `smart-indent` | 无（Tab 恒为缩进，v5-08 已把「补到下一档」用测试钉住） | 延后（v6-04 只做决策）：改写一个有测试钉住的按键要单独定；先只做 Ctrl+Space 与 `.` 后自动弹 |
 | Show Surrounding Parens（闪烁配对） | `parenmatch.py` | 常开配对高亮（ADR-0040） | 已超：不必按键，但两端同时亮 |
 
 ### 格式
@@ -177,8 +178,8 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `statusbar.py` | Ln/Col | 齐 | 对齐 |
 | `outwin.py` | 独立输出窗口（IDLE 的遗留物，菜单里已无入口） | 无 | 不做：IDLE 自己废弃的东西 |
 | `codecontext.py`、`sidebar.py` | 代码上下文条 | `CodeContext` + 编辑器顶部条 | 对齐（A2） |
-| `autocomplete.py`、`autocomplete_w.py` | 补全候选与弹窗 | 无 | 延后 |
-| `calltip.py`、`calltip_w.py` | 调用提示 | 无 | 延后 |
+| `autocomplete.py`、`autocomplete_w.py` | 补全候选与弹窗 | 无 | 补（v6-01/02，边界见第 1 节该行） |
+| `calltip.py`、`calltip_w.py` | 调用提示 | 无 | 补（v6-03） |
 | `autoexpand.py` | Expand Word | `WordExpander` | 对齐 |
 | `parenmatch.py` | 括号闪烁 | `BracketMatch`（常开） | 已超 |
 | `tooltip.py`、`textview.py`、`scrolledlist.py`、`tree.py` | 悬浮提示、只读文本窗、滚动列表、树控件 | Swing 等价物（`JToolTip`、`JTextArea`、`JList`、`JTree`） | 对齐（零件，不逐一对齐） |
@@ -207,7 +208,8 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 
 | 项 | 触发条件 |
 | --- | --- |
-| 补全 / 调用提示 | 下个版本节点起一个 spike：K2 分析 API 能否在脚本会话里给出「当前偏移处的候选符号」。拿不到就继续延后，不硬编词表 |
+| 补全 / 调用提示 | **spike 已做（2026-12-11），结论：不需要 K2。** 反射可及部分进入 v6（判定见第 1 节两行）；仍延后的是**扩展函数与类型感知**——触发条件是真正需要「`xs.filter` 这类候选」的反馈，且届时要先出 ADR 说明 K2 拿到的是类型图而不是符号表 |
+| Tab 触发补全 | 等 v6-04 的结论：选 (a) 照 IDLE 或 (c) 仅弹窗打开时提交，就另开实现单；选 (b) 则本行改判`不做`并写明「Tab 是缩进，不是补全」 |
 | 调试器 / 交互式栈树 | 下个版本节点；进之前先出 ADR：协议要加暂停/恢复与检查命令，与 ADR-0023 的原子请求模型正面冲突 |
 | 设置对话框（主题、键位、扩展、帮助源） | 主题与键位一起做；A6 已把字体 / 缩进 / 行号 / 去尾空格四项单独做掉 |
 | 扩展机制 | 远期；先有稳定的编辑器命令面 |

@@ -55,3 +55,4 @@
 - [0047 查找跟随焦点：控制台可查、只读、折叠内容不入选](./0047-find-follows-focus.md)
 - [0048 内置运行时升到 JDK 25 LTS](./0048-jdk-25-baseline.md) — **superseded**（由 [0049](./0049-lock-jdk-21-and-kotlin-24.md) 取代）
 - [0049 基线锁在 JDK 21，Kotlin 线锁在 2.4](./0049-lock-jdk-21-and-kotlin-24.md)
+- [0050 补全与调用提示：边界是「反射可及」，不是类型系统](./0050-reflection-scoped-completion.md)
