@@ -99,6 +99,12 @@ class ProcessSession(
             runCatching { socket.close() }
             runCatching { if (process.isAlive) process.destroyForcibly() }
         }
+
+        /** Waits briefly for the exit code, so a just-died child reports the truth. */
+        fun exitCode(): Int {
+            runCatching { process.waitFor(2, TimeUnit.SECONDS) }
+            return runCatching { process.exitValue() }.getOrDefault(-1)
+        }
     }
 
     private val stateLock = Any()
@@ -236,6 +242,38 @@ class ProcessSession(
         request(RequestKind.Check, source, documentPath = path).errors
 
     /**
+     * Reflection in the child, not a probe expression (ADR-0050).
+     *
+     * These two never queue behind a run and never announce themselves as `Busy`: a
+     * completion arrives after a keystroke, and flipping the status bar to "运行中…" for it
+     * would make every key press look like a run (ticket v6-01 §5). The gate is `Ready` plus
+     * an uncontended `requestLock`; when either fails the answer is empty immediately.
+     */
+    override fun complete(qualifier: String): List<String> =
+        quiet.answer(RequestKind.Complete, qualifier)
+            ?.lineSequence()
+            ?.filter { it.isNotBlank() }
+            ?.toList()
+            .orEmpty()
+
+    override fun callTip(callee: String): String? =
+        quiet.answer(RequestKind.CallTip, callee)?.takeIf { it.isNotBlank() }
+
+    /**
+     * The quiet path in one place: a request that does not own the UI's "running" state.
+     *
+     * It still takes `requestLock`, because one exchange at a time is the protocol's rule,
+     * but it uses `tryLock`: queueing behind a `while (true)` would turn every keystroke into
+     * one more thread waiting for a script that may never end.
+     */
+    private val quiet = QuietRequest(
+        lock = requestLock,
+        isReady = { state == SessionState.Ready },
+        ask = { kind, source -> request(kind = kind, source = source, quiet = true).value },
+        log = log
+    )
+
+    /**
      * Kill and replace the execution process. Returns as soon as the old process is gone:
      * the replacement (0.5 s spawn + ~3.8 s compiler warm-up) runs on a lifecycle thread and
      * reports through [addListener]. Blocking here would freeze the window for four seconds,
@@ -275,7 +313,14 @@ class ProcessSession(
         context: RunContext? = null,
         documentPath: String? = context?.path?.toString(),
         stdin: String = "",
-        streams: RunStreams = RunStreams()
+        streams: RunStreams = RunStreams(),
+        /**
+         * True for completion and call tips: no `Busy` push and no `Ready` restore. The
+         * transitions that describe a real spawn (`Starting`, `Restarting`) are still
+         * published by [ensureChild], because then a child really is coming up and the user
+         * should see why nothing can run.
+         */
+        quiet: Boolean = false
     ): ExecutionResult {
         requestLock.withLock {
             val target = try {
@@ -287,7 +332,7 @@ class ProcessSession(
                 throw failure
             }
             val gen = synchronized(stateLock) { generation }
-            setState(SessionState.Busy)
+            if (!quiet) setState(SessionState.Busy)
             val reply = try {
                 exchange(
                     target,
@@ -300,7 +345,7 @@ class ProcessSession(
             if (synchronized(stateLock) { generation } != gen) {
                 throw SessionReplacedException("请求 #${reply.response.requestId} 已被停止操作作废")
             }
-            setState(SessionState.Ready)
+            if (!quiet) setState(SessionState.Ready)
             return reply.toResult()
         }
     }
@@ -322,7 +367,7 @@ class ProcessSession(
             if (survived) target.kill()
             val notice = "本次结果超过协议单帧上限（${MAX_FRAME_BYTES / (1024 * 1024)} MB），" +
                 "已丢弃该次结果并重置会话"
-            onChildExit(target, exitCodeOf(target), notice)
+            onChildExit(target, target.exitCode(), notice)
             throw SessionCrashedException(notice, failure)
         }
         if (failure is IOException) {
@@ -339,7 +384,7 @@ class ProcessSession(
             }.getOrDefault(false)
             val survived = !exitedOnItsOwn
             if (survived) target.kill()
-            val code = exitCodeOf(target)
+            val code = target.exitCode()
             onChildExit(
                 target,
                 code,
@@ -352,7 +397,7 @@ class ProcessSession(
             )
         }
         if (!target.isAlive) {
-            val code = exitCodeOf(target)
+            val code = target.exitCode()
             onChildExit(target, code)
             throw SessionCrashedException("执行进程已退出（code $code）", failure)
         }
@@ -593,11 +638,6 @@ class ProcessSession(
         }
     }
 
-    private fun exitCodeOf(target: Child): Int {
-        runCatching { target.process.waitFor(2, TimeUnit.SECONDS) }
-        return runCatching { target.process.exitValue() }.getOrDefault(-1)
-    }
-
     /**
      * Publishes a transition. [discarded] is the document whose session is going away, and
      * only means anything for [SessionState.Restarting]; the console banner carries it so a
@@ -730,6 +770,36 @@ private class ReplyReader(private val log: (String) -> Unit) {
 
         fun add(channel: OutputChannel, text: String) {
             (if (channel == OutputChannel.Stdout) stdout else stderr).append(text)
+        }
+    }
+}
+
+/**
+ * Gate plus `tryLock` for completion and call tips (ADR-0050 §5).
+ *
+ * Split from [ProcessSession] because it is a different concern — "answer only when idle,
+ * never queue" — and because the session class was already at its function budget.
+ */
+private class QuietRequest(
+    private val lock: ReentrantLock,
+    private val isReady: () -> Boolean,
+    private val ask: (RequestKind, String) -> String?,
+    private val log: (String) -> Unit
+) {
+    /** Any failure answers null: a missing popup is small, a thrown keystroke is not. */
+    fun answer(kind: RequestKind, source: String): String? {
+        if (!isReady()) return null
+        if (!lock.tryLock()) return null
+        try {
+            // Checked again under the lock: a stop may have retired the child while we
+            // waited for the tryLock to succeed.
+            if (!isReady()) return null
+            return ask(kind, source)
+        } catch (failure: Exception) {
+            log("[session] ${kind.name} failed: ${failure::class.java.name}: ${failure.message}")
+            return null
+        } finally {
+            lock.unlock()
         }
     }
 }

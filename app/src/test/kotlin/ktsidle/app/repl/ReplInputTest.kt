@@ -1,5 +1,10 @@
 package ktsidle.app.repl
 
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
+import javax.swing.KeyStroke
+import ktsidle.app.CompletionController
+import ktsidle.app.CompletionView
 import ktsidle.app.ui.TextSize
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -257,4 +262,66 @@ class ReplInputTest {
         input.pressEscape()
         assertEquals(1, ended)
     }
+
+    /**
+     * Ticket v6-02 on the footer: completion is shared with the editor, so the same
+     * controller class inserts here. Esc closes the list first; it must not end a script's
+     * input as a side effect (ticket v6-02 §5).
+     */
+    @Test
+    fun `completion in the footer inserts and Esc closes only the popup`() {
+        var ended = 0
+        input.onEndInput = { ended++ }
+        val view = RecordingView()
+        val controller = CompletionController(
+            field = input.textComponent(),
+            canRequest = { true },
+            request = { _, answer -> answer(listOf("greeting")) },
+            keywords = { emptySet() },
+            view = view,
+            autoDelayMs = 10
+        )
+        onEdt {
+            input.setInput("gre")
+            controller.forceOpen()
+        }
+        assertTrue(controller.isOpen)
+
+        onEdt { pressVia(KeyEvent.VK_ENTER) }
+        assertEquals("greeting", input.inputText())
+        assertEquals(emptyList<String>(), submitted, "Enter committed the candidate, not the line")
+
+        onEdt {
+            input.setWaiting(true)
+            controller.forceOpen()
+            pressVia(KeyEvent.VK_ESCAPE)
+        }
+
+        assertEquals(0, ended, "Esc belongs to the popup while it is open")
+        assertEquals("greeting", input.inputText())
+        assertTrue(!controller.isOpen)
+    }
+
+    /** Presses the key through the field's own bindings, so an overridden action is the one run. */
+    private fun pressVia(code: Int) {
+        val field = input.textComponent()
+        val name = field.inputMap.get(KeyStroke.getKeyStroke(code, 0)) ?: return
+        field.actionMap.get(name)?.actionPerformed(ActionEvent(field, ActionEvent.ACTION_PERFORMED, name.toString()))
+    }
+
+    private class RecordingView : CompletionView {
+        override var onPick: (Int) -> Unit = {}
+        override var onSelect: (Int) -> Unit = {}
+        var visible = false
+
+        override fun show(anchor: javax.swing.text.JTextComponent, offset: Int, items: List<String>, selected: Int) {
+            visible = true
+        }
+
+        override fun hide() {
+            visible = false
+        }
+    }
+
+    private fun onEdt(block: () -> Unit) = javax.swing.SwingUtilities.invokeAndWait(block)
 }

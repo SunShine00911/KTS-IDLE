@@ -63,6 +63,26 @@ interface KtsSession {
     fun evaluate(expression: String, stdin: String = "", streams: RunStreams = RunStreams()): ExecutionResult
 
     /**
+     * Candidate names for [qualifier], read from the live session's namespace (ADR-0050).
+     *
+     * [qualifier] is an identifier chain up to but not including the dot the user just typed
+     * — `""` for the session's own declarations, `p`, `p.x`, `greeting`. It is never
+     * evaluated: a call-style qualifier (`bump()`) answers nothing, because executing user
+     * code to fill a popup is the trap ADR-0050 closes.
+     *
+     * The default answers empty so a test double or the in-process session need not
+     * implement completion; `DefaultKtsSession` and `ProcessSession` do.
+     */
+    fun complete(qualifier: String): List<String> = emptyList()
+
+    /**
+     * One formatted signature for [callee] (`greet`, `p.greet`), or null when the target is
+     * not callable (ADR-0050). Formatting happens in the core because only there are the
+     * Kotlin parameter names available; the window paints the string as-is.
+     */
+    fun callTip(callee: String): String? = null
+
+    /**
      * Compiles [source] as the document at [path] and returns what the compiler complained
      * about — **without running a single line of it** (ticket 13). An empty list means the
      * document compiles.
@@ -197,6 +217,23 @@ class DefaultKtsSession(
 
     override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
         runSnippet(expression, null, Scope.Shell, stdin, streams)
+
+    /**
+     * Reflection over the live history, no compile and no evaluation (ADR-0050).
+     *
+     * Synchronized on the same monitor as a snippet: the history is the session's state, and
+     * reading it while a line is being appended would see a half-built chain. In the
+     * execution process requests are serial anyway; this is for the in-process double.
+     */
+    @Synchronized
+    override fun complete(qualifier: String): List<String> =
+        ScriptNamespace.complete(scriptInstances(), qualifier)
+
+    @Synchronized
+    override fun callTip(callee: String): String? =
+        ScriptNamespace.callTip(scriptInstances(), callee)
+
+    private fun scriptInstances(): List<Any> = ScriptNamespace.instances(engine.evaluatorState)
 
     /**
      * Compiles only: [JvmReplCompiler.compile] is already a separate step from

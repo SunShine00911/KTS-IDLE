@@ -47,6 +47,17 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     /** True while the line belongs to a script's `readLine()`, not to the shell. */
     private var waiting = false
 
+    /**
+     * Ctrl+Space and Ctrl+backslash (tickets v6-02/03), answered by the window. The REPL is
+     * an `EditorWindow` in IDLE too (`pyshell.py`), so completion belongs on both surfaces.
+     */
+    var onCompleteRequested: () -> Unit = {}
+
+    var onCallTipRequested: () -> Unit = {}
+
+    /** Test seam for the typing-aid controllers. */
+    internal fun textComponent(): JTextArea = field
+
     private val prompt = JLabel(IDLE_PROMPT).apply {
         font = Font(Font.MONOSPACED, Font.BOLD, textSize.secondary)
         foreground = Color(0x1565C0)
@@ -103,6 +114,12 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
         }
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "ktsidle.history-up") { historyUp() }
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "ktsidle.history-down") { historyDown() }
+        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut), "ktsidle.complete") {
+            onCompleteRequested()
+        }
+        bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut), "ktsidle.callTip") {
+            onCallTipRequested()
+        }
         bind(field, KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuShortcut), "ktsidle.undo") {
             if (undo.canUndo()) undo.undo()
         }

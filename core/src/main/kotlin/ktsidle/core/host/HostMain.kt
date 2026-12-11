@@ -160,6 +160,16 @@ private fun handle(
                 val errors = session.check(request.source.orEmpty(), request.path ?: hello.path)
                 answer(request.requestId, ExecutionResult(stdout = "", stderr = "", errors = errors))
             }
+            // Completion answers from reflection only (ADR-0050): no compile, no output, no
+            // history entry. Names ride in `value`, newline-separated like every other string.
+            RequestKind.Complete -> {
+                val names = session.complete(request.source.orEmpty())
+                answer(request.requestId, ExecutionResult(stdout = "", stderr = "", value = names.joinToString("\n")))
+            }
+            RequestKind.CallTip -> {
+                val tip = session.callTip(request.source.orEmpty())
+                answer(request.requestId, ExecutionResult(stdout = "", stderr = "", value = tip))
+            }
             RequestKind.Reset -> {
                 session.reset()
                 EvalResponse(

@@ -2,7 +2,7 @@
 
 **What to build:** 打 `greet(` 时在光标下方给一行参数提示：用户函数显示参数名与类型（kotlin-reflect），库函数退化成 `(...)`。
 
-**Status:** ready-for-agent（2026-12-11）
+**Status:** done（2026-12-11：`CallTip.format` 纯函数、`CallTipView` / `CallTipController`、`Ctrl+\` 与 `(` 后 2000 ms、与补全互斥、编辑菜单「显示调用提示」；`:app:test` 708 例全绿）
 
 ## 现象
 
@@ -70,3 +70,23 @@
 
 - 不做参数高亮（当前第几个参数）、不做签名里的 `@JvmOverloads` 展开、不做「跳到定义」——IDLE 也没有，且跳定义要编译器分析。
 - 不解析源码文本里的 `fun` 声明：kotlin-reflect 给的参数名更准（多行签名、注释、字符串里的干扰都不用管）。
+
+## Comments
+
+### 2026-12-11 交付
+
+**Q3 按建议 (a)：** 只显示第一条重载，末尾 `（还有 N 个重载）`。挑第一条的规则是「参数最少的那个，同数按 `toGenericString()` 字典序」，这样 `substring` 这种多重重载显示的是最短的那个而不是随便一个。`signature(...)` 在 `ScriptNamespace` 里，`CallTip.format` 只管一行签名怎么排版。
+
+**落了什么。**
+
+- `core/src/main/kotlin/ktsidle/core/CallTip.kt` —— 纯函数 `format(name, parameters)`：`fun greet(name: String, times: Int = …)`。默认值只标 `= …`，**不求值**（求值就是执行用户代码）；`vararg` 保留关键字并把 `Array<T>` 拆成元素类型（`KParameter.type` 对 vararg 给的是数组，不拆就会印成 `vararg items: Array<String>`）；泛型只印声明的类型变量名 `T`，不展开上界。走 `method.kotlinFunction` 拿 `KParameter`（Java 反射只有 `arg0`），拿不到元数据就退化成 `name(...)`；目标不是函数返回 `null`（属性、值）。
+- `app/src/main/kotlin/ktsidle/app/CallTipView.kt` / `CallTipController.kt` —— 单行 `JLabel`，非聚焦 `JWindow`，不吃焦点；宽度超屏截断加 `…`，底边放不下翻到上方。控制器同样不碰 Swing，所以 `KtsIdlePanelTest` 能在 headless 下测全部开关时机。
+- 触发与关闭：`Ctrl+\` 强制、`(` 后 2000 ms 自动、开着时打 `,` 重取一次、`)` / `Esc` / 光标离开那一行 / 开始运行 / 切换标签都关。`accept` 校验「pending 还是那一次、callee 还是那一个、光标还在同一处」，三者任一变了就丢弃。
+- 互斥：任一方打开时先关另一方（两个 `JWindow` 叠在光标处会互相遮挡）。
+
+**`Esc` 的还原。** 调用提示只借用 `Esc` 一个键，同样保存再还原（`savedEscape`），底栏「等输入时 Esc 结束输入」不受影响。
+
+**测试。** 四层：`CallTipFormatTest` 7 例是纯函数那一层（普通/默认值/vararg/泛型/类型变量/空参/null 名字）；`ScriptNamespaceTest` 4 例走真会话（`greet` 的 `name: String` + `times: Int = …` 且无接收者、`greeting.substring` 退化、`Point(...)`、属性不可调用）；`CallTipControllerTest` 9 例无窗口（`Ctrl+\` 取 `(` 前的 callee 并通知补全让位、`(` 走延时、`,` 重取、`)` 关闭、答案回来时 callee 已经变了就丢弃、空答案不开窗、非 Ready 不问、`Esc` 关闭且**原来的键绑定原样还原**、字符串里不问）；`KtsIdlePanelTest` +2 走真面板（`Ctrl+\` 显示 + `)` 隐藏、开补全时按 `Ctrl+\` 先关补全）——工单列的第 3 条（光标移走则丢弃）落在 `CallTipControllerTest` 而不是面板层，面板层再抄一遍只会重复同一条规则。文本解析那一层另有 `CompletionTextTest` 的 2 例专门钉 callee（`p.greet(` 取 `p.greet`；`foo().greet(`、字符串、注释、没有 `(` 都不发请求）。
+
+**顺带修的一处。** `CallTip.format` 第一版把 vararg 印成 `Array<String>`，`vararg keeps its keyword` 用例先红后绿——这就是工单没写、但反射会踩的坑，记在这里省下一次重踩。
+

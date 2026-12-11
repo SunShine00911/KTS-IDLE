@@ -42,6 +42,7 @@ import javax.swing.JTabbedPane
 import javax.swing.JToolBar
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
+import javax.swing.text.JTextComponent
 
 /** What the user decided when asked about a tab with unsaved edits. */
 internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
@@ -120,6 +121,18 @@ class KtsIdlePanel(
     private val documents = mutableListOf<EditorTab>()
     /** The tab strip component of each document, so a title change has one place to land. */
     private val tabHeaders = mutableMapOf<EditorTab, TabHeader>()
+
+    /** Typing aids per document (tickets v6-02/03); one controller per text surface. */
+    private val completionByTab = mutableMapOf<EditorTab, CompletionController>()
+    private val callTipByTab = mutableMapOf<EditorTab, CallTipController>()
+
+    /**
+     * The REPL's aids, created on first use. `by lazy` keeps construction order irrelevant:
+     * the pair closes over `controller`, which is initialized before any keystroke can ask.
+     */
+    private val replCompletion by lazy { completionFor(replInput.textComponent()) }
+    private val replCallTip by lazy { callTipFor(replInput.textComponent()) }
+    private var replAidsReady = false
     private val tabs = JTabbedPane().apply {
         // Ctrl+Tab is the tab switch; leaving it to focus traversal would make the same
         // keystroke do something different depending on which component has focus.
@@ -268,6 +281,8 @@ class KtsIdlePanel(
             tabOf(tabs.selectedComponent)?.let(::checkExternalChange)
             // The matches belonged to the tab that was open; search the new one.
             if (findBar.isVisible) refreshMatches()
+            // A popup anchored to the old caret belongs to the old tab (ticket v6-03).
+            closeTypingAids()
         }
 
         val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorArea(), console).apply {
@@ -292,6 +307,9 @@ class KtsIdlePanel(
         add(statusBar, BorderLayout.SOUTH)
         refreshRecentMenu()
         wireFindBar()
+        replInput.onCompleteRequested = { replCompletion.forceOpen() }
+        replInput.onCallTipRequested = { replCallTip.forceOpen() }
+        replAidsReady = true
         minimumSize = Dimension(640, 420)
         showState(session.state)
         notifyTitle()
@@ -328,7 +346,68 @@ class KtsIdlePanel(
             tabs.setTabComponentAt(index, this)
         }
         tabs.setToolTipTextAt(index, tab.tooltip())
+        attachTypingAids(tab)
         return tab
+    }
+
+    /**
+     * Two typing aids per text surface: completion and call tip (tickets v6-02/03). Each
+     * tab has its own text component, so each tab gets its own controllers, but both use the
+     * same class — the lesson ADR-0047 records from find: two implementations, two feels.
+     */
+    private fun attachTypingAids(tab: EditorTab) {
+        val completion = completionFor(tab.editor.textComponent())
+        val callTip = callTipFor(tab.editor.textComponent())
+        completionByTab[tab] = completion
+        callTipByTab[tab] = callTip
+        tab.editor.onCompleteRequested = { completion.forceOpen() }
+        tab.editor.onCallTipRequested = { callTip.forceOpen() }
+    }
+
+    private fun completionFor(field: JTextComponent) = CompletionController(
+        field = field,
+        canRequest = { controller.sessionState == SessionState.Ready && !controller.isBusy },
+        request = { qualifier, answer ->
+            controller.complete(qualifier) { names -> runOnEdt { answer(names) } }
+        },
+        onOpen = ::closeCallTips
+    )
+
+    private fun callTipFor(field: JTextComponent) = CallTipController(
+        field = field,
+        canRequest = { controller.sessionState == SessionState.Ready && !controller.isBusy },
+        request = { callee, answer ->
+            controller.callTip(callee) { tip -> runOnEdt { answer(tip) } }
+        },
+        onOpen = ::closeCompletions
+    )
+
+    /** Which surface the Edit menu acts on: wherever the keyboard was last (ADR-0047). */
+    private fun activeCompletion(): CompletionController? =
+        if (replAidsReady && focusIsInRepl()) replCompletion else completionByTab[currentTab()]
+
+    private fun activeCallTip(): CallTipController? =
+        if (replAidsReady && focusIsInRepl()) replCallTip else callTipByTab[currentTab()]
+
+    private fun focusIsInRepl(): Boolean {
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+        return owner != null && SwingUtilities.isDescendingFrom(owner, replInput)
+    }
+
+    private fun closeCompletions() {
+        completionByTab.values.forEach { it.close() }
+        if (replAidsReady) replCompletion.close()
+    }
+
+    private fun closeCallTips() {
+        callTipByTab.values.forEach { it.close() }
+        if (replAidsReady) replCallTip.close()
+    }
+
+    /** A run, a tab switch or a stop: every timer and popup goes away. */
+    private fun closeTypingAids() {
+        closeCompletions()
+        closeCallTips()
     }
 
     internal fun tabCount(): Int = documents.size
@@ -485,6 +564,8 @@ class KtsIdlePanel(
         }
         val index = tabs.indexOfComponent(tab.editor)
         if (index >= 0) tabs.remove(index)
+        completionByTab.remove(tab)?.close()
+        callTipByTab.remove(tab)?.close()
         documents.remove(tab)
         tabHeaders.remove(tab)
         // A closed document cannot be what the session answers to; the session itself stays
@@ -1079,6 +1160,19 @@ class KtsIdlePanel(
     /** Test seam: whether the startup indicator is moving. */
     internal fun busyIndicatorVisible(): Boolean = busyBar.isVisible
 
+    /** Test seams for the typing aids: the window, not the popup, is what a headless test sees. */
+    internal fun completionVisible(): Boolean = completionByTab[currentTab()]?.isOpen == true
+
+    internal fun completionShown(): List<String> = completionByTab[currentTab()]?.shown ?: emptyList()
+
+    internal fun callTipVisible(): Boolean = callTipByTab[currentTab()]?.isShowing == true
+
+    internal fun callTipShown(): String? = callTipByTab[currentTab()]?.shown
+
+    internal fun replCompletionVisible(): Boolean = replAidsReady && replCompletion.isOpen
+
+    internal fun replCallTipVisible(): Boolean = replAidsReady && replCallTip.isShowing
+
     // ---- test seams for modal dialogs ---------------------------------------
 
     /** Returns the raw argument line and standard input, or null when the user cancels. */
@@ -1449,6 +1543,19 @@ class KtsIdlePanel(
     }
     val indentAction: Action = action("缩进选区", null) { currentTab().editor.indentSelection() }
     val outdentAction: Action = action("反缩进选区", null) { currentTab().editor.outdentSelection() }
+
+    /**
+     * Tickets v6-02/03. Both live in the Edit menu because that is where IDLE puts them, and
+     * the menu is the shortcut registry (ADR-0031): the same action is bound on the editor
+     * and on the REPL input, so the key works wherever the caret is.
+     */
+    val completionAction: Action = action("显示补全", KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut)) {
+        activeCompletion()?.forceOpen()
+    }
+    val callTipAction: Action = action(
+        "显示调用提示",
+        KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut)
+    ) { activeCallTip()?.forceOpen() }
 
     /**
      * Trailing whitespace is stripped on save by default; the menu and the settings dialog can
@@ -1998,6 +2105,8 @@ class KtsIdlePanel(
             add(item(goToLineAction))
             addSeparator()
             add(item(expandWordAction))
+            add(item(completionAction))
+            add(item(callTipAction))
         }
 
         val formatMenu = JMenu("格式").apply {
@@ -2116,7 +2225,12 @@ class KtsIdlePanel(
     }
 
     private fun setRunning(running: Boolean) {
-        if (running) replHadFocus = replInput.hasFocus()
+        if (running) {
+            replHadFocus = replInput.hasFocus()
+            // Completion and call tips must not outlive the caret freeze: a run greys the
+            // input, and a list of names for a session that is about to be busy is stale.
+            closeTypingAids()
+        }
         runAction.isEnabled = !running
         runWithArgumentsAction.isEnabled = !running
         // A Check during a Check would queue a second compile of a stale editor snapshot;

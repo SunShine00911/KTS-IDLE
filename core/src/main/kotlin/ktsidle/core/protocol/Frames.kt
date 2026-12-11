@@ -33,10 +33,15 @@ import ktsidle.core.DiagnosticSeverity
  * disagree about who owns the truth. Child → parent frames also gained a one-byte type tag,
  * because a response is no longer the only thing the child sends.
  *
+ * Version 7 (ADR-0050) added [RequestKind.Complete] and [RequestKind.CallTip]. Both reuse the
+ * request layout of `Evaluate` — the `source` slot carries the qualifier or callee — and the
+ * answer rides in `value`, so no frame gained a byte. The version still had to move: a v6
+ * child would reject the unknown kinds only after the user's first keystroke.
+ *
  * Both ends ship in the same bundle, so the handshake version check turns any mismatch into
  * a startup error instead of a silent drift.
  */
-const val PROTOCOL_VERSION: Int = 6
+const val PROTOCOL_VERSION: Int = 7
 
 /**
  * First byte of every frame (ADR-0046). One byte, not a new envelope: the length prefix and
@@ -63,7 +68,20 @@ enum class RequestKind(val code: Byte) {
      * to name the file in a diagnostic. It is *not* a run context: the answer must not
      * change `__FILE__`, `args` or the session.
      */
-    Check(4);
+    Check(4),
+
+    /**
+     * Candidate names for a qualifier (ADR-0050, ticket v6-01). The `source` slot carries the
+     * qualifier — empty for the session's own namespace — and `value` answers with names
+     * separated by newlines. Reflection only: no compile, no user code, no history entry.
+     */
+    Complete(5),
+
+    /**
+     * One formatted signature for a callee (ADR-0050, ticket v6-01). The `source` slot
+     * carries the callee; `value` is one line, or null when there is nothing to show.
+     */
+    CallTip(6);
 
     companion object {
         fun fromCode(code: Byte): RequestKind =

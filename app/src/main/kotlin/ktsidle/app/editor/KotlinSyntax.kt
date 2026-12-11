@@ -18,7 +18,12 @@ data class Token(val start: Int, val end: Int, val kind: TokenKind)
  */
 object KotlinSyntax {
 
-    private val KEYWORDS = setOf(
+    /**
+     * The keyword set, opened up for completion (ticket v6-02). One table, two readers: the
+     * highlighter colours these words, and candidate merging offers them. A second copy in
+     * the completion code would be a list that silently drifts.
+     */
+    internal val KEYWORDS = setOf(
         // Hard keywords
         "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if",
         "in", "interface", "is", "null", "object", "package", "return", "super", "this",

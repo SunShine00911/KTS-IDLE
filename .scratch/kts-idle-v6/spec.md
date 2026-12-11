@@ -1,6 +1,6 @@
 # KTS IDLE v6 — 规格：补全与调用提示（反射可及）
 
-**Status:** 待开工（2026-12-11）。01–03 为 `ready-for-agent`，04 只做决策（`needs-triage`）。版本落点：下一次 alpha（`0.2.0-alpha.5`），发版时回填。
+**Status:** 01–03 已交付（2026-12-11，`build` 绿、台账两行改判`对齐`）；04 仍只做决策（`needs-triage`），未开工。版本落点：下一次 alpha（`0.2.0-alpha.5`），发版时回填。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)（IDLE 源码是范围上限）+ [ADR-0050](../../docs/adr/0050-reflection-scoped-completion.md)（本批的能力边界）
 **前身:** v5（查找收口，随 `0.2.0-alpha.4` 在 JDK 21 基线上重发）

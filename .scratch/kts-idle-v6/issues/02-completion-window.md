@@ -2,7 +2,7 @@
 
 **What to build:** 一个候选弹窗 + `Ctrl+Space` 与 `.` 后 2000 ms 两个触发；编辑器与控制台底栏都能用（IDLE 的 Shell 也是 `EditorWindow`，补全对两者同时生效，`pyshell.py:870`）。
 
-**Status:** ready-for-agent（2026-12-11）
+**Status:** done（2026-12-11：`.editor.Candidates` / `.editor.CompletionText` / `CompletionController` + `SwingCompletionView`、菜单两项、编辑器与底栏共用一套；`:app:test` 708 例全绿。**未完成一项**：§7 的中文 IME 实测需要真人按键，见 Comments）
 
 ## 现象
 
@@ -92,3 +92,23 @@ Windows 的中文 IME 普遍用 `Ctrl+Space` 切换中英文，按下时可能**
 - 不做模糊匹配（`grt` → `greeting`）、不按使用频率排序、不做文档预览、不补括号——IDLE 都没有，先不发明。
 - 不缓存候选表；不预取。
 - Tab 触发不在本单，见 04。
+
+## Comments
+
+### 2026-12-11 交付
+
+**Q2 按建议 (b)。** 自动触发（`.` 之后）只有一个候选就直接插入并关窗；`Ctrl+Space` 永远显示列表，哪怕只有一条。分叉点在 `CompletionController.accept`：插入前还要求光标仍在发出请求的位置、限定符仍是那一个（`stillAt`），否则丢弃——弹窗晚到 200 ms 时用户已经在打字，这时候替他插入是替他做决定。
+
+**落了什么。** 四层，各自可测：
+
+- `app/src/main/kotlin/ktsidle/app/editor/Candidates.kt` —— 纯函数：去重（服务端名字在前，关键字补后）→ 前缀过滤（先区分大小写，一个都不中再忽略大小写重来）→ 排序（忽略大小写，同长按字典序）→ 上限 100。**不做**模糊匹配、不按频率排序。
+- `app/src/main/kotlin/ktsidle/app/editor/CompletionText.kt` —— 从文本 + 光标算出 `qualifier` / `prefix` / 替换起点。用 `KotlinSyntax.literalMask` 判断光标是否在字符串或注释里；链里带 `(` 的（`foo().`）直接空，与 01 的「不求值」同一条边界。
+- `CompletionController` + `CompletionView`（`SwingCompletionView`）—— 控制器不认识 Swing，`JWindow` 全在 view 里，所以 `CompletionControllerTest` 用一个记录用的假 view 就能测全部行为（headless 不构造 `JWindow`）。
+- `KtsIdlePanel` —— 每个标签页一个控制器、底栏一个，`completionAction`（「显示补全」Ctrl+Space）进编辑菜单（ADR-0031：菜单是快捷键的唯一登记处）。两处共用同一个实现，这是 ADR-0047 在查找上踩过的坑。
+
+**键位状态。** 弹窗打开时把 `UP` / `DOWN` / `PAGE_UP` / `PAGE_DOWN` / `Enter` / `Esc` 临时改写进文本组件的输入表，关窗时**逐条还原**（不是清空重绑），所以底栏原有的 `Esc`（等输入时结束输入）在弹窗关掉后语义不变——`ReplInputTest` 的 `completion in the footer inserts and Esc closes only the popup` 钉的就是这个。
+
+**没做完的一项：§7 的中文 IME 实测。** `Ctrl+Space` 在微软拼音 / 搜狗上极可能被系统先吃掉。这需要真人在真机上按两次键，我这边起不了 IME，所以**没有**替它下结论，也**没有**先手加 `Ctrl+Shift+Space`（工单说清楚了：确认被截获再加，别去抢 IME 的键）。这一项留给 PR 描述，也是本单唯一没勾的验收项。
+
+**测试。** `CandidatesTest` 6 例（大小写两轮、去重合并、空前缀排序、100 条截断、空命名空间只剩关键字）；`CompletionTextTest` 9 例（尾点、半截成员、裸前缀、空行、调用型链、字符串/注释内、反引号接收者、callee 的两种取法）；`CompletionControllerTest` 9 例（Ctrl+Space 一条也显示、`.` 等延时、续打重算前缀、空答案关窗、光标移走后旧答案丢弃、非 Ready 不问、Enter 替换、Esc 不动文本、字符串里不问）；`KtsIdlePanelTest` +4（插入、Esc 不改文本、光标移动后不显示、开调用提示时先关补全）；`ReplInputTest` +1。
+

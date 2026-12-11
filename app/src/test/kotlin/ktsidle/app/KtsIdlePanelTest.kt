@@ -650,6 +650,99 @@ class KtsIdlePanelTest {
         assertEquals("就绪", panel.statusText())
     }
 
+    /**
+     * Ticket v6-02 end to end: the action asks the session, the popup appears, Enter replaces
+     * the prefix. The `JWindow` is skipped headless; what matters is the text it leaves behind.
+     */
+    @Test
+    fun `Ctrl+Space then Enter inserts the chosen completion`() {
+        val fake = session().apply { completionNames = listOf("greeting") }
+        val panel = KtsIdlePanel(fake, direct)
+        onEdt { panel.setScriptText("gre") }
+        onEdt { panel.editorView().placeCaret(3) }
+
+        onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
+
+        assertEquals(listOf(""), fake.completions, "a bare prefix asks the session namespace")
+        assertTrue(panel.completionVisible(), "Ctrl+Space must show the list")
+        assertEquals(listOf("greeting"), panel.completionShown())
+
+        onEdt { panel.editorView().pressKeyCode(KeyEvent.VK_ENTER) }
+        assertEquals("greeting", panel.scriptText())
+        assertFalse(panel.completionVisible())
+    }
+
+    @Test
+    fun `Esc closes completions without editing the line`() {
+        val fake = session().apply { completionNames = listOf("greeting") }
+        val panel = KtsIdlePanel(fake, direct)
+        onEdt { panel.setScriptText("gre") }
+        onEdt { panel.editorView().placeCaret(3) }
+        onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
+
+        onEdt { panel.editorView().pressKeyCode(KeyEvent.VK_ESCAPE) }
+
+        assertEquals("gre", panel.scriptText())
+        assertFalse(panel.completionVisible())
+    }
+
+    /** Ticket v6-03: Ctrl+backslash paints the core's string; `)` closes it. */
+    @Test
+    fun `Ctrl+backslash shows and a closing parenthesis hides the call tip`() {
+        val fake = session().apply { callTipAnswer = "fun greet(name: String)" }
+        val panel = KtsIdlePanel(fake, direct)
+        onEdt { panel.setScriptText("greet(") }
+        onEdt { panel.editorView().placeCaret(6) }
+
+        onEdt { panel.callTipAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "tip")) }
+
+        assertEquals(listOf("greet"), fake.callTipRequests)
+        assertTrue(panel.callTipVisible())
+        assertEquals("fun greet(name: String)", panel.callTipShown())
+
+        onEdt {
+            panel.editorView().placeCaret(6)
+            panel.editorView().type(")")
+        }
+        drainEdt()
+        assertFalse(panel.callTipVisible())
+    }
+
+    /** The two popups sit on the same caret, so opening one has to close the other. */
+    @Test
+    fun `opening a call tip closes the completion list`() {
+        val fake = session().apply {
+            completionNames = listOf("greeting")
+            callTipAnswer = "fun greet(name: String)"
+        }
+        val panel = KtsIdlePanel(fake, direct)
+        onEdt { panel.setScriptText("greet(") }
+        onEdt { panel.editorView().placeCaret(6) }
+        onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
+        assertTrue(panel.completionVisible())
+
+        onEdt { panel.callTipAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "tip")) }
+
+        assertFalse(panel.completionVisible(), "two JWindows at the caret would overlap")
+        assertTrue(panel.callTipVisible())
+    }
+
+    /** A late answer for a caret that has moved belongs to a line the user already left. */
+    @Test
+    fun `a completion that returns after the caret moved is not shown`() {
+        val fake = session().apply { completionNames = listOf("greeting") }
+        val queued = mutableListOf<Runnable>()
+        val panel = KtsIdlePanel(fake, Executor { queued += it })
+        onEdt { panel.setScriptText("gre") }
+        onEdt { panel.editorView().placeCaret(3) }
+        onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
+        onEdt { panel.editorView().placeCaret(0) }
+        queued.forEach { it.run() }
+        drainEdt()
+
+        assertFalse(panel.completionVisible(), "the list was asked for a caret that no longer exists")
+    }
+
     private fun <T> onEdt(block: () -> T): T {
         if (SwingUtilities.isEventDispatchThread()) return block()
         var outcome: T? = null

@@ -16,8 +16,13 @@ internal class FakeSession(
     val scripts = mutableListOf<String>()
     val expressions = mutableListOf<String>()
     /** Every Check request, as (source, path); ticket 13 must never turn one into a run. */
-    val checks = mutableListOf<Pair<String, String?>>()
+    var checks = mutableListOf<Pair<String, String?>>()
     var checkResult: List<ScriptDiagnostic> = emptyList()
+    /** v6-02: what the fake namespace answers, and what was asked for. */
+    var completionNames: List<String> = emptyList()
+    val completions = mutableListOf<String>()
+    var callTipAnswer: String? = null
+    val callTipRequests = mutableListOf<String>()
     var lastPath: String? = null
     var lastArgs: List<String> = emptyList()
     var lastStdin: String = ""
@@ -54,6 +59,16 @@ internal class FakeSession(
     override fun check(source: String, path: String?): List<ScriptDiagnostic> {
         checks += source to path
         return checkResult
+    }
+
+    override fun complete(qualifier: String): List<String> {
+        completions += qualifier
+        return completionNames
+    }
+
+    override fun callTip(callee: String): String? {
+        callTipRequests += callee
+        return callTipAnswer
     }
 
     override fun prepare(path: String, args: List<String>) {

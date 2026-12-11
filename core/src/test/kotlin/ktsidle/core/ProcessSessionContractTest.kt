@@ -1,9 +1,12 @@
 package ktsidle.core
 
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 
 /**
@@ -49,6 +52,53 @@ class ProcessSessionContractTest : SessionContract {
     fun restorePrecondition() {
         process.executeScript("Unit", contractPath)
         process.reset()
+    }
+
+    /**
+     * Ticket v6-01 §5: completion is a keystroke, so it must not flip the window into
+     * "运行中…" or touch what the session holds. The state assertion is the one the status bar
+     * reads; the variable read is the one the next Run would see.
+     */
+    @Test
+    fun `completion leaves the state and the variables alone`() {
+        process.executeScript("val greeting = \"hi\"", contractPath)
+
+        val names = process.complete("greeting")
+
+        assertEquals(SessionState.Ready, process.state)
+        assertTrue("length" in names, "members of a String must include length: $names")
+        assertEquals("hi", process.evaluate("greeting").value)
+    }
+
+    /** Same reflection, one line: a Kotlin function keeps its parameter names across the wire. */
+    @Test
+    fun `a call tip crosses the process boundary with parameter names`() {
+        process.executeScript("fun greet(name: String) = name", contractPath)
+
+        val tip = process.callTip("greet")
+
+        assertTrue(tip != null && "name: String" in tip, "expected a named parameter, got $tip")
+    }
+
+    /**
+     * A run holds `requestLock` for its whole life, `while (true)` included. Completion uses
+     * `tryLock`, so a keystroke during a run answers *empty now* instead of queueing a thread
+     * that would wait for a script that may never end.
+     */
+    @Test
+    fun `completion during a run answers empty without waiting`() {
+        val running = Thread { runCatching { process.executeScript("Thread.sleep(3000)", contractPath) } }
+        running.start()
+        val deadline = System.nanoTime() + 2_000_000_000
+        while (process.state != SessionState.Busy && System.nanoTime() < deadline) Thread.sleep(10)
+
+        val started = System.nanoTime()
+        val names = process.complete("")
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+
+        assertTrue(names.isEmpty(), "a busy session must not answer: $names")
+        assertTrue(elapsed < 1000, "completion waited ${elapsed}ms for the run")
+        running.join(10_000)
     }
 
     @AfterAll

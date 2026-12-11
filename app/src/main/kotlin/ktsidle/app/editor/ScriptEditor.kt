@@ -28,6 +28,7 @@ import javax.swing.text.BadLocationException
 import javax.swing.text.DefaultEditorKit
 import javax.swing.text.DefaultHighlighter
 import javax.swing.text.Element
+import javax.swing.text.JTextComponent
 import javax.swing.text.StyleConstants
 import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
@@ -133,8 +134,24 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
      */
     var onGoToLine: () -> Unit = {}
 
+    /**
+     * Ctrl+Space and Ctrl+backslash (tickets v6-02/03). The editor owns the text, the window
+     * owns the session, so the keys are advertised here and answered there — the same split
+     * as every other action that needs a document or a process.
+     */
+    var onCompleteRequested: () -> Unit = {}
+
+    var onCallTipRequested: () -> Unit = {}
+
     /** Current point size; Ctrl+wheel changes it, the gutter follows (ADR-0043). */
     val fontSize: Int get() = textSize.size
+
+    /** The platform's menu modifier: Ctrl on Windows/Linux, Command on macOS. */
+    private val menuShortcut: Int
+        get() = java.awt.Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+
+    /** Test seam for the typing-aid controllers, which act on the text component itself. */
+    internal fun textComponent(): JTextComponent = textPane
 
     private var lineNumbersVisible = true
 
@@ -893,6 +910,18 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
             override fun actionPerformed(e: ActionEvent) {
                 expandWord()
             }
+        })
+
+        // ADR-0031: the menu is the only registry, and the editor repeats only the keys that
+        // act on its own text. Both are offered right here so the caret does not have to
+        // leave the document for the menu to work (tickets v6-02/03).
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut), "ktsidle.complete")
+        textPane.actionMap.put("ktsidle.complete", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) = onCompleteRequested()
+        })
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut), "ktsidle.callTip")
+        textPane.actionMap.put("ktsidle.callTip", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) = onCallTipRequested()
         })
 
         // IDLE's remove-selection is Esc (config-keys.def:34). Swing binds nothing to the key,

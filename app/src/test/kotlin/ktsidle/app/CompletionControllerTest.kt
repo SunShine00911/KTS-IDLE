@@ -1,0 +1,216 @@
+package ktsidle.app
+
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
+import javax.swing.JTextPane
+import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
+import javax.swing.text.JTextComponent
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/**
+ * The completion controller without a window (ticket v6-02).
+ *
+ * A `JWindow` cannot be built headless, so the view is a recorder: the cases assert which
+ * qualifier was asked for, what was shown, when a late answer is dropped, and what Enter
+ * inserts. That is the whole contract the popup has with the rest of the window.
+ */
+class CompletionControllerTest {
+
+    private class RecordingView : CompletionView {
+        override var onPick: (Int) -> Unit = {}
+        override var onSelect: (Int) -> Unit = {}
+        var visible = false
+        var items: List<String> = emptyList()
+        var selected = 0
+
+        override fun show(anchor: JTextComponent, offset: Int, items: List<String>, selected: Int) {
+            visible = true
+            this.items = items
+            this.selected = selected
+        }
+
+        override fun hide() {
+            visible = false
+        }
+    }
+
+    /** Collects the controller's asks and answers them when the test says so. */
+    private class Queue {
+        val calls = mutableListOf<Pair<String, (List<String>) -> Unit>>()
+
+        fun request(qualifier: String, answer: (List<String>) -> Unit) {
+            calls += qualifier to answer
+        }
+
+        fun answer(names: List<String>, index: Int = calls.lastIndex) = calls[index].second(names)
+    }
+
+    private val view = RecordingView()
+    private val queue = Queue()
+    private lateinit var field: JTextPane
+    private lateinit var controller: CompletionController
+    private var ready = true
+
+    @BeforeEach
+    fun setUp() {
+        field = JTextPane()
+        controller = CompletionController(
+            field = field,
+            canRequest = { ready },
+            request = queue::request,
+            keywords = { emptySet() },
+            view = view,
+            autoDelayMs = 10
+        )
+    }
+
+    private fun onEdt(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
+
+    private fun type(text: String) = onEdt {
+        val at = field.caretPosition
+        field.document.insertString(at, text, null)
+        field.caretPosition = at + text.length
+    }
+
+    private fun press(code: Int) = onEdt {
+        val key = KeyStroke.getKeyStroke(code, 0)
+        val name = field.inputMap.get(key) ?: return@onEdt
+        field.actionMap.get(name)?.actionPerformed(ActionEvent(field, ActionEvent.ACTION_PERFORMED, name.toString()))
+    }
+
+    @Test
+    fun `Ctrl+Space asks the namespace and shows even one candidate`() {
+        onEdt {
+            field.text = "gre"
+            field.caretPosition = 3
+            controller.forceOpen()
+        }
+
+        assertEquals(listOf(""), queue.calls.map { it.first })
+        onEdt { queue.answer(listOf("greeting")) }
+
+        assertTrue(controller.isOpen)
+        assertTrue(view.visible)
+        assertEquals(listOf("greeting"), view.items, "Ctrl+Space is 'show me', not 'insert it'")
+    }
+
+    @Test
+    fun `a dot waits for the delay before asking`() {
+        onEdt {
+            field.text = "p"
+            field.caretPosition = 1
+        }
+        type(".")
+
+        assertEquals(0, queue.calls.size, "the dot must not ask immediately")
+        Thread.sleep(80)
+        onEdt { }
+
+        assertEquals(listOf("p"), queue.calls.map { it.first })
+    }
+
+    @Test
+    fun `typing after the dot re-asks with the new prefix`() {
+        onEdt {
+            field.text = "p."
+            field.caretPosition = 2
+            controller.forceOpen()
+        }
+        onEdt { queue.answer(listOf("name", "age")) }
+        assertTrue(controller.isOpen)
+
+        type("n")
+
+        assertEquals(2, queue.calls.size)
+        assertEquals("p", queue.calls[1].first)
+        onEdt { queue.answer(listOf("name")) }
+        assertTrue(controller.isOpen, "an open list narrows instead of disappearing")
+        assertEquals(listOf("name"), controller.shown)
+    }
+
+    @Test
+    fun `an empty answer closes the popup`() {
+        onEdt {
+            field.text = "zz"
+            field.caretPosition = 2
+            controller.forceOpen()
+        }
+        onEdt { queue.answer(emptyList()) }
+
+        assertFalse(controller.isOpen)
+        assertFalse(view.visible)
+    }
+
+    @Test
+    fun `an answer that arrives after the caret moved is discarded`() {
+        onEdt {
+            field.text = "gre"
+            field.caretPosition = 3
+            controller.forceOpen()
+        }
+        onEdt { field.caretPosition = 0 }
+        onEdt { queue.answer(listOf("greeting")) }
+
+        assertFalse(controller.isOpen)
+        assertFalse(view.visible)
+    }
+
+    @Test
+    fun `a session that is not ready is not asked`() {
+        ready = false
+        onEdt {
+            field.text = "gre"
+            field.caretPosition = 3
+            controller.forceOpen()
+        }
+
+        assertTrue(queue.calls.isEmpty())
+        assertFalse(view.visible)
+    }
+
+    @Test
+    fun `Enter replaces the prefix with the selection`() {
+        onEdt {
+            field.text = "p."
+            field.caretPosition = 2
+            controller.forceOpen()
+        }
+        onEdt { queue.answer(listOf("x", "y")) }
+        press(KeyEvent.VK_ENTER)
+
+        assertEquals("p.x", field.text)
+        assertFalse(controller.isOpen)
+        assertEquals(3, field.caretPosition)
+    }
+
+    @Test
+    fun `Esc closes and leaves the text alone`() {
+        onEdt {
+            field.text = "p."
+            field.caretPosition = 2
+            controller.forceOpen()
+        }
+        onEdt { queue.answer(listOf("x", "y")) }
+        press(KeyEvent.VK_ESCAPE)
+
+        assertEquals("p.", field.text)
+        assertFalse(controller.isOpen)
+        assertFalse(view.visible)
+    }
+
+    @Test
+    fun `a caret inside a string is not a query`() {
+        onEdt {
+            field.text = "\"gre"
+            field.caretPosition = 4
+            controller.forceOpen()
+        }
+
+        assertTrue(queue.calls.isEmpty())
+    }
+}

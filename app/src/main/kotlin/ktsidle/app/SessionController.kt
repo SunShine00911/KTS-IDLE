@@ -173,6 +173,29 @@ class SessionController(
     })
 
     /**
+     * Completion and call tips (ADR-0050), off the event thread because the answer is a
+     * protocol round trip.
+     *
+     * The `Ready` gate is the one the status bar shows: a cold session would pay a 3.4–3.7 s
+     * spawn inside what the user thinks is a keystroke, and a busy one has nothing to answer
+     * with (`ProcessSession` refuses those at once). Silent by design — "会话未就绪" for a
+     * hint would be noisier than the missing hint.
+     */
+    fun complete(qualifier: String, onResult: (List<String>) -> Unit) {
+        if (sessionState != SessionState.Ready || isBusy) return
+        executor.execute {
+            onResult(runCatching { session.complete(qualifier) }.getOrDefault(emptyList()))
+        }
+    }
+
+    fun callTip(callee: String, onResult: (String?) -> Unit) {
+        if (sessionState != SessionState.Ready || isBusy) return
+        executor.execute {
+            onResult(runCatching { session.callTip(callee) }.getOrNull())
+        }
+    }
+
+    /**
      * Kills the execution process and discards everything queued behind it.
      *
      * Deliberately not routed through [executor]: that thread is blocked inside the request

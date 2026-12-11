@@ -206,21 +206,33 @@ class FramesTest {
         val reset = EvalRequest(RequestKind.Reset, 3, null)
         // Ticket 13: Check reuses the ExecuteScript layout — a source and a document path.
         val check = EvalRequest(RequestKind.Check, 4, "val x: Int = 1", path = "/tmp/a.kts")
+        // v6-01: both new kinds reuse the `source` slot, so their frames are the same shape.
+        val complete = EvalRequest(RequestKind.Complete, 5, "p.x")
+        val callTip = EvalRequest(RequestKind.CallTip, 6, "greet")
 
-        listOf(execute, evaluate, reset, check).forEach { request ->
+        listOf(execute, evaluate, reset, check, complete, callTip).forEach { request ->
             val bytes = encode { Frames.writeRequest(it, request) }
             assertEquals(request, Frames.readRequest(ByteArrayInputStream(bytes)))
         }
     }
 
+    /** An old child must fail on an unknown kind, not guess at its layout. */
+    @Test
+    fun `an unknown request kind is a protocol error`() {
+        val failure = assertThrows(ProtocolException::class.java) {
+            RequestKind.fromCode(99)
+        }
+        assertTrue("未知的请求类型" in failure.message.orEmpty(), failure.message.orEmpty())
+    }
+
     /**
      * The version is what turns a stale child into a startup error instead of two processes
-     * misreading each other's frames. v6 changed what a response carries and what a child
-     * frame starts with, so a v5 child would read a chunk's tag as a status code.
+     * misreading each other's frames. v7 added two request kinds; a v6 child would answer
+     * `未知的请求类型` only after the user's first keystroke.
      */
     @Test
     fun `protocol version is the one the frame layouts were defined against`() {
-        assertEquals(6, PROTOCOL_VERSION)
+        assertEquals(7, PROTOCOL_VERSION)
     }
 
     /** Ticket 31: a run carries the text its script may read from standard input. */
