@@ -45,18 +45,24 @@ jobs:
         shell: pwsh
         run: |
           $jdk25 = $env:JAVA_HOME_25_X64
+          Write-Host "cached JDK 25: $jdk25"
+          if (Test-Path $jdk25) { Get-ChildItem $jdk25 | ForEach-Object { Write-Host "  $($_.Name)" } }
           $complete = (Test-Path "$jdk25\bin\jlink.exe") -and (Test-Path "$jdk25\jmods")
+          Write-Host "has jlink.exe: $(Test-Path "$jdk25\bin\jlink.exe"); has jmods: $(Test-Path "$jdk25\jmods")"
           if (-not $complete) {
             Write-Host "::warning::cached JDK 25 at $jdk25 lacks bin\jlink.exe or jmods; downloading a full JDK"
             $zip = "$env:RUNNER_TEMP\jdk25.zip"
             $dir = "$env:RUNNER_TEMP\jdk25"
             Invoke-WebRequest -Uri "https://api.adoptium.net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk" -OutFile $zip
+            Write-Host "downloaded $((Get-Item $zip).Length) bytes"
             Expand-Archive -Path $zip -DestinationPath $dir -Force
             $jdk25 = $dir
             if (-not (Test-Path "$jdk25\bin\jlink.exe")) {
               $jdk25 = (Get-ChildItem $dir -Directory | Select-Object -First 1).FullName
             }
-            Write-Host "using $jdk25"
+            Write-Host "downloaded JDK: $jdk25"
+            Get-ChildItem $jdk25 | ForEach-Object { Write-Host "  $($_.Name)" }
+            Write-Host "has jlink.exe: $(Test-Path "$jdk25\bin\jlink.exe"); has jmods: $(Test-Path "$jdk25\jmods")"
           }
           "KTSIDLE_JDK25=$jdk25" >> $env:GITHUB_ENV
 
