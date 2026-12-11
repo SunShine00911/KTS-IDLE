@@ -1484,7 +1484,7 @@ class KtsIdlePanel(
         // The REPL input line lives inside the console panel, so "descendant of the console"
         // would answer yes while the user is typing a command — and F3 would search the output
         // above the line they are looking at.
-        return console.holdsKeyboard(owner)
+        return console.find.holdsKeyboard(owner)
     }
 
     private fun focusInFindBar(): Boolean {
@@ -1615,7 +1615,7 @@ class KtsIdlePanel(
         surface.highlight(findMatches)
         // Leaving tints behind on the text the user is no longer searching would read as
         // "these are still hits".
-        if (findInConsole) currentTab().editor.showMatches(emptyList()) else console.showMatches(emptyList())
+        if (findInConsole) currentTab().editor.showMatches(emptyList()) else console.find.show(emptyList())
         updateFindCounter()
     }
 

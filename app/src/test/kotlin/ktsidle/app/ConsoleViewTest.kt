@@ -310,13 +310,13 @@ class ConsoleViewTest {
         onEdt { console.appendOutput("hit one\nhit two\n") }
         val before = console.text()
 
-        onEdt { console.showMatches(listOf(0..2, 8..10)) }
+        onEdt { console.find.show(listOf(0..2, 8..10)) }
 
-        assertEquals(listOf(0..2, 8..10), console.matchRanges())
+        assertEquals(listOf(0..2, 8..10), console.find.marked())
         assertEquals(before, console.text(), "a hit is a highlighter mark, not a document edit")
 
-        onEdt { console.showMatches(listOf(4..6)) }
-        assertEquals(listOf(4..6), console.matchRanges(), "the old marks go when the search changes")
+        onEdt { console.find.show(listOf(4..6)) }
+        assertEquals(listOf(4..6), console.find.marked(), "the old marks go when the search changes")
     }
 
     @Test
@@ -324,9 +324,9 @@ class ConsoleViewTest {
         val console = ConsoleView()
         onEdt { console.appendOutput("alpha beta\n") }
 
-        onEdt { console.selectMatch(6..9) }
+        onEdt { console.find.select(6..9) }
 
-        assertEquals("beta", console.selectedText())
+        assertEquals("beta", console.find.selection())
     }
 
     @Test
@@ -335,9 +335,9 @@ class ConsoleViewTest {
         val input = JTextField()
         onEdt { console.attachInput(input) }
 
-        assertTrue(console.holdsKeyboard(console.textPaneView()))
-        assertFalse(console.holdsKeyboard(input), "typing a command must not turn F3 into an output search")
-        assertFalse(console.holdsKeyboard(null))
+        assertTrue(console.find.holdsKeyboard(console.find.pane))
+        assertFalse(console.find.holdsKeyboard(input), "typing a command must not turn F3 into an output search")
+        assertFalse(console.find.holdsKeyboard(null))
     }
 
     /** An 8 MB log searched for one character would add a mark per hit; the paint is capped. */
@@ -346,9 +346,9 @@ class ConsoleViewTest {
         val console = ConsoleView()
         onEdt { console.appendOutput("x".repeat(3_000)) }
 
-        onEdt { console.showMatches((0 until 3_000).map { it..it }) }
+        onEdt { console.find.show((0 until 3_000).map { it..it }) }
 
-        assertEquals(2_000, console.matchRanges().size)
+        assertEquals(2_000, console.find.marked().size)
     }
 
     // ---- ticket v4-04: the context menu ---------------------------------------

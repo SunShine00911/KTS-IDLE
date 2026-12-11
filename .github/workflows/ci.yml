@@ -20,6 +20,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ADR-0048: two JDKs live side by side. Gradle and detekt run on 21 (detekt 1.23.8's
+      # bundled Kotlin compiler cannot parse a 25 JVM's version); the bytecode target, the
+      # test JVMs and the jlink image are all 25. The 25 setup comes first so that the 21 one
+      # wins JAVA_HOME for the Gradle step; setup-java still exports JAVA_HOME_25_X64.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -30,10 +39,10 @@ jobs:
 
       # `build` runs the tests, `check` (thus `detekt`) and assembles the jars.
       # `checkBundle` must come after `bundle` because it compiles and runs a script
-      # inside the freshly packaged runtime. The jlink JDK is the same one setup-java
-      # installed; the bundle carries its own runtime, so this JDK never ships.
+      # inside the freshly packaged runtime. The jlink JDK is the 25 installed above; the
+      # bundle carries its own runtime, so neither JDK ships.
       - name: Build, test, analyze, bundle
-        run: ./gradlew.bat --no-daemon build :distribution:bundle :distribution:checkBundle "-Pktsidle.jlinkJdk=$env:JAVA_HOME"
+        run: ./gradlew.bat --no-daemon build :distribution:bundle :distribution:checkBundle "-Pktsidle.jlinkJdk=$env:JAVA_HOME_25_X64"
 
       - name: Upload reports on failure
         if: failure()
@@ -56,5 +65,8 @@ jobs:
     runs-on: [self-hosted, windows, x64, desktop]
     steps:
       - uses: actions/checkout@v4
+      # ADR-0048: this machine keeps the two JDKs itself — JAVA_HOME on 21 for Gradle and
+      # detekt, and the 25 for tests/jlink in its git-ignored `local.properties`. Passing
+      # `-Pktsidle.jlinkJdk=$env:JAVA_HOME` here would now point jlink at 21 and fail loudly.
       - name: Acceptance (needs a desktop session)
-        run: ./gradlew.bat --no-daemon :distribution:acceptance "-Pktsidle.jlinkJdk=$env:JAVA_HOME"
+        run: ./gradlew.bat --no-daemon :distribution:acceptance

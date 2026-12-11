@@ -68,19 +68,19 @@ internal class ConsoleFindSurface(private val console: ConsoleView) : FindSurfac
      */
     override fun text(): String = console.text()
 
-    override fun caret(): Int = console.caretOffset()
+    override fun caret(): Int = console.find.caret()
 
-    override fun selection(): String = console.selectedText()
+    override fun selection(): String = console.find.selection()
 
     override fun find(query: String, options: Search.Options): Search.Result =
         Search.find(console.text(), query, options)
 
-    override fun select(range: IntRange) = console.selectMatch(range)
+    override fun select(range: IntRange) = console.find.select(range)
 
-    override fun highlight(ranges: List<IntRange>) = console.showMatches(ranges)
+    override fun highlight(ranges: List<IntRange>) = console.find.show(ranges)
 
     override fun focus() {
-        console.focusText()
+        console.find.focus()
     }
 
     override val canReplace: Boolean = false

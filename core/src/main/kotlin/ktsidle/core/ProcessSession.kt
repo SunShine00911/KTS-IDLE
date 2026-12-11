@@ -329,7 +329,15 @@ class ProcessSession(
             // The pipe is gone either way: a dead child cannot answer, and a live one whose
             // connection broke never will. Killing the survivor before the recovery spawns
             // its replacement keeps exactly one execution process alive.
-            val survived = target.isAlive
+            //
+            // Whether it died first is a race the OS can win by a few milliseconds: `halt`
+            // closes the socket and exits almost at once, so `isAlive` read at the instant of
+            // the EOF is still true on JDK 25 and the crash gets reported as a broken pipe.
+            // Give the exit a moment to be reaped, and call anything still running a survivor.
+            val exitedOnItsOwn = runCatching {
+                target.process.waitFor(EXIT_GRACE_MS, TimeUnit.MILLISECONDS)
+            }.getOrDefault(false)
+            val survived = !exitedOnItsOwn
             if (survived) target.kill()
             val code = exitCodeOf(target)
             onChildExit(
@@ -635,6 +643,13 @@ class ProcessSession(
 
         /** A spawn failure's stack is short; the point is the exception chain, not every frame. */
         const val LOG_FRAMES = 12
+
+        /**
+         * How long a broken pipe gets before the child it came from counts as alive (ADR-0027).
+         * Long enough for a just-exited process to be reaped, short enough that a genuinely
+         * hung child is still killed without the user noticing the wait.
+         */
+        const val EXIT_GRACE_MS = 200L
 
         fun defaultJavaExecutable(): File {
             val home = System.getProperty("java.home")

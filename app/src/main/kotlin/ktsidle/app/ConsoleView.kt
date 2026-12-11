@@ -19,8 +19,6 @@ import javax.swing.JScrollPane
 import javax.swing.JTextPane
 import javax.swing.SwingUtilities
 import javax.swing.text.AttributeSet
-import javax.swing.text.DefaultHighlighter
-import javax.swing.text.Highlighter
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
@@ -63,11 +61,11 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
 
     private val styles = ConsoleStyles()
 
-    /** Search hits, yellow like the editor's; kept out of the document (ticket v5-04). */
-    private class Mark(val tag: Any, val range: IntRange)
-
-    private val matchPainter = DefaultHighlighter.DefaultHighlightPainter(Color(0xFF, 0xF2, 0xB0))
-    private val matchMarks = mutableListOf<Mark>()
+    /**
+     * 命中标记、选中、光标与焦点归属（ADR-0047）。拆出去是因为「怎么标命中」与「怎么追加
+     * 输出」不是同一件事，而这一类的函数预算已经到顶。
+     */
+    internal val find = ConsoleFind(textPane)
 
     private val scrollPane = JScrollPane(textPane)
 
@@ -79,7 +77,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     private val folded = FoldedRegions(textPane.styledDocument, styles::forLine) {
         // Folding rewrites the document under the highlights; stale marks would paint the
         // wrong characters yellow until the next search.
-        clearMatchMarks()
+        find.clear()
         scrollToBottom()
     }
 
@@ -236,62 +234,6 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     /** Test seam: selects a range the way dragging over the output would. */
     internal fun selectRange(from: Int, to: Int) = textPane.select(from, to)
 
-    // ---- find (ticket v5-04) -------------------------------------------------
-
-    /**
-     * Paints every match the way the editor does. Marks live in the highlighter, never in the
-     * document: the console text is the record of what the run printed, and tinting it
-     * permanently would make the record a lie.
-     */
-    fun showMatches(ranges: List<IntRange>) {
-        clearMatchMarks()
-        ranges.take(MAX_MARKS).forEach { range ->
-            val tag = textPane.highlighter.addHighlight(range.first, range.last + 1, matchPainter)
-            matchMarks += Mark(tag, range)
-        }
-    }
-
-    /**
-     * Selects one match and scrolls it into view — the console's `select`.
-     *
-     * A `TextPane` has one selection, so "all matches" is a highlight, not a multi-select;
-     * this is the single-match counterpart the F3 path needs.
-     */
-    fun selectMatch(range: IntRange) {
-        textPane.select(range.first, range.last + 1)
-        textPane.modelToView2D(range.first)?.let { textPane.scrollRectToVisible(it.bounds) }
-    }
-
-    /** The caret's offset, which is where a first F3 starts from. */
-    internal fun caretOffset(): Int = textPane.caretPosition
-
-    /** Test seam: the output's text component, so focus ownership can be asserted. */
-    internal fun textPaneView(): JTextPane = textPane
-
-    /**
-     * Whether the keyboard is in the output itself.
-     *
-     * The REPL input line is a child of this panel (`attachInput`), so "the console has focus"
-     * is not enough: while the user types a command, F3 must not start searching the output
-     * that happens to sit above it.
-     */
-    internal fun holdsKeyboard(owner: java.awt.Component?): Boolean =
-        owner != null && (owner === textPane || SwingUtilities.isDescendingFrom(owner, textPane))
-
-    /** What `Ctrl+F3` in the console would search for. */
-    fun selectedText(): String = textPane.selectedText ?: ""
-
-    /** Moves the keyboard into the output, the way a click does. */
-    fun focusText() = textPane.requestFocusInWindow()
-
-    /** Test seam: what is painted as a match right now. */
-    internal fun matchRanges(): List<IntRange> = matchMarks.map { it.range }
-
-    private fun clearMatchMarks() {
-        matchMarks.forEach { mark -> runCatching { textPane.highlighter.removeHighlight(mark.tag) } }
-        matchMarks.clear()
-    }
-
     private fun copyToClipboard(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     }
@@ -308,7 +250,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         draining = false
         textPane.document.remove(0, textPane.document.length)
         folded.clear()
-        clearMatchMarks()
+        find.clear()
     }
 
     /**
@@ -460,13 +402,5 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
          * small enough that the EDT gets a chance to paint between the pieces of a huge one.
          */
         const val CHUNK_CHARS = 32 * 1024
-
-        /**
-         * How many hits get painted. Each mark is an object the highlighter walks on every
-         * repaint, and an 8 MB log can hold hundreds of thousands of them for a one-character
-         * query; the counter still reports the true total, but the paint stops here so opening
-         * the bar cannot freeze the event thread.
-         */
-        const val MAX_MARKS = 2_000
     }
 }

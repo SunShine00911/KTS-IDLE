@@ -14,7 +14,7 @@
 - [0006 联网解析脚本依赖并本地缓存](./0006-maven-dependency-resolution.md)
 - [0007 第一版编辑器只做高亮、缩进、行号与运行入口](./0007-editor-capability-boundary.md)
 - [0008 采用 Gradle Kotlin DSL 多模块结构](./0008-gradle-multimodule.md)
-- [0009 内置运行时基于 JDK 21 LTS](./0009-jdk-21-baseline.md)
+- [0009 内置运行时基于 JDK 21 LTS](./0009-jdk-21-baseline.md) — **superseded**（由 [0048](./0048-jdk-25-baseline.md) 取代）
 - [0010 Kotlin 版本锁定在 2.4.21](./0010-pin-kotlin-2421.md)
 - [0011 测试优先放在执行核心的公开接口](./0011-test-at-core-interface.md)
 - [0012 v1 验收采用端到端闭环场景](./0012-end-to-end-acceptance.md)
@@ -52,3 +52,5 @@
 - [0044 范围由 IDLE 源码决定：一张台账 + 一个可重跑的枚举](./0044-idle-source-is-the-scope-oracle.md)
 - [0045 缩进宽度默认 4，可配置为 2/4/8](./0045-indent-width-is-configurable.md)
 - [0046 执行协议 v6：输出成块、stdin 显式握手、折叠在显示层](./0046-protocol-v6-streaming-and-stdin.md)
+- [0047 查找跟随焦点：控制台可查、只读、折叠内容不入选](./0047-find-follows-focus.md)
+- [0048 内置运行时升到 JDK 25 LTS](./0048-jdk-25-baseline.md)

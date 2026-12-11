@@ -2002,7 +2002,7 @@ class KtsIdlePanelTest {
 
         assertEquals("0/2", panel.findBarView().counterText(), "only the console's two hits count")
         panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "next"))
-        assertEquals("foo", panel.consoleView().selectedText())
+        assertEquals("foo", panel.consoleView().find.selection())
         assertEquals("1/2", panel.findBarView().counterText())
         assertEquals(0, panel.editorView().matchRanges().size, "the tab behind the console keeps no marks")
     }
@@ -2062,7 +2062,7 @@ class KtsIdlePanelTest {
         panel.findSelectionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "sel"))
 
         assertEquals("beta", panel.findBarView().query())
-        assertEquals("beta", panel.consoleView().selectedText())
+        assertEquals("beta", panel.consoleView().find.selection())
         assertEquals("2/2", panel.findBarView().counterText(), "the caret sits at the end of the selection, so the other `beta` is next")
     }
 
@@ -2100,7 +2100,7 @@ class KtsIdlePanelTest {
         onEdt { panel.consoleView().toggleFoldAt(hint) }
 
         panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "next"))
-        assertEquals("needle", panel.consoleView().selectedText())
+        assertEquals("needle", panel.consoleView().find.selection())
     }
 
     @Test

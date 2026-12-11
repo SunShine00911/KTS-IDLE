@@ -6,11 +6,11 @@ plugins {
 }
 
 // ADR-0004/0021: ship a jlink-trimmed runtime plus the application on the classpath.
-// The image is built by a JDK 21 so the bundled runtime matches the bytecode target
-// (ADR-0009); a different JDK would silently change what users actually run.
+// The image is built by a JDK 25 so the bundled runtime matches the bytecode target
+// (ADR-0048); a different JDK would silently change what users actually run.
 
 /**
- * Where the JDK 21 for jlink lives, in order: `-Pktsidle.jlinkJdk`, the machine-local
+ * Where the JDK 25 for jlink lives, in order: `-Pktsidle.jlinkJdk`, the machine-local
  * `local.properties` (git-ignored), then nothing — in which case packaging fails loudly.
  */
 val jdkHome: File? = run {
@@ -46,7 +46,7 @@ val appRuntime: Configuration by configurations.creating {
             TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
             objects.named(TargetJvmEnvironment.STANDARD_JVM)
         )
-        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21)
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
     }
 }
 
@@ -56,8 +56,8 @@ dependencies {
 
 /**
  * Modules the bundled runtime must carry. Taken from `jdeps --print-module-deps
- * --ignore-missing-deps --multi-release 21` over `:app`'s runtime classpath on
- * 2026-12-01, plus `java.compiler`, `java.xml`, `java.logging` and `jdk.zipfs`, which
+ * --ignore-missing-deps --multi-release 25` over `:app`'s runtime classpath on
+ * 2026-12-11, plus `java.compiler`, `java.xml`, `java.logging` and `jdk.zipfs`, which
  * the script compiler reaches reflectively. The list is not computed during the build:
  * jdeps cannot see reflection, so a human decision is needed either way.
  * `checkBundle` is what keeps it honest — it compiles and runs a script inside the image.
@@ -73,6 +73,8 @@ val runtimeModules = listOf(
     "java.logging",
     "java.management",
     "java.naming",
+    "java.prefs",
+    "java.rmi",
     "java.scripting",
     "java.security.jgss",
     "java.sql",
@@ -84,14 +86,14 @@ val runtimeModules = listOf(
 
 val jlinkImage = tasks.register<Exec>("jlinkImage") {
     group = "distribution"
-    description = "Builds the trimmed JDK 21 runtime image with jlink."
+    description = "Builds the trimmed JDK 25 runtime image with jlink."
 
     inputs.property("jdk", jdkHome?.absolutePath ?: "<unset>")
     inputs.property("modules", runtimeModules)
     outputs.dir(imageDir)
 
     doFirst {
-        requireJdk21(jdkHome)
+        requireJdk25(jdkHome)
         // jlink refuses to write into an existing image.
         imageDir.get().asFile.deleteRecursively()
     }
@@ -120,8 +122,8 @@ val bundle = tasks.register("bundle") {
     // Read at configuration time: reaching for `project` during execution is deprecated.
     val version = project.version.toString()
     val kotlinVersion = libs.versions.kotlin.get()
-    // Mostly a final guard: requireJdk21 already checked this before jlink ran.
-    val resolvedJdk = requireNotNull(jdkHome) { "未配置 jlink 用的 JDK 21，见 ADR-0021。" }
+    // Mostly a final guard: requireJdk25 already checked this before jlink ran.
+    val resolvedJdk = requireNotNull(jdkHome) { "未配置 jlink 用的 JDK 25，见 ADR-0021。" }
     val resolvedJdkVersion = jdkVersion(resolvedJdk)
     inputs.files(appRuntime)
     inputs.dir(imageDir)
@@ -428,19 +430,19 @@ fun javaOnPath(cleaned: Map<String, String>, workingDir: File, windows: Boolean)
     }
 }
 
-fun requireJdk21(home: File?) {
+fun requireJdk25(home: File?) {
     if (home == null) {
         throw GradleException(
-            "未配置 jlink 用的 JDK 21：请在 gradle.properties 或 -P 传 ktsidle.jlinkJdk，" +
-                "或在 local.properties 里写 ktsidle.jlinkJdk=<jdk-21 路径>。"
+            "未配置 jlink 用的 JDK 25：请在 gradle.properties 或 -P 传 ktsidle.jlinkJdk，" +
+                "或在 local.properties 里写 ktsidle.jlinkJdk=<jdk-25 路径>。"
         )
     }
     if (jdkTool(home, "jlink") == null || !File(home, "jmods").isDirectory) {
         throw GradleException("$home 不是完整 JDK：缺少 bin/jlink 或 jmods。")
     }
     val major = jdkVersion(home)?.substringBefore('.')
-    if (major != "21") {
-        throw GradleException("$home 的版本是 ${jdkVersion(home) ?: "未知"}，但分发运行时必须是 JDK 21（ADR-0009/0021）。")
+    if (major != "25") {
+        throw GradleException("$home 的版本是 ${jdkVersion(home) ?: "未知"}，但分发运行时必须是 JDK 25（ADR-0048/0021）。")
     }
 }
 
