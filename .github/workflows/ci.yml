@@ -24,9 +24,14 @@ jobs:
       # bundled Kotlin compiler cannot parse a 25 JVM's version); the bytecode target, the
       # test JVMs and the jlink image are all 25. The 25 setup comes first so that the 21 one
       # wins JAVA_HOME for the Gradle step; setup-java still exports JAVA_HOME_25_X64.
+      #
+      # Microsoft, not Temurin, for the 25: Temurin's 25 archive (and the one pre-cached on
+      # windows-latest) ships bin\jlink.exe but no jmods, and jlink cannot build an image from
+      # a JDK that has no jmods — `requireJdk25` refused it twice before this was measured.
+      # Microsoft's 25 is the vendor we ship anyway (25.0.5.1+2 locally).
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: microsoft
           java-version: "25"
 
       - uses: actions/setup-java@v4
@@ -37,32 +42,18 @@ jobs:
           # a cached workspace would hide "passes here, fails there".
           cache: gradle
 
-      # The image's cached JDK 25 turned out to be a trimmed one (no bin\jlink.exe, no
-      # jmods), and `requireJdk25` is right to refuse it: jlink cannot build an image from a
-      # runtime that was never whole. Fall back to Temurin's own 25 archive, which is a full
-      # JDK. The path is exported as KTSIDLE_JDK25 because setup-java only knows JAVA_HOME_25_X64.
+      # The path setup-java exposes is JAVA_HOME_25_X64; keep the check here so a future
+      # image change fails with "no jmods" instead of a bare jlink error inside Gradle.
       - name: JDK 25 for the tests and the bundle
         shell: pwsh
         run: |
           $jdk25 = $env:JAVA_HOME_25_X64
-          Write-Host "cached JDK 25: $jdk25"
-          if (Test-Path $jdk25) { Get-ChildItem $jdk25 | ForEach-Object { Write-Host "  $($_.Name)" } }
-          $complete = (Test-Path "$jdk25\bin\jlink.exe") -and (Test-Path "$jdk25\jmods")
+          Write-Host "JDK 25: $jdk25"
           Write-Host "has jlink.exe: $(Test-Path "$jdk25\bin\jlink.exe"); has jmods: $(Test-Path "$jdk25\jmods")"
-          if (-not $complete) {
-            Write-Host "::warning::cached JDK 25 at $jdk25 lacks bin\jlink.exe or jmods; downloading a full JDK"
-            $zip = "$env:RUNNER_TEMP\jdk25.zip"
-            $dir = "$env:RUNNER_TEMP\jdk25"
-            Invoke-WebRequest -Uri "https://api.adoptium.net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk" -OutFile $zip
-            Write-Host "downloaded $((Get-Item $zip).Length) bytes"
-            Expand-Archive -Path $zip -DestinationPath $dir -Force
-            $jdk25 = $dir
-            if (-not (Test-Path "$jdk25\bin\jlink.exe")) {
-              $jdk25 = (Get-ChildItem $dir -Directory | Select-Object -First 1).FullName
-            }
-            Write-Host "downloaded JDK: $jdk25"
+          if (-not ((Test-Path "$jdk25\bin\jlink.exe") -and (Test-Path "$jdk25\jmods"))) {
+            Write-Host "::error::JDK 25 at $jdk25 cannot build a jlink image (bin\jlink.exe and jmods are required)"
             Get-ChildItem $jdk25 | ForEach-Object { Write-Host "  $($_.Name)" }
-            Write-Host "has jlink.exe: $(Test-Path "$jdk25\bin\jlink.exe"); has jmods: $(Test-Path "$jdk25\jmods")"
+            exit 1
           }
           "KTSIDLE_JDK25=$jdk25" >> $env:GITHUB_ENV
 
