@@ -57,3 +57,4 @@
 - [0049 基线锁在 JDK 21，Kotlin 线锁在 2.4](./0049-lock-jdk-21-and-kotlin-24.md)
 - [0050 补全与调用提示：边界是「反射可及」，不是类型系统](./0050-reflection-scoped-completion.md)
 - [0051 面板按协作对象拆分，不按扩展函数分文件](./0051-panel-split-by-collaborators.md)
+- [0052 Kotlin 2.4 是唯一合理的 K2 线，产品版本不再绑线](./0052-kotlin-24-is-the-only-k2-line.md)

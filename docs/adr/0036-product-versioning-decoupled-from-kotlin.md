@@ -6,6 +6,8 @@ status: accepted
 
 v2 规格把这个留成开放项（`.scratch/kts-idle-v2/spec.md` 第 126 行：「产品版本号是否与 Kotlin 脱钩」，当时的建议是让产品版本号带上 Kotlin 版本）。现在定下来，方向与那条建议不同。
 
+**2026-12-12 补**：标题与正文里的「`v0.1.x` 绑定 Kotlin 2.4 线」由 [ADR-0052](./0052-kotlin-24-is-the-only-k2-line.md) 收敛——2.4 是唯一还留着 REPL 嵌入 API 的 K2 线，「绑」这个动作不存在，下表的「2.4 线」不再是可选集合里的一条，而是唯一一条。版本号不复刻 Kotlin、预发布号的含义、破坏性变更集中到一个大版本等内容继续生效。
+
 事实先摆清楚（`kotlinlang.org/docs/releases.html` 与 `/docs/security.html`，2026-12-06 查）：
 
 | Kotlin 线 | 发布 | 支持到 | 该线最新 |

@@ -42,3 +42,5 @@ status: accepted
 - **实测（2026-12-11，Windows 10，Temurin 21.0.13.1+2，Gradle 8.14.5 跑在同一个 JDK 上）**：`build` 绿，`:core` 175 条（1 跳过）、`:app` 669 条，0 失败，detekt 零报告；`:distribution:checkBundle` → `SELFTEST OK`；运行时 193 个文件，`bundle-manifest.txt` 记 `jlink JDK 21.0.13.1`；启动包 zip 115,961,196 B。
 - **ADR-0009 恢复生效**；ADR-0048 标记 `superseded`，原文保留，作为「为什么会算错」的记录。
 - 发行说明：`0.2.0-alpha.3` 整体撤回（发行说明、标签与 GitHub 预发布），由 `0.2.0-alpha.4` 取代；alpha.4 的正文按「相对 alpha.2」写，不提 25。
+
+**2026-12-12 补**：本文「Kotlin 线也锁死」那半由 [ADR-0052](./0052-kotlin-24-is-the-only-k2-line.md) 收敛——不是「锁一条线」，是「只有这一条」；「2.4 之后没有换线的理由」这句要读成「没有换线的路」，因为 2.5 删除了 `jvmhost/repl`。JDK 21 这半（撤回 25 的整套账）继续生效，与本补注无关。

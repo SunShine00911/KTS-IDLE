@@ -11,3 +11,5 @@ status: accepted
 **Considered options**: 跟随最新稳定版（能第一时间用上新特性，但换来的是半年一次的迁移，与本项目要解决的问题无关）；锁在一条线上、补丁照升、跨线另议——采用。
 
 **Consequences**: 升级 2.4 线时仍要复核 `kotlin-compiler-embeddable` 与脚本 API 的兼容性。
+
+**2026-12-12 补**：2.4.21 同时是这条线的末版——2.5 删除了 `jvmhost/repl`，跨线没有「升级」这条路，只有重写执行层（[ADR-0052](./0052-kotlin-24-is-the-only-k2-line.md)）。本文关于线内补丁照升、跨线另议的规矩，前半继续生效，后半由 0052 收口。
