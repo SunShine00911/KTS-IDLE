@@ -37,12 +37,35 @@ jobs:
           # a cached workspace would hide "passes here, fails there".
           cache: gradle
 
+      # The image's cached JDK 25 turned out to be a trimmed one (no bin\jlink.exe, no
+      # jmods), and `requireJdk25` is right to refuse it: jlink cannot build an image from a
+      # runtime that was never whole. Fall back to Temurin's own 25 archive, which is a full
+      # JDK. The path is exported as KTSIDLE_JDK25 because setup-java only knows JAVA_HOME_25_X64.
+      - name: JDK 25 for the tests and the bundle
+        shell: pwsh
+        run: |
+          $jdk25 = $env:JAVA_HOME_25_X64
+          $complete = (Test-Path "$jdk25\bin\jlink.exe") -and (Test-Path "$jdk25\jmods")
+          if (-not $complete) {
+            Write-Host "::warning::cached JDK 25 at $jdk25 lacks bin\jlink.exe or jmods; downloading a full JDK"
+            $zip = "$env:RUNNER_TEMP\jdk25.zip"
+            $dir = "$env:RUNNER_TEMP\jdk25"
+            Invoke-WebRequest -Uri "https://api.adoptium.net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk" -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $dir -Force
+            $jdk25 = $dir
+            if (-not (Test-Path "$jdk25\bin\jlink.exe")) {
+              $jdk25 = (Get-ChildItem $dir -Directory | Select-Object -First 1).FullName
+            }
+            Write-Host "using $jdk25"
+          }
+          "KTSIDLE_JDK25=$jdk25" >> $env:GITHUB_ENV
+
       # `build` runs the tests, `check` (thus `detekt`) and assembles the jars.
       # `checkBundle` must come after `bundle` because it compiles and runs a script
-      # inside the freshly packaged runtime. The jlink JDK is the 25 installed above; the
+      # inside the freshly packaged runtime. The jlink JDK is the 25 resolved above; the
       # bundle carries its own runtime, so neither JDK ships.
       - name: Build, test, analyze, bundle
-        run: ./gradlew.bat --no-daemon build :distribution:bundle :distribution:checkBundle "-Pktsidle.jlinkJdk=$env:JAVA_HOME_25_X64"
+        run: ./gradlew.bat --no-daemon build :distribution:bundle :distribution:checkBundle "-Pktsidle.jlinkJdk=$env:KTSIDLE_JDK25"
 
       - name: Upload reports on failure
         if: failure()
