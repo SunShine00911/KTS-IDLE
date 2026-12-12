@@ -32,6 +32,8 @@ status: accepted
 - **类型感知**（K2 分析 API 给出的候选符号）。留给将来，不以本 ADR 为入口。
 - **数组的成员**。`intArrayOf(1,2).javaClass` 上 `declaredFields`/`declaredMethods` 都是空的，纯反射下连 `size` 都给不出；返回空列表，不猜。
 - **Tab 触发**。IDLE 把 Tab 绑到 `<<autocomplete>>`，没有候选时返回 `None` 落回 `smart-indent`（`idlelib/editor.py:267-283`）。我们的 Tab 有明确语义——补到下一个缩进档（`TabStops`，ADR-0045 量过的三档宽度，v5-08 用测试钉住）。改写一个有测试钉住的按键要单独决策，见 v6-04。
+
+  **2026-12-12 补**：v6-04 已决算，取 (c)——Tab 只在弹窗打开时提交，其余时刻仍是缩进；实现见 v7-01，决策在 [ADR-0053](./0053-tab-commits-an-open-completion.md)。本条关于「不在本批改写按键」仍成立，改写已经作为独立一批发生。
 - **求值限定符**。见上；由此产生的「`foo().` 补不出来」是已知代价，写进台账括号里，不假装没有。
 
 ## Considered options

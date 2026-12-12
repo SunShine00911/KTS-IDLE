@@ -58,3 +58,4 @@
 - [0050 补全与调用提示：边界是「反射可及」，不是类型系统](./0050-reflection-scoped-completion.md)
 - [0051 面板按协作对象拆分，不按扩展函数分文件](./0051-panel-split-by-collaborators.md)
 - [0052 Kotlin 2.4 是唯一合理的 K2 线，产品版本不再绑线](./0052-kotlin-24-is-the-only-k2-line.md)
+- [0053 Tab 在补全弹窗打开时提交选中项，其余时刻仍是缩进](./0053-tab-commits-an-open-completion.md)

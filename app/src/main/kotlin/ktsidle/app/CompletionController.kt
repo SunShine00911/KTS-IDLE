@@ -238,6 +238,10 @@ internal class CompletionController(
             KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, 0) to PAGE_UP,
             KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_DOWN, 0) to PAGE_DOWN,
             KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0) to COMMIT,
+            // Tab commits only while the list is on screen (v7-01, option (c) of v6-04). The
+            // editor's indent binding is saved here and put back on close, so a Tab with no
+            // list around is still indentation — the failure direction we chose to keep.
+            KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0) to COMMIT,
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0) to ESCAPE
         )
 

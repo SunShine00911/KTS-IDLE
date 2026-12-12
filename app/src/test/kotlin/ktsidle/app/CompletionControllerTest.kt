@@ -2,6 +2,7 @@ package ktsidle.app
 
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
+import javax.swing.AbstractAction
 import javax.swing.JTextPane
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
@@ -212,5 +213,44 @@ class CompletionControllerTest {
         }
 
         assertTrue(queue.calls.isEmpty())
+    }
+
+    /**
+     * Ticket v7-01 (decision (c) in v6-04): Tab belongs to the open list, and only then.
+     *
+     * While the popup is on screen it commits the highlighted candidate; once it closes, the
+     * key must be the editor's indent again — the binding the controller found is restored,
+     * not replaced with a default.
+     */
+    @Test
+    fun `Tab commits the open list and hands the key back to indentation`() {
+        var indents = 0
+        val tab = KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0)
+        onEdt {
+            field.inputMap.put(tab, "ktsidle.test.indent")
+            field.actionMap.put(
+                "ktsidle.test.indent",
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent) {
+                        indents++
+                    }
+                }
+            )
+            field.text = "p."
+            field.caretPosition = 2
+            controller.forceOpen()
+        }
+        onEdt { queue.answer(listOf("x", "y")) }
+
+        press(KeyEvent.VK_TAB)
+
+        assertEquals("p.x", field.text)
+        assertEquals(0, indents, "Tab must not indent while the list is on screen")
+        assertFalse(controller.isOpen)
+
+        press(KeyEvent.VK_TAB)
+
+        assertEquals(1, indents, "with the list gone, Tab is the editor's indent again")
+        assertEquals("p.x", field.text)
     }
 }

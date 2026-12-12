@@ -1,6 +1,6 @@
 # KTS IDLE v6 — 规格：补全与调用提示（反射可及）
 
-**Status:** 01–03 已交付（2026-12-11，`build` 绿、台账两行改判`对齐`）；04 仍只做决策（`needs-triage`），未开工。版本落点：下一次 alpha（`0.2.0-alpha.5`），发版时回填。
+**Status:** 01–03 已交付（2026-12-11，`build` 绿、台账两行改判`对齐`）；04 已决策（2026-12-12，`resolved`：选 (c)，实现转 [v7-01](../kts-idle-v7/issues/01-tab-commits-open-completion.md)）。版本落点：下一次 alpha（`0.2.0-alpha.5`），发版时回填。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)（IDLE 源码是范围上限）+ [ADR-0050](../../docs/adr/0050-reflection-scoped-completion.md)（本批的能力边界）
 **前身:** v5（查找收口，随 `0.2.0-alpha.4` 在 JDK 21 基线上重发）
@@ -26,7 +26,7 @@
 | 01 | [协议 v7 的 Complete / CallTip 请求与宿主反射](./issues/01-complete-request.md) | 协议只有 4 种请求，界面拿不到候选；反射逻辑没有落脚点 | Q1（`args`/`__FILE__` 是否进候选） | `ready-for-agent` |
 | 02 | [补全弹窗与两个触发](./issues/02-completion-window.md) | `Ctrl+Space` 无动作，`.` 后没有候选列表 | Q2（单候选是否直接插入） | `ready-for-agent` |
 | 03 | [调用提示](./issues/03-call-tip.md) | 打 `greet(` 时看不到参数名 | Q3（重载显示几条） | `ready-for-agent` |
-| 04 | [Tab 是否触发补全（只决策）](./issues/04-tab-trigger-decision.md) | IDLE 的 Tab 先试补全再缩进；我们的 Tab 已被 v5-08 钉成「补到下一档」 | 整个工单就是一个 Q | `needs-triage` |
+| 04 | [Tab 是否触发补全（只决策）](./issues/04-tab-trigger-decision.md) | IDLE 的 Tab 先试补全再缩进；我们的 Tab 已被 v5-08 钉成「补到下一档」 | 整个工单就是一个 Q | `resolved`：选 (c)（2026-12-12） |
 
 ## 依赖关系
 

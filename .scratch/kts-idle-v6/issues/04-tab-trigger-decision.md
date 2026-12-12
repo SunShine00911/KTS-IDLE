@@ -1,7 +1,7 @@
 # 04: Tab 是否触发补全（只决策，不实现）
 
 **Type:** grilling
-**Status:** needs-triage（2026-12-11）
+**Status:** resolved（2026-12-12：选 (c)，实现见 [v7-01](../../kts-idle-v7/issues/01-tab-commits-open-completion.md)，决策固化在 [ADR-0053](../../../docs/adr/0053-tab-commits-an-open-completion.md)）
 
 **What to decide:** 在补全已经能通过 `Ctrl+Space` 与 `.` 后自动弹打开之后，**Tab 要不要也参与补全**？本单不写产品代码；结论写进台账那一行，再决定要不要开工单。
 
@@ -37,4 +37,15 @@
 
 ## 决策
 
-（待回答。回答后：把结论写进本节，台账改判，`Status:` 改成 `resolved`，需要实现时另开 v6 之外的工单。）
+**2026-12-12，用户确认，按建议取 (c)：Tab 只在弹窗已经打开时提交选中项，从不主动打开弹窗。**
+
+- 「没有弹窗时 Tab 永远是缩进」这条不变量保住，`TabStopsTest` / `ScriptEditorTest` 六条用例一条不改。
+- 失败方向是「没补上」，不是「没缩进」——这是 (a) 与 (c) 的分水岭，也是选 (c) 的唯一理由。
+- 实现见 [v7-01](../../kts-idle-v7/issues/01-tab-commits-open-completion.md)；决策固化在 [ADR-0053](../../../docs/adr/0053-tab-commits-an-open-completion.md)。
+
+## 实现备注（2026-12-12 收口）
+
+- **没有按上面第一条做「动作分叉」。** 更省的做法是给 `CompletionController.bindings` 加一条 `VK_TAB → commit`：控制器开窗时本来就会保存每个键原有的 `inputMap` 条目、关窗时逐条还原，所以「Tab 只在弹窗打开时提交」是借出/归还的自然结果，不需要第三条 if。`ScriptEditor` 一行没改。
+- **`TabStopsTest` / `ScriptEditorTest` 一条没动**——不变量没变，那六条用例仍然描述「没有弹窗时」的唯一行为。
+- **`ReplInput` 的 Tab 关窗时未动**：仍是 Swing 默认（焦点遍历）。本单只定义「弹窗开着」这一种状态；弹窗开着时底栏与编辑器共用同一个控制器，Tab 同样提交。
+- **Shift+Tab 未拦**：弹窗开着时仍是反缩进，详见 ADR-0053 的 Consequences。

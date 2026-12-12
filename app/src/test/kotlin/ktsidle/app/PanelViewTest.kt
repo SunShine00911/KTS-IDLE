@@ -154,6 +154,31 @@ class PanelViewTest : PanelFixture() {
         assertFalse(panel.completionVisible())
     }
 
+    /**
+     * Ticket v7-01 (decision (c) in v6-04): Tab commits the highlight while the list is open,
+     * and is plain indentation again the moment the list closes. The second half is the
+     * invariant v5-08 pinned — a Tab that silently stops indenting is worse than no Tab
+     * completion at all.
+     */
+    @Test
+    fun `Tab commits an open completion and indents again once it closes`() {
+        val fake = session().apply { completionNames = listOf("greeting") }
+        val panel = KtsIdlePanel(fake, direct)
+        onEdt { panel.setScriptText("gre") }
+        onEdt { panel.editorView().placeCaret(3) }
+        onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
+        assertTrue(panel.completionVisible())
+
+        onEdt { panel.editorView().pressKeyCode(KeyEvent.VK_TAB) }
+
+        assertEquals("greeting", panel.scriptText())
+        assertFalse(panel.completionVisible())
+
+        onEdt { panel.editorView().pressKeyCode(KeyEvent.VK_TAB) }
+
+        assertEquals("greeting    ", panel.scriptText(), "at a tab stop Tab still adds one whole unit")
+    }
+
     /** Ticket v6-03: Ctrl+backslash paints the core's string; `)` closes it. */
     @Test
     fun `Ctrl+backslash shows and a closing parenthesis hides the call tip`() {
