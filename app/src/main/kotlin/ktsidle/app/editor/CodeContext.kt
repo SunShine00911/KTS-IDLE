@@ -37,7 +37,7 @@ internal object CodeContext {
 
     private fun enclosingBlocks(prefix: String, lines: List<String>): List<Header> {
         val skipped = KotlinSyntax.tokenize(prefix)
-            .filter { it.kind == TokenKind.STRING || it.kind == TokenKind.CHAR || it.kind == TokenKind.COMMENT }
+            .filter { it.kind.isLiteral }
             .map { it.start until it.end }
         val stack = ArrayDeque<Header>()
         var index = 0

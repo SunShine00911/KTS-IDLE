@@ -100,3 +100,5 @@ ADR-0050 用「探针」一个词指了两件事，它的实测否决的只是�
 - **`TokenKind` 从 6 项变 10 项，读它的四处都要过一遍**：`KotlinHighlighter` 的取色表、`literalMask`、`CodeContext.enclosingBlocks`、`IndentationPolicy`。后三处各自维护一份**字面量白名单**（只认 STRING/CHAR/COMMENT），所以标识符类的新 token 天然落在外面，不会污染括号配对、缩进与「字符串里不补全」。真正要决定的是 `STRING_TEMPLATE`：它从字符串里切出来之后是否仍算字面量。本条定为「算」——三处白名单显式加上它，于是 `${}` 内侧的补全、括号配对、缩进判断保持今天的样子；放它出来的收益（`${|}` 里能补全）是另一个行为变化，另立票。
 - **若将来真走编译探针**，发行形态会多一个硬要求：插件 jar 必须与主 jar 一起进启动包，且在用户显式传 `-Xplugin` 时手工追加路径（ki 的 `KotlinShell.withCompletionPlugin` 就是这么做的，缺 jar 时它只在 stderr 留一行 warning，补全静默消失）。这条写在这里，是为了那天不用重新踩一遍。
 - 本条不产生产品代码；下一步是 spec 与 tickets（高亮粒度一批、补全矩阵一批），各自走 `tdd`。
+
+> 2026-12-13 附注（v9-03 交付）：决定 B 原写「`KotlinHighlighter` 增四种**取色**」，落地时 `STRING_TEMPLATE` 定为「字符串绿 + 加粗」——字重是这条决定里唯一会碰几何的东西，所以量过再定：Monospaced 12/13/16/20 pt，加粗前后 `charWidth('i')`、`charWidth('W')`、`getHeight()`、`getAscent()` 完全一致，列宽与行高都不动（JDK 21，Windows）。台账第 1 节「粗体（font-bold）」行的 `延后` 指的是**整篇**换粗体（IDLE `FontPage` 的那个勾选），与本条按 token 给模板加粗不是一件事；那一行已同步写明这条例外。

@@ -1,6 +1,6 @@
 # 02: 字符串模板：把 `${…}` 切成 `STRING_TEMPLATE`
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-13，`KotlinSyntaxTest` +8、`CompletionTextTest` 加一条 `${|}`；同一轮的 770 / 144 与 build 绿）
 **来源:** [ADR-0054](../../../docs/adr/0054-highlight-granularity-and-probe-forms.md) 决定 B 第四行；`KotlinSyntax.kt` 开头「已知近似：`${...}` 不重新词法」
 **Blocked by:** 01（同一处主循环；01 的「进入/退出类型位置」状态机与这里的状态互不干扰，但先后分开做）
 
@@ -39,6 +39,11 @@
 - 不变量仍绿：有序、不重叠、在界内。
 - 掩码：`literalMask("\"a${(1)}\"")` 里 `(`、`)` 的位置必须是 `true`（模板算字面量，见上）。同时 `BracketMatchTest` 既有用例全绿。
 - `CompletionText`：`"${|}"` 光标处不给候选（既有「字符串里不补全」的行为不变）。
+
+- 2026-12-13 交付：三种字符串走同一个 `stringTokens`；`${…}` 按花括号深度切段，未闭口整段回退成 `STRING`；`$name` 不切。
+- 三处字面量白名单收敛成 `TokenKind.isLiteral`（替代 `literalMask` / `CodeContext` / `IndentationPolicy` 各一份拷贝）——比票面「各加一项」更稳，因为漏掉第四份拷贝正是票里担心的半新半旧。这是对票面写法的细化，记在此处。
+- detekt 报 `stringEnd` 四个 `return`（`ReturnCount` 上限 3），改成单循环两处返回。
+- 复审补一条：`\"` 之后的模板仍要切（`"a\"b${x}"`），已加用例。
 
 ## Comments
 

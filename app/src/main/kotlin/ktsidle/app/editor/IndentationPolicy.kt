@@ -62,7 +62,7 @@ object IndentationPolicy {
     private fun innermostOpen(text: String, upTo: Int): Open? {
         val prefix = text.substring(0, upTo)
         val literals = KotlinSyntax.tokenize(prefix)
-            .filter { it.kind == TokenKind.STRING || it.kind == TokenKind.CHAR || it.kind == TokenKind.COMMENT }
+            .filter { it.kind.isLiteral }
             .map { it.start until it.end }
 
         val stack = ArrayDeque<Open>()

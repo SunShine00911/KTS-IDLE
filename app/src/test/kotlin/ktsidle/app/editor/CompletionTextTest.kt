@@ -48,6 +48,8 @@ class CompletionTextTest {
         assertNull(CompletionText.completionAt("\"gre", 4))
         assertNull(CompletionText.completionAt("// gre", 6))
         assertNull(CompletionText.completionAt("/* gre", 6))
+        // A template is still text: ${|} asks nothing (ticket v9-02 keeps the behaviour).
+        assertNull(CompletionText.completionAt("\"\${x}\"", 3))
     }
 
     @Test

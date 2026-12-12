@@ -1,6 +1,6 @@
 # 03: 上色取色表与台账改判
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-13，新建 `KotlinHighlighterTest` 9 条；台账改判 `对齐`；同一轮的 770 / 144 与 build 绿）
 **来源:** [ADR-0054](../../../docs/adr/0054-highlight-granularity-and-probe-forms.md) 决定 B；IDLE `config-highlight.def:15`（`definition-foreground= #0000ff`）
 **Blocked by:** 01、02
 
@@ -42,6 +42,10 @@
 - `KotlinHighlighterTest` 上述四条（可拆成 6–8 个 `@Test`）。
 - `KotlinSyntaxTest` 01、02 的用例保持全绿（本单不改词法器）。
 - 台账行改判后，`tools/idle_inventory.py` 的朴素字符串检查仍能过（它只查 IDLE 的英文标签是否在台账里出现；本单不删任何标签）。
+
+- 2026-12-13 交付：取色表加四行；`attributes(color, bold)` 重载；`KotlinHighlighterTest` 9 条（含旧六色回归、两次 `applyTo` 不叠加、编辑后重绘不掉字重）。台账第 1 节该行 `补` → `对齐（v9-03 绿）`。
+- 复审指出「幂等」那条对「先刷 plain」是假绿：文本不变时两次重绘本来就一样。已补 `repainting after an edit drops weight the text no longer earns` 真正钉住那一步（`$` 改成 `p`，花括号的粗体必须掉）。
+- 加粗与台账「粗体（font-bold）」行的 `延后` 冲突，已核实并分开记：那条指整篇换粗体（IDLE `FontPage` 勾选），本条是按 token 给模板加粗。量过 Monospaced 12/13/16/20 pt 加粗前后 `charWidth`、`getHeight` 一致，几何不动；ADR-0054 加了同日期附注，台账那行同步写明这条例外。
 
 ## Comments
 

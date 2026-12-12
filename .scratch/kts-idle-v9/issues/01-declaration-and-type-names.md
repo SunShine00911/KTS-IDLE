@@ -1,6 +1,6 @@
 # 01: 声明名与类型名：`DECLARATION_NAME` / `TYPE_REF` / `TYPE_PARAMETER`
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-13，`KotlinSyntaxTest` +14；`:app:fastTest` 770、`:core:fastTest` 144、detekt 零报告、`./gradlew build` 绿 1m28s）
 **来源:** [ADR-0054](../../../docs/adr/0054-highlight-granularity-and-probe-forms.md) 决定 B；IDLE `config-highlight.def:15`、`colorizer.py:373`；台账第 1 节「定义名单独配色（`DEFINITION` tag）」行
 **Blocked by:** 无
 
@@ -69,6 +69,10 @@ assertEquals("kkk Ddddd(name: TTTTTT) = name", mnemonicOf("fun greet(name: Strin
 - 折行类型：`val x:\n    Int` 里 `Int` 是 `T`。
 - 字符串、注释、字符里的 `fun` / `:` 不进分类（`"fun a: b"` 整段是 `s`）。
 - 既有不变量必须仍绿：tokens 有序、不重叠、在界内（`tokens are ordered non-overlapping and in bounds`）。
+
+- 2026-12-13 交付：`TokenKind` 增三项；类型位置的状态收在私有 `TypePosition`（角度 / 圆括号 / 声明头 / 期望操作数），主循环只留「声明关键字 + 是否在类型里」两个局部量。
+- 三条期望串最初写错（`List<Map<K, V>>` 里 K/V 是**类型位置上的名字**该是 `T`；`if` 是两字符不是三；`as?` 的 `?` 不是 token），逐条按实际输出改正——错的都是期望，不是实现。
+- 复审发现一处真 bug：`class Box<T>` 的声明头在名字**之后**，而名字一被吃掉 `declaring` 就被清空，于是 `<` 认不出来。改成「名字吃完 `declaring` 不清，靠 `nameTaken` 区分」，`fun <T> f` 与 `class Box<T>` 两种顺序都成立。
 
 ## Comments
 
