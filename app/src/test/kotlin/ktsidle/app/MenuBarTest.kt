@@ -3,6 +3,7 @@ package ktsidle.app
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.Executor
@@ -58,6 +59,16 @@ class MenuBarTest {
         assertTrue("注释/取消注释" in labels, labels.toString())
         assertTrue("缩进选区" in labels, labels.toString())
         assertTrue("反缩进选区" in labels, labels.toString())
+    }
+
+    /** v8-01: a command, not a shortcut — `config-keys.def` binds no key to `rstrip`. */
+    @Test
+    fun `strip trailing whitespace is a format command with no key`() {
+        val format = menus(panel().menuBar).first { it.text == "格式" }
+        val entry = items(format).firstOrNull { it.text == "去除行尾空白" }
+
+        assertNotNull(entry, "格式 has no strip command: ${items(format).map { it.text }}")
+        assertNull(entry!!.accelerator, "IDLE binds no key to rstrip, so neither do we")
     }
 
     /** Ticket 04: the column is a view switch, on by default, and reachable without a key. */

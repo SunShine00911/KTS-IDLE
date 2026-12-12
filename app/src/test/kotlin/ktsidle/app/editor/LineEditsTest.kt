@@ -1,6 +1,7 @@
 package ktsidle.app.editor
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 
 /** Ticket 05: commenting, indenting and whitespace are pure text rules. */
@@ -76,5 +77,48 @@ class LineEditsTest {
         val text = "a = 1\nb = 2\n"
 
         assertEquals(text, LineEdits.trimTrailingWhitespace(text))
+    }
+
+    // ---- v8-01: the Format command, which also cleans the end of the file ----
+
+    /** IDLE's `Rstrip`: every line loses its tail, while a blank line inside the file stays. */
+    @Test
+    fun `the command strips line tails and leaves a blank line inside alone`() {
+        val text = "val a = 1  \n\nval b = 2\t\n"
+
+        assertEquals("val a = 1\n\nval b = 2\n", LineEdits.rstrip(text))
+        assertEquals(
+            "val a = 1  +  2\n",
+            LineEdits.rstrip("val a = 1  +  2  \n"),
+            "spaces inside the line are the author's, not whitespace to clean"
+        )
+    }
+
+    /** The half the save policy never did: user endlines are folded down to one. */
+    @Test
+    fun `the blank lines at the end of the file fold into one`() {
+        assertEquals("val a = 1\n", LineEdits.rstrip("val a = 1\n\n\n"))
+    }
+
+    /** IDLE's comment says `patchcheck.py` does the same: a newline-only file becomes empty. */
+    @Test
+    fun `a file of nothing but newlines is emptied`() {
+        assertEquals("", LineEdits.rstrip("\n\n\n"))
+    }
+
+    /** Same object, so the caller's "nothing changed" check is an identity test, not a diff. */
+    @Test
+    fun `a clean document comes back as the same object`() {
+        val text = "val a = 1\n\nval b = 2\n"
+        assertSame(text, LineEdits.rstrip(text))
+
+        val noBreak = "val a = 1\n\nval b = 2"
+        assertSame(noBreak, LineEdits.rstrip(noBreak), "a file with no final newline is clean too")
+    }
+
+    /** No newline at the end means the file has no "end" to clean: only the tails go. */
+    @Test
+    fun `a file with no final newline keeps its trailing blank lines`() {
+        assertEquals("val a = 1\n\nval b = 2", LineEdits.rstrip("val a = 1  \n\nval b = 2"))
     }
 }

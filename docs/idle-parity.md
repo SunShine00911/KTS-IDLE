@@ -57,7 +57,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | --- | --- | --- | --- |
 | Indent Region / Dedent Region | `editor` + `Ctrl+]` / `Ctrl+[` | 选区 Tab / Shift+Tab | 对齐 |
 | Comment Out Region / Uncomment Region | `Alt+3` / `Alt+4` | Ctrl+/ 整块切换 | 对齐（键位按现代 IDE 习惯偏离，功能等价） |
-| Strip Trailing Whitespace（格式菜单命令，同时收掉文件尾多余空行） | `format.py:392-419` 的 `Rstrip.do_rstrip`：逐行 `rstrip` 后删尾；随后若文件以换行结尾且不是 Shell，循环删到只剩一个结尾换行 | 只有保存时开关；`LineEdits.trimTrailingWhitespace`（`LineEdits.kt:71`）只去行尾空格/tab，不碰文件尾空行 | 补（v8-01）：加菜单命令，含文件尾多余空行的折叠（IDLE 的 Shell 分支在我们这儿没有对应物——控制台只读） |
+| Strip Trailing Whitespace（格式菜单命令，同时收掉文件尾多余空行） | `format.py:392-419` 的 `Rstrip.do_rstrip`：逐行 `rstrip` 后删尾；随后若文件以换行结尾且不是 Shell，循环删到只剩一个结尾换行 | 格式 → 去除行尾空白（`rstripAction` → `ScriptEditor.rstripDocument` → `LineEdits.rstrip`）；无快捷键，IDLE 也没给 | 对齐（v8-01 交付 2026-12-12：`LineEditsTest` 5 + `PanelViewTest` 3 + `MenuBarTest` 1。`LineEdits.rstrip` 与 IDLE 的收尾判据逐条对齐：只换行的文件清空、不以换行结尾的文件尾部不动、干净文本原样返回；一次撤销覆盖整篇。IDLE 的 Shell 分支在我们这儿没有对应物，控制台只读） |
 | 保存时自动去行尾空白 | **IDLE 没有这个**：`Rstrip` 只在菜单命令里跑，保存路径（`iomenu.save`）不调它 | 设置里默认开（`KtsIdlePanel.kt:734` 在 `trimOnSave` 时调 `ScriptEditor.trimTrailingWhitespace`） | 已超（我们多给的策略，非 IDLE 行为）。这一行原先并进上面那行才被判成`对齐`——「命令」与「保存策略」是两个能力，不能互相顶账 |
 | Format Paragraph（按 72 列折行） | `format.py` | 无 | 延后（按需）：它是为 PEP 8 段落文字写的，`.kts` 里收益低；有人提就加 |
 | New Indent Width（Alt+U） | `config` `[Indent]` | 「视图 → 设置…」三档下拉：2 / 4 / 8，默认 4（ADR-0045） | 对齐（A6 绿，2026-12-09）：唯一来源 `IndentStyle`，改动作用于下一次回车 / Tab / 退格，不重排已有代码（`TabStopsTest` 7 + `IndentationPolicyTest` 4 + `EditorPreferencesTest` 6 + `SettingsFormTest` 6 + `PanelViewTest` 6） |

@@ -1470,6 +1470,12 @@ class KtsIdlePanel(
     val outdentAction: Action = action("反缩进选区", null) { currentTab().editor.outdentSelection() }
 
     /**
+     * v8-01. The whole document, not the selection: IDLE's `Rstrip` walks every line and then
+     * folds the file end. No accelerator, because `config-keys.def` gives `rstrip` none.
+     */
+    val rstripAction: Action = action("去除行尾空白", null) { currentTab().editor.rstripDocument() }
+
+    /**
      * Tickets v6-02/03. Both live in the Edit menu because that is where IDLE puts them, and
      * the menu is the shortcut registry (ADR-0031): the same action is bound on the editor
      * and on the REPL input, so the key works wherever the caret is.
@@ -1869,6 +1875,7 @@ class KtsIdlePanel(
             add(item(commentAction))
             add(item(indentAction))
             add(item(outdentAction))
+            add(item(rstripAction))
             addSeparator()
             add(JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
                 addActionListener { trimOnSave = isSelected }

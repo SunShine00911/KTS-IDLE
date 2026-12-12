@@ -1,12 +1,13 @@
 package ktsidle.app.editor
 
 /**
- * Whole-line operations on the selection: commenting and indenting (ticket 05).
+ * Text rules that rewrite lines: commenting and indenting a selection (ticket 05), and
+ * stripping trailing whitespace from the whole document (v8-01).
  *
- * Both are pure `String -> String` so the rules — which lines count, what "commented" means,
- * where spaces go — are testable without a document, a caret or an undo manager. The editor
- * applies the result as one text replacement, which is also what makes `Ctrl+Z` undo the
- * whole block rather than line by line.
+ * All of them are pure `String -> String` so the rules — which lines count, what "commented"
+ * means, where spaces go — are testable without a document, a caret or an undo manager. The
+ * editor applies the result as one text replacement, which is also what makes `Ctrl+Z` undo
+ * the whole block rather than line by line.
  */
 object LineEdits {
 
@@ -70,6 +71,23 @@ object LineEdits {
     /** Strips trailing spaces and tabs from every line; returns the text unchanged if clean. */
     fun trimTrailingWhitespace(text: String): String =
         text.split("\n").joinToString("\n") { it.trimEnd(' ', '\t') }
+
+    /**
+     * IDLE's Format → Strip Trailing Whitespace (v8-01): every line loses its trailing spaces
+     * and tabs, and a file that ends with a newline has its extra endlines folded into one.
+     *
+     * Only spaces and tabs go — a bare `\r` is left alone because the loader normalises `\r\n`
+     * on open. A file with no final newline has no "end" to clean, so its tail is untouched.
+     * Returns the argument itself when nothing changes, so identity means "no edit".
+     */
+    fun rstrip(text: String): String {
+        val trimmed = trimTrailingWhitespace(text)
+        val cleaned = when {
+            !trimmed.endsWith("\n") -> trimmed
+            else -> trimmed.trimEnd('\n').let { if (it.isEmpty()) "" else it + "\n" }
+        }
+        return if (cleaned == text) text else cleaned
+    }
 
     /** Removes the comment marker this tool adds, and only that. */
     private fun uncomment(line: String): String {

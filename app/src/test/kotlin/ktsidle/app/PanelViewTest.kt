@@ -262,6 +262,46 @@ class PanelViewTest : PanelFixture() {
         assertEquals("a\n\nb\n", panel.scriptText())
     }
 
+    // ---- the whole document ------------------------------------------------
+
+    /**
+     * v8-01: IDLE's Format → Strip Trailing Whitespace. The save policy only trims line tails;
+     * this one also folds the end of the file, which is why it is a command of its own.
+     */
+    @Test
+    fun `strip trailing whitespace cleans the document in front and folds its end`() {
+        val panel = panelWithText("val a = 1   \n\n\n")
+
+        panel.rstripAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "rstrip"))
+
+        assertEquals("val a = 1\n", panel.scriptText())
+    }
+
+    /** IDLE wraps the walk in `undo_block_start/stop`, so one Ctrl+Z is the whole file. */
+    @Test
+    fun `one undo puts every stripped line back`() {
+        val panel = panelWithText("val a = 1   \nval b = 2\t\n\n\n")
+
+        panel.rstripAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "rstrip"))
+        assertEquals("val a = 1\nval b = 2\n", panel.scriptText())
+
+        panel.currentTab().editor.undo()
+
+        assertEquals("val a = 1   \nval b = 2\t\n\n\n", panel.scriptText(), "one step, not one per line")
+    }
+
+    /** A clean file must not gain the `*` marker just because the command ran. */
+    @Test
+    fun `a clean document is left alone and stays clean`() {
+        val panel = panelWithText("val a = 1\n")
+        assertFalse(panel.currentTab().isDirty)
+
+        panel.rstripAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "rstrip"))
+
+        assertEquals("val a = 1\n", panel.scriptText())
+        assertFalse(panel.currentTab().isDirty, "the command reported a change it did not make")
+    }
+
     // ---- the line-number column -------------------------------------------
 
     @Test

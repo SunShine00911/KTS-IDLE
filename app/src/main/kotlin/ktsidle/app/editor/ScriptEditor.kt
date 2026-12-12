@@ -509,6 +509,17 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         applyTextEdit(LineEdits.trimTrailingWhitespace(text()), "去除行尾空白")
 
     /**
+     * IDLE's Format → Strip Trailing Whitespace: line tails *and* the end of the file (v8-01).
+     *
+     * A separate entrance from [trimTrailingWhitespace] on purpose — that one is the save
+     * policy, this one is the command the user asks for. They share the per-line rule inside
+     * [LineEdits] instead of one calling the other through the editor, so changing one policy
+     * cannot drag the other along.
+     */
+    fun rstripDocument(): Boolean =
+        applyTextEdit(LineEdits.rstrip(text()), "去除行尾空白")
+
+    /**
      * Ends the document with a line break before it goes to disk (ADR-0038).
      *
      * Done as a real edit rather than while writing, because the file and the buffer have to
