@@ -172,6 +172,36 @@ class PanelViewTest : PanelFixture() {
         assertFalse(panel.completionVisible())
     }
 
+    /**
+     * Ticket v10-02, the half of ki's `topLevelCallablesAndKeywords` we can keep: keywords
+     * come from the lexer, stdlib top-level functions are not in the session namespace.
+     *
+     * `private` proves the real keyword table is consulted; `mutableListOf` proves no
+     * reflection-based namespace can invent a top-level function name.
+     */
+    @Test
+    fun `Ctrl+Space offers the lexer's keywords and no stdlib functions`() {
+        val keywordsOnly = session().apply { completionNames = emptyList() }
+        val panel = KtsIdlePanel(keywordsOnly, direct)
+        onEdt { panel.setScriptText("pri") }
+        onEdt { panel.editorView().placeCaret(3) }
+
+        onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
+
+        assertEquals(listOf(""), keywordsOnly.completions, "the action asked the session")
+        assertEquals(listOf("private"), panel.completionShown(), "keywords come from the lexer")
+
+        val stdlibOnly = session().apply { completionNames = emptyList() }
+        val other = KtsIdlePanel(stdlibOnly, direct)
+        onEdt { other.setScriptText("mutableL") }
+        onEdt { other.editorView().placeCaret(8) }
+
+        onEdt { other.completionAction.actionPerformed(ActionEvent(other, ActionEvent.ACTION_PERFORMED, "complete")) }
+
+        assertEquals(listOf(""), stdlibOnly.completions, "the prefix was asked even though it cannot match")
+        assertFalse(other.completionVisible(), "no keyword and no name means no popup")
+    }
+
     @Test
     fun `Esc closes completions without editing the line`() {
         val fake = session().apply { completionNames = listOf("greeting") }

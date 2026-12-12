@@ -50,3 +50,5 @@ status: accepted
 - **`$$earlierScripts` 与 `Pair<KClass, instance>` 都不是公开 API。** 前者是合成字段，后者是 `JvmReplEvaluatorState` 历史项的运行时形状（声明类型是 `EvalClassWithInstanceAndLoader`）。Kotlin 小版本升级就可能变，所以必须有一条 tripwire 测试钉住「会话里第 1 行声明的名字能被第 N 行看见」——与 ADR-0044 的枚举一样，升级时它先红。
 - **反射的失败一律当空，不当异常。** 包私有类（`Arrays$ArrayList`）要回退到接口上找同名无参方法；`InaccessibleObjectException`、数组、没有成员的值，统统返回空列表。补全弹不出来是小事，为它抛一个异常是大事。
 - **首次触发要门控 `Ready`。** `complete` 走 `request()`，没有子进程时会先 spawn（实测 3.4–3.7 s）；UI 只在 `SessionState.Ready` 且没有运行在飞时触发，否则用户会在「补全」这个动作上等四秒。
+
+**2026-12-13 补**：[ADR-0054](./0054-highlight-granularity-and-probe-forms.md) 把本条里的「探针」拆成两种形态——**求值探针**（`Evaluate` 发 `dir()`，本条实测否决的那种）与**编译探针**（`kotlin-interactive-shell` 0.6.1 的做法：标记符 + 故意失败 + 独立文件名，只编译不求值，靠「失败编译不进 REPL 历史」回滚）。后者也被排除，但**理由不是污染**，而是：它要求跟 FIR 内部 API 绑死（我们锁 2.4，ki 用 2.5）、编译只发生在执行进程里于是补全变成「跨进程 + 一次编译」、以及它买到的扩展函数与类型感知在 IDLE 那边根本不是缺口。原文的实测数字与三条边界（扩展函数、调用型限定符、数组成员）不变。

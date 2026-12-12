@@ -215,6 +215,46 @@ class CompletionControllerTest {
         assertTrue(queue.calls.isEmpty())
     }
 
+    // ---- v10-04: gaps that live in what the controller sends (ADR-0054 decision C) ----
+
+    /** Puts [text] in the field with the caret at its end, then asks once. */
+    private fun askAtEnd(text: String) = onEdt {
+        field.text = text
+        field.caretPosition = text.length
+        controller.forceOpen()
+    }
+
+    @Test
+    fun `gapNoNamesFromUnrunText`() {
+        askAtEnd("val local = 1\nloc")
+
+        assertEquals(listOf(""), queue.calls.map { it.first }, "a bare prefix asks the namespace with an empty qualifier")
+        onEdt { queue.answer(listOf("location")) }
+
+        assertEquals(listOf("location"), view.items)
+        // The fake plays the session here, so this line documents the boundary rather than
+        // guarding it: the popup has no way to learn `local`, the request above is the pin.
+        assertFalse("local" in view.items, "a val that never ran is not in the namespace")
+    }
+
+    @Test
+    fun `gapNoLambdaParameterCandidates`() {
+        askAtEnd("""listOf("a").map { it.len""")
+
+        assertEquals(listOf("it"), queue.calls.map { it.first }, "the lambda parameter is sent as a qualifier")
+        onEdt { queue.answer(emptyList()) }
+
+        assertFalse(view.visible, "the server has no `it`, so nothing pops up")
+    }
+
+    @Test
+    fun `gapNoCompletionAfterACallExpression`() {
+        askAtEnd("println(listOf(1, 2).fi")
+
+        assertTrue(queue.calls.isEmpty(), "a chain that starts with a call is not a receiver")
+        assertFalse(view.visible)
+    }
+
     /**
      * Ticket v7-01 (decision (c) in v6-04): Tab belongs to the open list, and only then.
      *

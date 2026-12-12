@@ -20,6 +20,11 @@ import org.junit.jupiter.api.TestInstance
  * Measured on JDK 21, not the JDK 25 the spike used (ADR-0049). The reflection rules are the
  * same in both, but the bundled runtime is what ships; a package-private JDK class refusing
  * `setAccessible` is the behaviour this suite pins.
+ *
+ * Tickets v10-01 add cases that **run snippets**. Each of those owns a session created inside
+ * the test method: the REPL engine is thread-affine and every case runs on its own thread
+ * (`separate_thread` in the build), so a session declared in `@BeforeAll` may only be read
+ * through reflection — compiling in it cross-thread dies in `psi2ir` (v2-31).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ScriptNamespaceTest {
@@ -98,6 +103,162 @@ class ScriptNamespaceTest {
     @Test
     fun `a backticked identifier resolves`() {
         assertTrue(session.complete("`my value`").isNotEmpty())
+    }
+
+    // ---- v10-01: the positive half of the completion matrix (ADR-0054 decision C) ----
+
+    @Test
+    fun `a named receiver answers the members it has`() {
+        // ki's case uses a string literal receiver; our chain reader only follows identifier
+        // chains, so the fixture's `greeting` is the equivalent. No `type` assertion: a
+        // Complete response carries names, not types.
+        val members = session.complete("greeting")
+
+        assertEquals(listOf("length"), members.filter { it.startsWith("len") })
+        assertTrue("substring" in members, "String members must be readable: $members")
+    }
+
+    @Test
+    fun `members of a value do not include extensions`() {
+        // The other half of ki's `allMembersAfterDot`: the member table itself is complete,
+        // it simply cannot contain extension functions — they are static helpers, not members.
+        val members = session.complete("greeting")
+
+        assertTrue("length" in members && "substring" in members, "members must still be there: $members")
+        assertFalse(
+            members.any { it in setOf("let", "run", "also", "takeIf", "uppercase") },
+            "extensions are not JVM members: $members"
+        )
+    }
+
+    @Test
+    fun `completion leaves the history where it was`() {
+        // A throwaway session: the shared one already has `res0` from the fixture, so slot
+        // numbers would otherwise depend on which case ran first.
+        val fresh = DefaultKtsSession()
+
+        assertTrue(fresh.evaluate("1 + 1").errors.isEmpty())
+        repeat(3) {
+            fresh.complete("")
+            fresh.complete("greeting")
+        }
+        val next = fresh.evaluate("2 + 2")
+
+        assertEquals("4", next.value, "the next evaluation must still answer what the user wrote")
+        assertTrue(next.errors.isEmpty(), "completion pushed the history off its rails: ${next.errors}")
+        val echo = fresh.evaluate("res1")
+        assertTrue(echo.errors.isEmpty(), "res1 should be the 2 + 2 result: ${echo.errors}")
+        assertEquals("4", echo.value, "completion consumed a result slot")
+
+        assertTrue(fresh.complete("val local = 1").isEmpty())
+        assertTrue(fresh.evaluate("local").errors.isNotEmpty(), "a name that only exists in typed text was compiled")
+    }
+
+    @Test
+    fun `a failed snippet leaves no name behind`() {
+        // Its own session: the REPL engine is thread-affine and every case runs on a thread
+        // of its own (`separate_thread` in the build), so a session declared in @BeforeAll
+        // must never compile. Reflection is fine; running a snippet is not (v2-31).
+        val fresh = DefaultKtsSession()
+        val path = tempPath("failure")
+
+        val bad = fresh.executeScript("val broken: Int = \"s\"", path)
+
+        assertTrue(bad.errors.isNotEmpty(), "the type mismatch must be reported")
+
+        assertFalse("broken" in fresh.complete(""), "a failed declaration is not a name")
+
+        val good = fresh.executeScript("val fixed = 1", path)
+
+        assertTrue(good.errors.isEmpty(), "the session must still work after a failure: ${good.errors}")
+        assertTrue("fixed" in fresh.complete(""), "a declaration after the failure must be visible")
+    }
+
+    @Test
+    fun `two sessions answer from their own history`() {
+        val first = DefaultKtsSession()
+        val second = DefaultKtsSession()
+        assertTrue(first.executeScript("val firstOnly = 1", tempPath("first")).errors.isEmpty())
+        assertTrue(second.executeScript("val secondOnly = 2", tempPath("second")).errors.isEmpty())
+
+        assertTrue("firstOnly" in first.complete(""))
+        assertFalse("secondOnly" in first.complete(""), "a name from the other shell leaked in")
+        assertTrue("secondOnly" in second.complete(""))
+        assertFalse("firstOnly" in second.complete(""), "a name from the other shell leaked in")
+    }
+
+    private fun tempPath(name: String) =
+        File(System.getProperty("java.io.tmpdir"), "ktsidle-matrix-$name.kts").absolutePath
+
+    // ---- v10-03: known gaps, as negative assertions (ADR-0054 decision C) ----
+    //
+    // These are tripwires, not regressions: they are green because the server answers
+    // "nothing", and they turn red only when the candidate source changes (K2, a compile
+    // probe, a type table). A red one means "go read ADR-0050 and ADR-0054 before fixing".
+
+    @Test
+    fun `gapNoExtensionCompletion`() {
+        val members = session.complete("xs")
+
+        assertTrue("size" in members, "the member table itself must still work: $members")
+        assertFalse(
+            members.any { it in setOf("map", "filter", "mapNotNull", "sorted", "take") },
+            "extension functions are not JVM members: $members"
+        )
+    }
+
+    @Test
+    fun `gapNoDeclaredExtensionOnReceiver`() {
+        // An extension declared in the session compiles to a method of the script class, so
+        // it is never a member of the receiver. Its own session, for the thread-affine reason
+        // above; `shout` may also appear at top level as a bare script method, which is not
+        // what this case is about.
+        val fresh = DefaultKtsSession()
+        val path = tempPath("extension")
+        assertTrue(fresh.executeScript("val greeting = \"hello\"", path).errors.isEmpty())
+        assertTrue(fresh.executeScript("fun String.shout() = uppercase() + \"!\"", path).errors.isEmpty())
+
+        assertFalse("shout" in fresh.complete("greeting"), "an extension in history is not a receiver member")
+    }
+
+    @Test
+    fun `gapNoClassifiers`() {
+        assertTrue("Point" in session.complete(""), "the namespace itself must work")
+        assertFalse("StringBuilder" in session.complete(""), "the namespace holds no type table")
+        assertTrue(session.complete("StringBuilder").isEmpty(), "a type name is not a value")
+    }
+
+    @Test
+    fun `gapNoPackageQualifiers`() {
+        assertTrue("greeting" in session.complete(""), "the namespace itself must work")
+        assertTrue(session.complete("java.util").isEmpty(), "a package is not a value")
+        assertTrue(session.complete("kotlin.math").isEmpty(), "a package is not a value")
+    }
+
+    @Test
+    fun `gapNoStaticMembers`() {
+        assertTrue("Point" in session.complete(""), "a declared class is still a candidate")
+        assertTrue(session.complete("Integer").isEmpty(), "a class name has no static members on this path")
+        assertTrue(session.complete("Point").isEmpty(), "even a declared class: the qualifier must be a value")
+    }
+
+    @Test
+    fun `gapNoNullableReceiverSupport`() {
+        val fresh = DefaultKtsSession()
+        val path = tempPath("nullable")
+        assertTrue(fresh.executeScript("val nothing: String? = null", path).errors.isEmpty())
+
+        assertTrue("nothing" in fresh.complete(""), "the nullable val itself is a candidate")
+        assertTrue(fresh.complete("nothing").isEmpty(), "a null value answers no members, not even isNullOrEmpty")
+    }
+
+    @Test
+    fun `gapNoGenericExtensionMatching`() {
+        val members = session.complete("xs")
+
+        assertTrue("size" in members, "the member table itself must still work: $members")
+        assertFalse(members.any { it in setOf("sum", "flatten") }, "generic extensions need the element type: $members")
+        assertTrue(session.complete("listOf(listOf(1))").isEmpty(), "a call expression is not a receiver")
     }
 
     @Test
