@@ -1,6 +1,6 @@
 # KTS IDLE v7 — 规格：Tab 提交补全
 
-**Status:** 01 已交付（2026-12-12：`./gradlew build` 绿，5m14s——含 `:core:test` 与 `:app:test`；`:app:fastTest` 705 例、`:core:fastTest` 132 例、detekt 零报告）。版本落点：下一次 alpha（`0.2.0-alpha.5`），发版时回填。
+**Status:** 01 已交付（2026-12-12：`./gradlew build` 绿，5m14s——含 `:core:test` 与 `:app:test`；`:app:fastTest` 705 例、`:core:fastTest` 132 例、detekt 零报告）。版本落点：`0.2.0-alpha.5`（发行说明 2026-12-13 已写，尚未发标签）。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)（IDLE 源码是范围上限）+ [ADR-0053](../../docs/adr/0053-tab-commits-an-open-completion.md)（本批的唯一决策）
 **前身:** v6（补全与调用提示，反射可及）；本批是 v6-04 决策落地的那一张单。

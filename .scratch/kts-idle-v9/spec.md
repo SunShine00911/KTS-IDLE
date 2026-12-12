@@ -1,6 +1,6 @@
 # KTS IDLE v9 — 规格：高亮粒度（补 `DEFINITION`，再补三类类型着色）
 
-**Status:** 交付（2026-12-13），三单全绿。版本落点：下一次 alpha（`0.2.0-alpha.5`，与 v8 同批发），发版时回填。
+**Status:** 交付（2026-12-13），三单全绿。版本落点：`0.2.0-alpha.5`，与 v8 同批发（发行说明 2026-12-13 已写，尚未发标签）。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0054](../../docs/adr/0054-highlight-granularity-and-probe-forms.md)，台账第 1 节「定义名单独配色（`DEFINITION` tag）」行
 
@@ -40,4 +40,4 @@
 - [x] 三单的用例全绿，**且都是 `fastTest`**：新增用例不启动子进程，一律不打 `@Tag("process")`（ADR-0035）。
 - [x] `./gradlew detekt :core:fastTest :app:fastTest` 绿；交付前跑一次 `./gradlew build`。
 - [x] 台账「定义名单独配色（`DEFINITION` tag）」行从 `补` 改判 `对齐`，行尾附测试名与日期（03 内做）。
-- [ ] **发版那一轮**：`docs/releases/0.2.0-alpha.5.md` 的「已知变化」里写一句——函数名与类名开始单独配色（对齐 IDLE），另有类型名与 `${}` 两类超出 IDLE 的新颜色。
+- [x] **发版那一轮**：`docs/releases/0.2.0-alpha.5.md` 的「已知变化」里写一句——函数名与类名开始单独配色（对齐 IDLE），另有类型名与 `${}` 两类超出 IDLE 的新颜色。（2026-12-13 写入，见该文第 4 节。）

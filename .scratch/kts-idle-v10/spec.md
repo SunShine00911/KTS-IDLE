@@ -1,6 +1,6 @@
 # KTS IDLE v10 — 规格：补全验收矩阵（ki 的 19 条逐条落成断言）
 
-**Status:** 已交付（2026-12-13，16 条用例全绿）：`:core:fastTest` 144（1 跳过）、`:app:fastTest` 739，detekt 零报告，`./gradlew build` 绿 5m15s。版本落点：下一次 alpha（`0.2.0-alpha.5`；若 v9 先占，则本批顺延 `alpha.6`，发版时回填）。
+**Status:** 已交付（2026-12-13，16 条用例全绿）：`:core:fastTest` 144（1 跳过）、`:app:fastTest` 739，detekt 零报告，`./gradlew build` 绿 5m15s。版本落点：`0.2.0-alpha.5`，与 v9 同批发（发行说明 2026-12-13 已写，第 5 节）。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0054](../../docs/adr/0054-highlight-granularity-and-probe-forms.md) 决定 C；台账第 1 节「Show Completions」行
 
@@ -59,4 +59,4 @@ v6 的补全已经交付，但「它能做什么、不能做什么」只写在 A
 - [x] `git diff --stat` 里 `app/src/main`、`core/src/main` 零改动——本批除测试夹具外不碰产品代码。
 - [x] `./gradlew detekt :core:fastTest :app:fastTest` 绿；交付前跑一次 `./gradlew build`。
 - [x] 台账「Show Completions」行的用例计数按 `grep -c '@Test'` 实数回填（05），**不抄本单里的预计数**。
-- [ ] 发版那一轮：在下一次 alpha 的发行说明「测试」段写一句——补全边界由新增用例钉住，其中 10 条是负向断言（`gapXxx`）。
+- [x] 发版那一轮：在 `0.2.0-alpha.5` 的发行说明写一句——补全边界由新增用例钉住，其中 10 条是负向断言（`gapXxx`）。（2026-12-13 写入，见该文第 5 节；本批与 v9 同批发，未顺延 alpha.6。）
