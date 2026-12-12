@@ -4,6 +4,8 @@
 **环境**：Temurin 21.0.13.1+2、Windows 10。构件走阿里云镜像（repo1 在这台机器上约 60 KB/s，阿里云 20 MB/s）。全部实验在一个独立 JVM 里跑，产品源码零改动、`git status` 干净。
 **问题**：2.5.0 删掉了 `jvmhost/repl`（见 [上一份 spike](./2026-12-11-repl-component-forensics.md)），`kotlin-scripting-jsr223` 是唯一还留着的交互入口。它能撑起 KTS_IDLE 的会话吗——变量延续、`__FILE__`、`args`、标准输入、`@file:DependsOn`、诊断、输出捕获，各缺几分？
 
+**2026-12-12 补（当日证伪）**：上面那句「唯一还留着的交互入口」不成立。2.5.0 同时带上了 K2 新栈——`K2ReplCompiler`（`kotlin-scripting-compiler` 的 `impl` 包）+ `K2ReplEvaluator`（`kotlin-scripting-jvm`，2.5.0 才成为公共 API），外加新构件 `kotlin-scripting-dependencies` / `-maven-all`（2.5.0-Beta1 起）承担 `@file:DependsOn`。JetBrains 的 Ki 0.6.0（2026-10-23）就是照这套完成 Kotlin 2.5 移植的。本文对 JSR-223 的评估仍然有效（它确实接不住那三项），但它不再是唯一候选；后续见 ADR-0052 的补注。
+
 **结论**：**能跑，但不是等价替代。** 在 2.5.0 上用「embeddable 编译器 + `.kts` 引擎」这套最小改动就能起来，变量延续、`__FILE__`、stdin、stdout 捕获、宿主对象注入全部成立；**三处硬缺口**是 `@file:DependsOn` 不支持、`args` 只能是 `List` 不能是 `Array`、诊断没有 `getFileName()`/行号（只能解析文本）。两处软代价：每次求值 73 ms（现引擎约 39 ms），200 次求值堆涨 115 MB——历史泄漏与探针路径同量级，JSR-223 并没有把它修好。
 
 另一条腿更贵：`main.kts` 引擎**支持** `@file:DependsOn`，但它要求把编译器从 `kotlin-compiler-embeddable` 换成 `kotlin-compiler`——因为 `kotlin-main-kts.jar` 自带一份照非 embeddable 编译器编的引擎拷贝（见「方法」里的对照），和产品现在这套 embeddable 类路径对不上。这是换一条构建线，不是加一个依赖。
