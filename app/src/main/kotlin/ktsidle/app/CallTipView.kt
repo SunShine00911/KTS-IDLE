@@ -54,6 +54,8 @@ internal class SwingCallTipView : CallTipView {
 
     private fun createWindow(): JWindow {
         val tip = JLabel(" ").apply {
+            // Fixed on purpose: the tip is a transient popup sized to one line, and a body face
+            // wider than the monospace default would reflow it under the caret (v8-03).
             font = Font(Font.MONOSPACED, Font.PLAIN, 12)
             border = BorderFactory.createEmptyBorder(3, 8, 3, 8)
             isOpaque = true

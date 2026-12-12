@@ -22,6 +22,7 @@ import javax.swing.text.AttributeSet
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.app.ui.Palette
@@ -36,7 +37,10 @@ import ktsidle.app.ui.Palette
  * (ticket 04). The link is an attribute on the text, not a hyperlink component: making the
  * whole line clickable would turn the console into a field of invisible buttons.
  */
-class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLayout()), StructuredConsoleSink {
+class ConsoleView(
+    private val textSize: TextSize = TextSize(),
+    private val textFace: TextFace = TextFace()
+) : JPanel(BorderLayout()), StructuredConsoleSink {
 
     /**
      * Called when the user clicks an echoed `>>>` line; the text is loaded back into the
@@ -55,7 +59,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
 
     private val textPane = JTextPane().apply {
         isEditable = false
-        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
+        font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         background = Palette.SURFACE
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
     }
@@ -125,6 +129,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
         // The console zooms with everything else, and its own wheel zooms too: an editor that
         // grows while the output it produced stays at 13 pt is the split this fixes (ADR-0043).
         textSize.onChange { applyTextSize() }
+        textFace.onChange { applyTextSize() }
         textPane.addMouseWheelListener { event ->
             if (!event.isControlDown) return@addMouseWheelListener
             event.consume()
@@ -356,6 +361,9 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     /** Point size the console is drawn at; the test seam for "did the console follow". */
     internal fun fontSize(): Int = textPane.font.size
 
+    /** The family actually on the output, so a test can see what the window is drawn in. */
+    internal fun fontFamily(): String = textPane.font.family
+
     /**
      * Test seam: the size the first run is *drawn* at. Text already on screen follows the
      * component font because the run carries no size of its own, and that is worth pinning:
@@ -389,7 +397,7 @@ class ConsoleView(private val textSize: TextSize = TextSize()) : JPanel(BorderLa
     }
 
     private fun applyTextSize() {
-        textPane.font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
+        textPane.font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         textPane.revalidate()
         textPane.repaint()
     }

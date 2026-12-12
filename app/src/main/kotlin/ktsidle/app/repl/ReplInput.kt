@@ -1,5 +1,6 @@
 package ktsidle.app.repl
 
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import java.awt.BorderLayout
 import java.awt.Color
@@ -35,7 +36,10 @@ import ktsidle.app.ui.bindKey
  * (incomplete). Clearing eagerly would blank the line for the whole first compile — 3.8 s on
  * a cold execution process — and then put the text back, which looks like a glitch.
  */
-class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayout()) {
+class ReplInput(
+    private val textSize: TextSize = TextSize(),
+    private val textFace: TextFace = TextFace()
+) : JPanel(BorderLayout()) {
 
     /** Called with the submission; return true when it was accepted, false to keep the text. */
     var onSubmit: (String) -> Boolean = { false }
@@ -61,14 +65,14 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     internal fun textComponent(): JTextArea = field
 
     private val prompt = JLabel(IDLE_PROMPT).apply {
-        font = Font(Font.MONOSPACED, Font.BOLD, textSize.secondary)
+        font = Font(textFace.family, Font.BOLD, textSize.secondary)
         foreground = Palette.LINK
         border = BorderFactory.createEmptyBorder(6, 10, 0, 6)
         verticalAlignment = JLabel.TOP
     }
 
     private val field = JTextArea().apply {
-        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
+        font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         lineWrap = true
         wrapStyleWord = false
         rows = 1
@@ -133,6 +137,7 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
         // (ADR-0043); leaving it at 13 pt would make the prompt look pasted on. Its own wheel
         // zooms too, so the gesture behaves the same wherever the pointer happens to be.
         textSize.onChange { applyTextSize() }
+        textFace.onChange { applyTextSize() }
         field.addMouseWheelListener { event ->
             if (!event.isControlDown) return@addMouseWheelListener
             event.consume()
@@ -143,10 +148,13 @@ class ReplInput(private val textSize: TextSize = TextSize()) : JPanel(BorderLayo
     /** Point size the input is drawn at; the test seam for "did the shell follow". */
     internal fun fontSize(): Int = field.font.size
 
+    /** The family actually on the input line, so a test can see what the shell is drawn in. */
+    internal fun fontFamily(): String = field.font.family
+
     private fun applyTextSize() {
         val size = textSize.secondary
-        prompt.font = Font(Font.MONOSPACED, Font.BOLD, size)
-        field.font = Font(Font.MONOSPACED, Font.PLAIN, size)
+        prompt.font = Font(textFace.family, Font.BOLD, size)
+        field.font = Font(textFace.family, Font.PLAIN, size)
         field.revalidate()
         syncRows()
     }

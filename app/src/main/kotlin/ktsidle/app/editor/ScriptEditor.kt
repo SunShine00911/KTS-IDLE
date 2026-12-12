@@ -34,6 +34,7 @@ import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
 import javax.swing.undo.UndoableEdit
 import ktsidle.app.ui.Palette
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.ScriptDiagnostic
 
@@ -44,9 +45,13 @@ import ktsidle.core.ScriptDiagnostic
  *
  * The font size is not the editor's own: [textSize] is shared with the console, the REPL
  * input and every other tab, so a zoom is a window-wide setting rather than a property of
- * whichever editor happened to have the focus (ADR-0043).
+ * whichever editor happened to have the focus (ADR-0043). [textFace] is shared the same way
+ * and for the same reason: a family chosen once is the window's (v8-03).
  */
-class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderLayout()) {
+class ScriptEditor(
+    private val textSize: TextSize = TextSize(),
+    private val textFace: TextFace = TextFace()
+) : JPanel(BorderLayout()) {
 
     private val textPane = object : JTextPane() {
         // Never wrap (a script line is a line), but fill the viewport so the whole
@@ -60,7 +65,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
             return preferred
         }
     }.apply {
-        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.size)
+        font = Font(textFace.family, Font.PLAIN, textSize.size)
         background = Palette.SURFACE_EDITOR
         caretColor = Palette.INK
         border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
@@ -79,7 +84,7 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         isOpaque = true
         background = Palette.SURFACE_CONTEXT
         foreground = Palette.MUTED
-        font = Font(Font.MONOSPACED, Font.PLAIN, textSize.secondary)
+        font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
         isVisible = false
     }
@@ -146,6 +151,9 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
 
     /** Current point size; Ctrl+wheel changes it, the gutter follows (ADR-0043). */
     val fontSize: Int get() = textSize.size
+
+    /** The family actually on the text pane, so a test can see what the window is drawn in. */
+    internal fun fontFamily(): String = textPane.font.family
 
     /** The platform's menu modifier: Ctrl on Windows/Linux, Command on macOS. */
     private val menuShortcut: Int
@@ -255,7 +263,8 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
         bindKeys()
         // A zoom anywhere — this editor's wheel, the console's wheel, the Format menu — lands
         // here too, otherwise the tabs would drift apart one Ctrl+wheel at a time.
-        textSize.onChange(::applyFontSize)
+        textSize.onChange { applyTextFont() }
+        textFace.onChange { applyTextFont() }
         // The revealed line is a hint, not a state: the moment the user goes back to editing
         // or moves the mouse over the text, it has served its purpose.
         textPane.addMouseMotionListener(object : MouseAdapter() {
@@ -726,22 +735,23 @@ class ScriptEditor(private val textSize: TextSize = TextSize()) : JPanel(BorderL
      * Grows or shrinks the text by [delta] points, clamped to a readable range.
      *
      * The size itself lives in the shared [textSize], so this changes every text surface in
-     * the window, not just this editor; [applyFontSize] does the local part.
+     * the window, not just this editor; [applyTextFont] does the local part.
      *
      * Returns the size actually applied, so the caller can tell a clamped no-op from a step.
      */
     fun adjustFontSize(delta: Int): Int = textSize.adjust(delta)
 
     /**
-     * The gutter follows the text: its font is derived from the editor's, so leaving it
-     * behind would keep the numbers at the old size while the lines they label grew — and
-     * since the y of each number comes from the text view, the labels would stay aligned but
-     * look wrong.
+     * Applies the shared family and size to this editor and the two things that must not
+     * drift from it: the gutter (whose numbers would otherwise keep the old face and size
+     * while the lines they label change — they would stay aligned but look wrong) and the
+     * block-context strip.
      */
-    private fun applyFontSize(size: Int) {
-        textPane.font = Font(Font.MONOSPACED, Font.PLAIN, size)
+    private fun applyTextFont() {
+        val size = textSize.size
+        textPane.font = Font(textFace.family, Font.PLAIN, size)
         gutter.followFont(textPane.font)
-        contextStrip.font = Font(Font.MONOSPACED, Font.PLAIN, (size - 1).coerceAtLeast(1))
+        contextStrip.font = Font(textFace.family, Font.PLAIN, (size - 1).coerceAtLeast(1))
         refreshCodeContext()
         textPane.revalidate()
         textPane.repaint()

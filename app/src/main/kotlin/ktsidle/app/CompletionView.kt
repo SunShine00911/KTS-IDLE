@@ -80,6 +80,8 @@ internal class SwingCompletionView : CompletionView {
     private fun createWindow(): JWindow {
         val rows = JList(model).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
+            // Fixed on purpose: the row geometry of the popup is computed from this font, so it
+            // does not follow the body face — a wider face would clip the list (v8-03).
             font = java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 13)
             visibleRowCount = MAX_VISIBLE_ROWS
             addListSelectionListener { if (!it.valueIsAdjusting) onSelect(selectedIndex) }

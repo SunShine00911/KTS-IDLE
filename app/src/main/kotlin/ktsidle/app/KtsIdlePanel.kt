@@ -5,6 +5,7 @@ import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.editor.Search
 import ktsidle.app.editor.Words
 import ktsidle.app.repl.ReplInput
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
 import ktsidle.core.Log
@@ -81,6 +82,11 @@ class KtsIdlePanel(
      */
     private val textSize: TextSize = TextSize(),
     /**
+     * The body font family, shared with the same surfaces as [textSize] (v8-03). Also an
+     * in-memory default here; `IdleFrame` passes the stored one.
+     */
+    private val textFace: TextFace = TextFace(),
+    /**
      * Window-level editor appearance (ticket 04): remembered across restarts, applied to every
      * tab including the ones opened later. In-memory by default so tests never touch the user's
      * registry; `IdleFrame` passes the stored one.
@@ -95,7 +101,7 @@ class KtsIdlePanel(
     private val dialogDirectories: DialogDirectories = DialogDirectories()
 ) : JPanel(BorderLayout()) {
 
-    private val console = ConsoleView(textSize)
+    private val console = ConsoleView(textSize, textFace)
     private val controller = SessionController(
         session,
         console,
@@ -104,7 +110,7 @@ class KtsIdlePanel(
         onStateChanged = { state -> runOnEdt { showState(state) } },
         onWaitingForInput = { waiting -> runOnEdt { waitingForInput(waiting) } }
     )
-    private val replInput = ReplInput(textSize).apply {
+    private val replInput = ReplInput(textSize, textFace).apply {
         onSubmit = { submitRepl(it) }
         onEndInput = { endScriptInput() }
     }
@@ -305,7 +311,7 @@ class KtsIdlePanel(
 
     private fun addTab(): EditorTab {
         val tab = EditorTab(
-            ScriptEditor(textSize).apply {
+            ScriptEditor(textSize, textFace).apply {
                 setLineNumbersVisible(editorPreferences.lineNumbers)
                 setCodeContextVisible(editorPreferences.codeContext)
                 setIndentWidth(editorPreferences.indentWidth)
@@ -1546,7 +1552,8 @@ class KtsIdlePanel(
                 query,
                 caseSensitive = options.caseSensitive,
                 wholeWord = options.wholeWord,
-                regex = options.regex
+                regex = options.regex,
+                recurse = searchPreferences.recurse
             )
         )
     }
@@ -1620,6 +1627,11 @@ class KtsIdlePanel(
 
     /** Test seam: what the console is actually drawn at. */
     internal fun consoleFontSize(): Int = console.fontSize()
+
+    /** Test seam: the family the console and the shell input are actually drawn in. */
+    internal fun consoleFontFamily(): String = console.fontFamily()
+
+    internal fun replFontFamily(): String = replInput.fontFamily()
 
     // ---- view options (ticket 04) -------------------------------------------
 
@@ -1722,9 +1734,10 @@ class KtsIdlePanel(
 
     // ---- settings dialog (ticket 06) ----------------------------------------
 
-    /** What the dialog opens with: the four values as they are right now. */
+    /** What the dialog opens with: the five values as they are right now. */
     internal fun editorSettings(): EditorSettings = EditorSettings(
         fontSize = textSize.size,
+        fontFamily = textFace.family,
         indentWidth = editorPreferences.indentWidth,
         lineNumbers = editorPreferences.lineNumbers,
         trimOnSave = editorPreferences.trimOnSave
@@ -1751,11 +1764,12 @@ class KtsIdlePanel(
     }
 
     /**
-     * Writes all four through the doors that already exist, so the menu checkboxes and the
+     * Writes all five through the doors that already exist, so the menu checkboxes and the
      * keyboard shortcuts show the change at once. One store, no second truth (ticket 06).
      */
     fun applySettings(settings: EditorSettings) {
         textSize.set(settings.fontSize)
+        textFace.set(settings.fontFamily)
         setIndentWidth(settings.indentWidth)
         setLineNumbers(settings.lineNumbers)
         trimOnSave = settings.trimOnSave

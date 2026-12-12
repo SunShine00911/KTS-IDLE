@@ -32,9 +32,11 @@ class SearchInFilesTest {
         caseSensitive: Boolean = true,
         wholeWord: Boolean = false,
         regex: Boolean = false,
+        recurse: Boolean = true,
         limit: Int = SearchInFiles.DEFAULT_LIMIT,
         cancel: () -> Boolean = { false }
-    ): SearchOutcome = SearchInFiles(limit).run(dir, glob, query, caseSensitive, wholeWord, regex, cancel)
+    ): SearchOutcome =
+        SearchInFiles(limit).run(dir, glob, query, caseSensitive, wholeWord, regex, recurse, cancel)
 
     @Test
     fun `reports one hit per matching line with its line and column`() {
@@ -88,6 +90,41 @@ class SearchInFilesTest {
         write("lib/deep/a.kts", "needle")
 
         assertEquals(listOf("a.kts"), search("needle").hits.map { it.file.name })
+    }
+
+    /**
+     * Ticket v8-02: the walk obeys the box. Unchecked means the chosen directory only — a file
+     * two levels down must not even be opened, which is why the scan count is asserted and not
+     * just the absence of hits.
+     */
+    @Test
+    fun `without the recurse box only the chosen directory is read`() {
+        write("top.kts", "needle")
+        write("lib/deep/a.kts", "needle")
+
+        val outcome = search("needle", recurse = false)
+
+        assertEquals(listOf("top.kts"), outcome.hits.map { it.file.name })
+        assertEquals(1, outcome.scannedFiles, "a file below the chosen directory must not be read")
+    }
+
+    @Test
+    fun `with the recurse box both levels are read and the order is still by path`() {
+        write("top.kts", "needle")
+        write("lib/deep/a.kts", "needle")
+
+        val outcome = search("needle", recurse = true)
+
+        assertEquals(listOf("a.kts", "top.kts"), outcome.hits.map { it.file.name })
+        assertEquals(2, outcome.scannedFiles)
+    }
+
+    @Test
+    fun `a hidden subdirectory stays out with the box either way`() {
+        write(".git/hooks/a.kts", "needle")
+
+        assertTrue(search("needle", recurse = false).hits.isEmpty())
+        assertTrue(search("needle", recurse = true).hits.isEmpty())
     }
 
     @Test
@@ -190,6 +227,21 @@ class SearchInFilesTest {
         preferences.glob = "   "
 
         assertEquals("*.kts", preferences.glob)
+    }
+
+    /**
+     * Ticket v8-02: the box starts off (IDLE's `recvar` is never assigned) and an explicit
+     * tick is what the next window has to come back with.
+     */
+    @Test
+    fun `the recurse box starts off and a tick is remembered`() {
+        val store = MemorySettings()
+
+        assertFalse(SearchPreferences(store).recurse, "an untouched window must search the one directory")
+
+        SearchPreferences(store).recurse = true
+
+        assertTrue(SearchPreferences(store).recurse, "the box has to come back the way it was left")
     }
 
     @Test

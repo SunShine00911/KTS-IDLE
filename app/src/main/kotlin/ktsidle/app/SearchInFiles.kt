@@ -44,6 +44,10 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
      * Runs the search on the calling thread; [onBatch] receives hits file by file so a caller
      * on a worker thread can fill its list without waiting for the whole walk.
      *
+     * [recurse] decides which files are candidates at all: `false` reads the chosen directory
+     * only, `true` the whole tree under it (IDLE's `Recurse down subdirectories`). It defaults
+     * to the tree because that is what this class is for; the dialog passes the user's box.
+     *
      * [cancel] is polled before each file. It cannot interrupt a read in progress, which is
      * why the granularity is a file rather than a line: a single file read is milliseconds.
      */
@@ -54,6 +58,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         caseSensitive: Boolean,
         wholeWord: Boolean,
         regex: Boolean = false,
+        recurse: Boolean = true,
         cancel: () -> Boolean = { false },
         onBatch: (List<FileHit>) -> Unit = {}
     ): SearchOutcome {
@@ -64,7 +69,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
             return SearchOutcome(error = Search.errorText(broken))
         }
 
-        return collect(candidates(root, matcherFor(glob)), pattern, cancel, onBatch)
+        return collect(candidates(root, matcherFor(glob), recurse), pattern, cancel, onBatch)
     }
 
     /**
@@ -163,12 +168,22 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
      * is exempt: pointing the dialog at a hidden directory is an explicit request.
      * Symlinked directories are skipped because a link back up the tree turns the walk into a
      * loop.
+     *
+     * Without [recurse] only the root's own files are candidates — the same set IDLE's
+     * `findfiles(..., False)` builds with `os.listdir`. Dot-files are read in both modes: the
+     * dot rule above is about directories, and a `.kts` next to the code is still code.
      */
-    private fun candidates(root: File, matcher: PathMatcher?): Sequence<File> =
-        root.walkTopDown().onEnter { dir ->
-            dir.isDirectory &&
-                (dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath())))
-        }.filter { it.isFile && (matcher == null || matcher.matches(it.toPath().fileName)) }
+    private fun candidates(root: File, matcher: PathMatcher?, recurse: Boolean): Sequence<File> {
+        val files = if (recurse) {
+            root.walkTopDown().onEnter { dir ->
+                dir.isDirectory &&
+                    (dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath())))
+            }
+        } else {
+            root.listFiles()?.asSequence() ?: emptySequence()
+        }
+        return files.filter { it.isFile && (matcher == null || matcher.matches(it.toPath().fileName)) }
+    }
 
     private fun matcherFor(glob: String): PathMatcher? {
         val trimmed = glob.trim()
@@ -208,11 +223,17 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
 }
 
 /**
- * The two things the dialog remembers: where the user last searched, and with what pattern.
+ * The three things the dialog remembers: where the user last searched, with what pattern, and
+ * whether the subdirectory box was ticked.
  *
  * Its own object rather than a field on the panel because it is the same kind of thing as
  * [RunArguments]: a per-user preference with a default that must survive a restart without
  * forcing tests to write the real registry.
+ *
+ * The box is remembered even though IDLE forgets it, and it starts off — an untouched window
+ * searches one directory, and only an explicit tick changes that for the next one. The other
+ * boxes in that dialog (case, whole word, regex) belong to the find bar and are not stored;
+ * this one has no find-bar twin, so the dialog keeps it itself.
  */
 class SearchPreferences(private val settings: Settings = PrefsSettings) {
 
@@ -226,9 +247,17 @@ class SearchPreferences(private val settings: Settings = PrefsSettings) {
         get() = settings.get(KEY_GLOB) ?: DEFAULT_GLOB
         set(value) = settings.put(KEY_GLOB, value.trim().ifEmpty { DEFAULT_GLOB })
 
+    /** Whether the next search walks the subdirectories; off unless the user ticked it. */
+    var recurse: Boolean
+        get() = settings.get(KEY_RECURSE) == TRUE
+        set(value) = settings.put(KEY_RECURSE, if (value) TRUE else FALSE)
+
     companion object {
         const val DEFAULT_GLOB = "*.kts"
         private const val KEY_DIRECTORY = "find/in-files/directory"
         private const val KEY_GLOB = "find/in-files/glob"
+        private const val KEY_RECURSE = "find/in-files/recurse"
+        private const val TRUE = "true"
+        private const val FALSE = "false"
     }
 }

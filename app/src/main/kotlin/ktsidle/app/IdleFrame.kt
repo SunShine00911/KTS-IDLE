@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
 import java.awt.Dimension
@@ -14,13 +15,14 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
 
     /**
      * The one place the remembered settings are connected to disk (ADR-0043, ADR-0045). Every
-     * window-level preference — font size, line numbers, indent width, trim on save — reads and
-     * writes this one store. Everywhere else — tests, `--acceptance` — the panel gets an
-     * in-memory one, so nothing writes the real registry behind the user's back.
+     * window-level preference — font family and size, line numbers, indent width, trim on save
+     * — reads and writes this one store. Everywhere else — tests, `--acceptance` — the panel
+     * gets an in-memory one, so nothing writes the real registry behind the user's back.
      */
     val panel = KtsIdlePanel(
         session,
         textSize = TextSize(settings),
+        textFace = TextFace(settings),
         editorPreferences = EditorPreferences(settings),
         dialogDirectories = DialogDirectories(settings)
     )

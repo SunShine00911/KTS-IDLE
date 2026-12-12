@@ -1,6 +1,6 @@
 # KTS IDLE v8 — 规格：台账三处「补」
 
-**Status:** 01 已交付（2026-12-12）；02、03 未开工（`ready-for-agent`）。版本落点：下一次 alpha（`0.2.0-alpha.5`）之后，发版时回填。
+**Status:** 三单已交付（2026-12-12，`build` 绿；`:app:fastTest` 735 例、`:core:fastTest` 132 例、detekt 零报告）。版本落点：下一次 alpha（`0.2.0-alpha.5`），发版时回填。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0044](../../docs/adr/0044-idle-source-is-the-scope-oracle.md)
 
@@ -15,8 +15,8 @@
 | # | 工单 | 现象 | 状态 |
 | --- | --- | --- | --- |
 | 01 | [格式 → 去除行尾空白（含文件尾多余空行）](./issues/01-strip-trailing-whitespace-command.md) | 菜单里没有这个命令；保存策略只去行尾空格，不收尾空行 | `done`（2026-12-12） |
-| 02 | [文件内搜索的递归开关（默认关）](./issues/02-recurse-toggle.md) | 恒递归，没有 IDLE 的 `Recurse down subdirectories` | `ready-for-agent` |
-| 03 | [字体面：只列等宽字体](./issues/03-font-family.md) | `Font.MONOSPACED` 硬编码十处，换不了字体 | `ready-for-agent` |
+| 02 | [文件内搜索的递归开关（默认关）](./issues/02-recurse-toggle.md) | 恒递归，没有 IDLE 的 `Recurse down subdirectories` | `done`（2026-12-12） |
+| 03 | [字体面：只列等宽字体](./issues/03-font-family.md) | `Font.MONOSPACED` 硬编码十处，换不了字体 | `done`（2026-12-12） |
 
 ## 依赖与顺序
 
@@ -31,6 +31,7 @@
 
 ## 完成标准
 
-- 每张单带用例；不起进程的不打 `@Tag("process")`。
-- 台账三行从 `补` 改判 `对齐`（附测试名与日期）；对应模块表行同步。
-- `./gradlew detekt :core:fastTest :app:fastTest` 绿；交付前跑一次 `./gradlew build`。
+- [x] 每张单带用例；不起进程的不打 `@Tag("process")`。
+- [x] 台账三行从 `补` 改判 `对齐`（附测试名与日期）；对应模块表行同步。
+- [x] `./gradlew detekt :core:fastTest :app:fastTest` 绿；交付前跑一次 `./gradlew build`。
+- [ ] **发版那一轮**：`docs/releases/0.2.0-alpha.5.md` 的「已知变化」里点名 02 的默认值——文件内搜索不再默认递归，同一次搜索的结果会比 alpha.4 少。

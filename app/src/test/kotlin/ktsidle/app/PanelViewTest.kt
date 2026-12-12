@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -114,6 +115,37 @@ class PanelViewTest : PanelFixture() {
 
         assertEquals(18, panel.editorView().fontSize)
         assertEquals(17, panel.consoleFontSize())
+    }
+
+    // ---- the body font face (v8-03) ---------------------------------------
+
+    /**
+     * Ticket v8-03: the face is a window value, so one answer from the dialog has to reach the
+     * same three surfaces the size reaches — and it must not drag the size with it.
+     */
+    @Test
+    fun `changing the face reaches the editor, the console and the shell`() {
+        val face = TextFace(available = { setOf(java.awt.Font.MONOSPACED, "Serif") })
+        val panel = KtsIdlePanel(session(), direct, textFace = face)
+
+        onEdt { panel.applySettings(EditorSettings(fontFamily = "Serif")) }
+
+        assertEquals("Serif", panel.editorView().fontFamily())
+        assertEquals("Serif", panel.consoleFontFamily())
+        assertEquals("Serif", panel.replFontFamily())
+        assertEquals(14, panel.editorView().fontSize, "a new face must not resize the text")
+    }
+
+    @Test
+    fun `a stored face is applied to the tab and the console it opens with`() {
+        val stored = TextFace(
+            MemorySettings(mapOf(TextFace.KEY to "Serif")),
+            available = { setOf(java.awt.Font.MONOSPACED, "Serif") }
+        )
+        val panel = KtsIdlePanel(session(), direct, textFace = stored)
+
+        assertEquals("Serif", panel.editorView().fontFamily())
+        assertEquals("Serif", panel.consoleFontFamily())
     }
 
     // ---- the completion list and the call tip -----------------------------

@@ -336,6 +336,23 @@ class PanelFindTest : PanelFixture() {
         assertEquals(dir.absolutePath, request.directory.absolutePath)
         assertEquals("*.kts", request.glob)
         assertEquals("val", request.query, "the word under the caret should seed the query")
+        assertFalse(request.recurse, "the subdirectory box starts off, as in IDLE")
+    }
+
+    /** Ticket v8-02: the box the user ticked last time is what the next dialog opens with. */
+    @Test
+    fun `a ticked recurse box comes back ticked`() {
+        val store = MemorySettings()
+        SearchPreferences(store).recurse = true
+        val panel = KtsIdlePanel(
+            session(), direct, searchPreferences = SearchPreferences(store)
+        )
+        var seen: FindInFilesWindow.FindInFilesRequest? = null
+        panel.displayFindInFiles = { seen = it }
+
+        onEdt { panel.openFindInFiles() }
+
+        assertTrue(seen!!.recurse, "the dialog forgot a choice the user had already made")
     }
 
     @Test

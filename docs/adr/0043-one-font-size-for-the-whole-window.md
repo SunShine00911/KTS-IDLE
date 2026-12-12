@@ -44,3 +44,12 @@ status: accepted
 - **字号只写在组件上，不写进字符 run。** 编辑器与控制台的 run 只带颜色，字号由 `StyledDocument` 经 `StyleContext` 解析到组件字体，所以改组件字号会让**已经在屏幕上的文本**一起重排。若哪天把 size 写进 run 属性（例如做真正的富文本），旧输出会留在旧字号——`firstRunSize()` 两个接缝就是钉住这条性质的测试。
 - 规格里「主题、字体、键位配置对话框：只做 Ctrl+滚轮即时缩放，配置文件化留后」这句要改：字号已经配置化（持久化 + 菜单 + 快捷键），但**仍然没有配置对话框**，主题与键位依旧界外。
 - 已知不覆盖：字号不进 `~/.kts-idle` 的文本配置，读写的仍是 `java.util.prefs`（Windows 注册表 `HKCU\Software\JavaSoft\Prefs`）。ADR-0034 的 home 与它无关，这两处存储本来就不统一。
+
+## 追加（2026-12-12，v8-03）：正文样式多了「字体面」
+
+同一套理由在字体族上再走一遍：正文字族描述的是「这个人这台机器」，与标签无关，所以它是**一个被共享的值**，不是每个面板各存一份副本。
+
+- 新增 `TextFace`（`ktsidle.app.ui`），与 `TextSize` 同寿命、同注入方式（`Settings` 可选，默认内存实例），键 `text.family`，默认 `Font.MONOSPACED`。
+- `ScriptEditor` / `ConsoleView` / `ReplInput` 各多收一个 `TextFace`，与 `TextSize` 一样由 `IdleFrame` 传同一个实例；`IdleFrame` 是唯一落盘处。
+- 只列等宽族（`MonoFonts`），因为 tab stop、代码上下文条的前缀折算、行号槽都假定等宽。读回时若该族已卸载，退回 `Monospaced`：`Font("Gone", ...)` 不抛异常，而是悄悄换成比例字体，那正是这条假设最不能接受的失败。
+- 没有为这件事另立 ADR：范围限定在「换字族」，列宽语义没动；真要支持比例字体，那是新 ADR。

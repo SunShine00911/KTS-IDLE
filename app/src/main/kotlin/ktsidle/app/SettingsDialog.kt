@@ -1,6 +1,8 @@
 package ktsidle.app
 
 import ktsidle.app.editor.IndentStyle
+import ktsidle.app.ui.MonoFonts
+import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import java.awt.Component
 import java.awt.Font
@@ -18,33 +20,46 @@ import javax.swing.SpinnerNumberModel
 import ktsidle.app.ui.Palette
 
 /**
- * The four values 「视图 → 设置…」 edits, as one object.
+ * The five values 「视图 → 设置…」 edits, as one object.
  *
- * A value object rather than four parameters: the panel has to read them as a snapshot when
+ * A value object rather than five parameters: the panel has to read them as a snapshot when
  * the dialog opens and write them back as a set when it closes, and "the user's answer" is a
  * thing that either exists or does not (a cancel is the absence of one).
  */
 data class EditorSettings(
     val fontSize: Int = TextSize.DEFAULT,
+    val fontFamily: String = TextFace.DEFAULT,
     val indentWidth: Int = IndentStyle.DEFAULT,
     val lineNumbers: Boolean = true,
     val trimOnSave: Boolean = true
 )
 
 /**
- * The four controls (ticket A6), built without a window.
+ * The five controls (ticket A6, plus the face from v8-03), built without a window.
  *
- * Split from the dialog so the part that can be wrong — "does the combo mean 2, 4 or 8" — is
- * testable without a display: a [JPanel] constructs headless, a [javax.swing.JDialog] does
- * not.
+ * Split from the dialog so the part that can be wrong — "does the combo mean 2, 4 or 8",
+ * "does choosing a face stick" — is testable without a display: a [JPanel] constructs
+ * headless, a [javax.swing.JDialog] does not.
  *
- * Only the four values IDLE's `Configure → Fonts/Tabs` page holds and this editor actually
- * has. Themes, key sets, extensions and help sources live in the parity ledger's deferred
- * list; opening a settings dialog is not a reason to build them.
+ * Only what IDLE's `Configure → Fonts/Tabs` page holds and this editor actually has: the
+ * family (monospaced only, see [MonoFonts]) and the size, the indent width, and the two
+ * switches we keep in this dialog rather than in a menu. Themes, key sets, extensions and
+ * help sources live in the parity ledger's deferred list; opening a settings dialog is not a
+ * reason to build them.
+ *
+ * [families] is a parameter so a test names the fonts it pretends are installed; the real
+ * dialog passes what the machine has.
  */
-internal class SettingsForm(current: EditorSettings) : JPanel(GridBagLayout()) {
+internal class SettingsForm(
+    current: EditorSettings,
+    families: List<String> = MonoFonts.families
+) : JPanel(GridBagLayout()) {
 
     private val widths = IndentStyle.ALLOWED
+
+    internal val fontFamilyCombo = JComboBox<String>(families.toTypedArray()).apply {
+        selectedItem = current.fontFamily
+    }
 
     internal val fontSizeSpinner = JSpinner(
         SpinnerNumberModel(
@@ -67,20 +82,23 @@ internal class SettingsForm(current: EditorSettings) : JPanel(GridBagLayout()) {
 
     init {
         border = BorderFactory.createEmptyBorder(16, 18, 12, 18)
-        add(JLabel("字号"), labelCell(0, 0))
-        add(fontSizeSpinner, controlCell(1, 0))
-        add(JLabel("缩进宽度"), labelCell(0, 1))
-        add(indentWidthCombo, controlCell(1, 1))
+        add(JLabel("字体"), labelCell(0, 0))
+        add(fontFamilyCombo, controlCell(1, 0))
+        add(JLabel("字号"), labelCell(0, 1))
+        add(fontSizeSpinner, controlCell(1, 1))
+        add(JLabel("缩进宽度"), labelCell(0, 2))
+        add(indentWidthCombo, controlCell(1, 2))
         // The one thing a user can get wrong here: expecting the file to be re-indented.
         // Saying it next to the control costs a line and saves a bug report.
-        add(hint("只影响之后按下的回车与 Tab，不会重排已有代码"), controlCell(1, 2))
-        add(lineNumbersBox, controlCell(1, 3))
-        add(trimOnSaveBox, controlCell(1, 4))
+        add(hint("只影响之后按下的回车与 Tab，不会重排已有代码"), controlCell(1, 3))
+        add(lineNumbersBox, controlCell(1, 4))
+        add(trimOnSaveBox, controlCell(1, 5))
     }
 
     /** What the controls say now, with the widths mapped back from their labels. */
     fun current(): EditorSettings = EditorSettings(
         fontSize = fontSizeSpinner.value as Int,
+        fontFamily = fontFamilyCombo.selectedItem as String,
         indentWidth = widths[indentWidthCombo.selectedIndex.coerceIn(widths.indices)],
         lineNumbers = lineNumbersBox.isSelected,
         trimOnSave = trimOnSaveBox.isSelected

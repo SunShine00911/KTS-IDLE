@@ -51,6 +51,11 @@ internal class FindInFilesWindow(
     private val caseBox = JCheckBox("区分大小写", seed.caseSensitive)
     private val wordBox = JCheckBox("整词", seed.wholeWord)
     private val regexBox = JCheckBox("正则", seed.regex)
+
+    /** IDLE's `Recurse down subdirectories`: off unless the user ticked it last time (v8-02). */
+    private val recurseBox = JCheckBox("递归子目录", seed.recurse).apply {
+        toolTipText = "不勾只搜这一层；勾上再往下走，隐藏目录仍然跳过"
+    }
     private val searchButton = JButton("搜索")
     private val statusLabel = JLabel(" ")
     private val model = DefaultListModel<String>()
@@ -87,7 +92,7 @@ internal class FindInFilesWindow(
             border = BorderFactory.createEmptyBorder(10, 10, 4, 10)
             add(row(JLabel("目录："), directoryField, browseButton()))
             add(row(JLabel("文件名："), globField, JLabel("查询："), queryField))
-            add(row(searchButton, caseBox, wordBox, regexBox))
+            add(row(searchButton, caseBox, wordBox, regexBox, recurseBox))
         }
 
         val content = JPanel(BorderLayout()).apply {
@@ -113,7 +118,9 @@ internal class FindInFilesWindow(
         val query: String,
         val caseSensitive: Boolean = false,
         val wholeWord: Boolean = false,
-        val regex: Boolean = false
+        val regex: Boolean = false,
+        /** The subdirectory box; off by default, as in IDLE (v8-02). */
+        val recurse: Boolean = false
     )
 
     internal fun directory(): String = directoryField.text
@@ -160,9 +167,11 @@ internal class FindInFilesWindow(
             return
         }
         // Remembered at the moment of searching, not at success: a directory the user chose is
-        // what they want next time even if this query found nothing.
+        // what they want next time even if this query found nothing. The box travels with them
+        // for the same reason.
         preferences.directory = root
         preferences.glob = globField.text
+        preferences.recurse = recurseBox.isSelected
 
         hits.clear()
         model.clear()
@@ -175,9 +184,10 @@ internal class FindInFilesWindow(
         val caseSensitive = caseBox.isSelected
         val wholeWord = wordBox.isSelected
         val regex = regexBox.isSelected
+        val recurse = recurseBox.isSelected
         worker.execute {
             val outcome = SearchInFiles().run(
-                root, glob, query, caseSensitive, wholeWord, regex,
+                root, glob, query, caseSensitive, wholeWord, regex, recurse,
                 cancel = { cancelled.get() },
                 onBatch = { batch -> SwingUtilities.invokeLater { if (searching) append(batch, root) } }
             )

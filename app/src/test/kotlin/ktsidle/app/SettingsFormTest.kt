@@ -13,11 +13,52 @@ import org.junit.jupiter.api.Test
  */
 class SettingsFormTest {
 
+    /** The installed families, injected: the real list differs per machine (v8-03). */
+    private val faces = listOf("Monospaced", "Courier New", "DejaVu Sans Mono")
+
     @Test
     fun `the form opens on the values it was given`() {
-        val form = SettingsForm(EditorSettings(fontSize = 18, indentWidth = 8, lineNumbers = false, trimOnSave = false))
+        val form = SettingsForm(
+            EditorSettings(
+                fontSize = 18,
+                fontFamily = "Courier New",
+                indentWidth = 8,
+                lineNumbers = false,
+                trimOnSave = false
+            ),
+            faces
+        )
 
-        assertEquals(EditorSettings(18, 8, false, false), form.current())
+        assertEquals(
+            EditorSettings(18, "Courier New", 8, false, false),
+            form.current()
+        )
+    }
+
+    /** Ticket v8-03: the combo is the whole list of usable faces, not a curated subset. */
+    @Test
+    fun `the face combo offers exactly the families it was given`() {
+        val form = SettingsForm(EditorSettings(), faces)
+
+        val labels = (0 until form.fontFamilyCombo.itemCount).map { form.fontFamilyCombo.getItemAt(it) }
+
+        assertEquals(faces, labels)
+    }
+
+    @Test
+    fun `a chosen face comes back out of the form`() {
+        val form = SettingsForm(EditorSettings(), faces)
+
+        form.fontFamilyCombo.selectedIndex = 2
+
+        assertEquals("DejaVu Sans Mono", form.current().fontFamily)
+    }
+
+    @Test
+    fun `the form shows the face the settings hold rather than the first row`() {
+        val form = SettingsForm(EditorSettings(fontFamily = "Courier New"), faces)
+
+        assertEquals("Courier New", form.current().fontFamily)
     }
 
     @Test
