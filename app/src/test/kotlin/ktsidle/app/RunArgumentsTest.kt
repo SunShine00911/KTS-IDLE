@@ -13,7 +13,7 @@ import java.io.File
  *
  * These cases are the storage half — which file reads which line, what eviction and
  * clearing do to the keys. The panel half (dialog initial value, Save As migration) is in
- * `KtsIdlePanelTest`.
+ * `PanelSessionTest`.
  */
 class RunArgumentsTest {
 

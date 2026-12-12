@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test
  *
  * Same shape as [CompletionControllerTest]: `JWindow` cannot be built headless, so the view
  * records and the cases assert when a signature is asked for, when a late answer is dropped,
- * and which of the five closing events actually close it. `KtsIdlePanelTest` covers the wiring
+ * and which of the five closing events actually close it. `PanelViewTest` covers the wiring
  * into the real editor; this covers the rules.
  */
 class CallTipControllerTest {

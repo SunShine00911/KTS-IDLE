@@ -59,3 +59,7 @@
 ## 验收
 
 `./gradlew :app:fastTest --rerun-tasks` 通过；用例数仍为 703（`:app` 全量），JUnit 报告里的用例全名只是换了类前缀。
+
+## Comments
+
+- 2026-12-12：台账证据按实际归属归位，见 `.scratch/parity-evidence/issues/01-panel-suite-mapping.md`。注意上面「要做的」里的预排表是搬家前的估计，与结果不符：ticket 06 设置落在 `PanelViewTest`、v5-10 最近菜单落在 `PanelFilesTest`、08 带参数运行落在 `PanelSessionTest`，且实际是 7 个类不是 6 个。以「结果」表与那份映射为准。
