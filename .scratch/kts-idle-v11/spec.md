@@ -1,6 +1,6 @@
 # KTS IDLE v11 — 规格：把账上最便宜的一项收掉
 
-**Status:** 已交付（2026-12-13）：`:app:fastTest` 778、`:core:fastTest` 144（1 跳过）、detekt 零报告。版本落点留到发版那一轮。
+**Status:** 已交付（2026-12-13）：`:app:fastTest` 778、`:core:fastTest` 144（1 跳过）、detekt 零报告。版本落点：`0.2.0-alpha.6`（发行说明 2026-12-15 已写）。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** 台账第 2 节 `center-insert` 行（IDLE `config-keys.def:15`、`editor.py:1047-1069`）
 

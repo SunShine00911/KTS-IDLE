@@ -1,6 +1,6 @@
 # KTS IDLE v12 — 规格：按文件自己的编码打开与写回
 
-**Status:** 已交付（2026-12-13）：`ScriptFilesTest` 编码 9 条、`PanelFilesTest` 6 条、`MenuBarTest` 1 条；`:app:fastTest` 790、`:core:fastTest` 144（1 跳过）、detekt 零报告。版本落点留到发版那一轮。
+**Status:** 已交付（2026-12-13）：`ScriptFilesTest` 编码 9 条、`PanelFilesTest` 6 条、`MenuBarTest` 1 条；`:app:fastTest` 790、`:core:fastTest` 144（1 跳过）、detekt 零报告。版本落点：`0.2.0-alpha.6`（发行说明 2026-12-15 已写）。
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** 台账第 2 节「打开时按文件真实编码解码」行；IDLE `iomenu.py:126-176`、`[EditorWindow] encoding`
 
