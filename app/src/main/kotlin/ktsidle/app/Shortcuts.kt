@@ -2,6 +2,7 @@ package ktsidle.app
 
 import java.awt.Component
 import java.awt.Dimension
+import java.awt.Toolkit
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import javax.swing.JMenuBar
@@ -50,8 +51,9 @@ internal fun menuShortcuts(menuBar: JMenuBar): List<ShortcutEntry> =
     }
 
 /**
- * Shortcuts that no longer live in a menu (ADR-0031): switching tabs is done by pointing at
- * the tab, and the dialog is where the accelerator for it is written down.
+ * Shortcuts that no menu holds (ADR-0031): switching tabs is done by pointing at the tab, and
+ * centring the caret's line is a key in every one of IDLE's key sets but never had a menu item
+ * there either. The dialog is where both are written down.
  */
 internal fun windowShortcuts(): List<ShortcutEntry> = buildList {
     add(ShortcutEntry(TABS, keyText(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)), "下一个标签"))
@@ -71,9 +73,27 @@ internal fun windowShortcuts(): List<ShortcutEntry> = buildList {
             )
         )
     }
+    add(
+        ShortcutEntry(
+            EDITOR,
+            keyText(KeyStroke.getKeyStroke(KeyEvent.VK_L, menuShortcutMask)),
+            "当前行居中"
+        )
+    )
 }
 
+/**
+ * The mask the editor binds with, read from the platform for the same reason [keyText] prints
+ * Ctrl rather than the raw modifier bit: on macOS the binding is Command+L, and a reference
+ * that said Ctrl+L there would be describing a key that does nothing.
+ */
+private val menuShortcutMask: Int
+    get() = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+
 private const val TABS = "标签"
+
+/** A group of its own: the key acts on the editor's text, not on the tab strip. */
+private const val EDITOR = "编辑"
 
 /** The reference itself: a read-only table, because fifteen rows do not need a search box. */
 internal fun shortcutTable(entries: List<ShortcutEntry>): JTable {

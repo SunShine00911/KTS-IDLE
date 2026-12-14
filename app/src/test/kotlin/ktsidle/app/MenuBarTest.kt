@@ -203,6 +203,27 @@ class MenuBarTest {
         )
     }
 
+    /**
+     * ADR-0055: a probe cannot be right by construction — 8% of the GBK space is valid UTF-8 —
+     * so both ways out live in File, next to the saves. No keys: IDLE's encoding is a setting,
+     * not a command.
+     */
+    @Test
+    fun `file offers reopening in another encoding and converting to utf-8`() {
+        val file = menus(panel().menuBar).first { it.text == "文件" }
+        val reopen = items(file).filterIsInstance<JMenu>().firstOrNull { it.text == "以编码重新打开" }
+
+        assertNotNull(reopen, "no encoding submenu: ${items(file).map { it.text }}")
+        assertEquals(
+            listOf("以 UTF-8 重新打开", "以 GB18030 重新打开", "以 UTF-16LE 重新打开", "以 UTF-16BE 重新打开"),
+            items(reopen!!).map { it.text }
+        )
+
+        val convert = items(file).firstOrNull { it.text == "转存为 UTF-8" }
+        assertNotNull(convert, "转存 is the only way to turn a GBK file into UTF-8: ${items(file).map { it.text }}")
+        assertNull(convert!!.accelerator, "IDLE binds no key to this either")
+    }
+
     /** Ticket 07: printing is a File operation, on the shortcut every editor puts there. */
     @Test
     fun `file offers print on ctrl p`() {
@@ -289,6 +310,16 @@ class MenuBarTest {
         assertTrue("Ctrl+Tab" in keys, keys.toString())
         assertTrue("Ctrl+Shift+Tab" in keys, keys.toString())
         assertTrue("Ctrl+1" in keys, keys.toString())
+    }
+
+    @Test
+    fun `the reference lists the centring key too, which never had a menu item`() {
+        val rows = panel().shortcutEntries()
+
+        assertTrue(
+            rows.any { it.keys == "Ctrl+L" && it.what == "当前行居中" && it.group == "编辑" },
+            rows.toString()
+        )
     }
 
     @Test

@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -112,26 +113,104 @@ class ScriptFilesTest {
         assertEquals("val a = 2", copy.readText())
     }
 
-    // ---- ticket 32: strict decoding -----------------------------------------
+    // ---- ticket 32 / v12-01: strict decoding, and the encoding a file really has ----------
 
     @Test
-    fun `a gbk file is refused instead of decoded with replacement characters`() {
+    fun `a gbk file is offered as gb18030 instead of decoded with replacement characters`() {
         val file = File(dir, "gbk.kts")
         file.writeBytes("// 中文注释".toByteArray(charset("GBK")))
 
-        val failure = assertThrows(ScriptFiles.NotUtf8Exception::class.java) { ScriptFiles.read(file) }
+        val failure = assertThrows(UndecodableException::class.java) { ScriptFiles.read(file) }
 
         assertEquals("gbk.kts", failure.file.name)
         assertTrue(failure.message!!.contains("UTF-8"), "the message has to name the encoding")
+        assertEquals(ScriptEncoding.GB18030, failure.fallback, "GB18030 is the one value that would work")
     }
 
     @Test
-    fun `a byte order mark is not part of the text`() {
-        val file = File(dir, "bom.kts")
-        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
-        file.writeBytes(bom + "val a = 1".toByteArray(Charsets.UTF_8))
+    fun `naming the fallback opens the gbk file as gb18030`() {
+        val file = File(dir, "gbk-open.kts")
+        file.writeBytes("// 中文注释".toByteArray(charset("GBK")))
 
-        assertEquals("val a = 1", ScriptFiles.read(file))
+        val loaded = ScriptFiles.load(file, ScriptEncoding.GB18030)
+
+        assertEquals("// 中文注释", loaded.text)
+        assertEquals(ScriptEncoding.GB18030, loaded.encoding)
+    }
+
+    @Test
+    fun `a gbk file saved as gb18030 keeps every byte`() {
+        val bytes = "// 中文注释\nval 名字 = 1\n".toByteArray(charset("GBK"))
+        val file = File(dir, "gbk-round.kts").apply { writeBytes(bytes) }
+
+        val loaded = ScriptFiles.load(file, ScriptEncoding.GB18030)
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
+    /**
+     * `A6 D9` is one of the 100 pairs where the two tables disagree: GBK says U+E78D (private
+     * use), GB18030 says U+FE10 (vertical form). Reading with GBK and writing with GB18030
+     * would silently rewrite this byte on the first save, which is why the tab reads with the
+     * same value it writes with (ADR-0055).
+     */
+    @Test
+    fun `a byte pair the two tables disagree on still round-trips`() {
+        val bytes = byteArrayOf(0xA6.toByte(), 0xD9.toByte())
+        val file = File(dir, "pua.kts").apply { writeBytes(bytes) }
+
+        val loaded = ScriptFiles.load(file, ScriptEncoding.GB18030)
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+
+        assertEquals("\uFE10", loaded.text)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
+    @Test
+    fun `a byte order mark is not part of the text but comes back on a save`() {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            "val a = 1".toByteArray(Charsets.UTF_8)
+        val file = File(dir, "bom.kts").apply { writeBytes(bytes) }
+
+        val loaded = ScriptFiles.load(file)
+
+        assertEquals("val a = 1", loaded.text)
+        assertEquals(ScriptEncoding.UTF8_BOM, loaded.encoding)
+
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
+    @Test
+    fun `a utf-16 file with a bom keeps the bom and every byte`() {
+        val bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "val a = 1 // 中文".toByteArray(Charsets.UTF_16LE)
+        val file = File(dir, "utf16le.kts").apply { writeBytes(bytes) }
+
+        val loaded = ScriptFiles.load(file)
+
+        assertEquals("val a = 1 // 中文", loaded.text)
+        assertEquals(ScriptEncoding.UTF16LE, loaded.encoding)
+
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
+    /**
+     * `C2 80` is a GBK character (U+8059) and, byte for byte, a valid two-byte UTF-8 sequence
+     * (U+0080). 8% of the GBK space is like this, so a "try UTF-8 first" probe cannot be right
+     * by construction — this is the case the menu's reopen exists for (ADR-0055).
+     */
+    @Test
+    fun `a gbk file that happens to be valid utf-8 opens as utf-8 and can be reopened`() {
+        val bytes = byteArrayOf(0xC2.toByte(), 0x80.toByte())
+        val file = File(dir, "coincidence.kts").apply { writeBytes(bytes) }
+
+        val probed = ScriptFiles.load(file)
+        assertEquals(ScriptEncoding.UTF8, probed.encoding)
+        assertEquals("\u0080", probed.text)
+
+        assertEquals("\u8059", ScriptFiles.load(file, ScriptEncoding.GB18030).text)
     }
 
     /**
@@ -145,10 +224,30 @@ class ScriptFilesTest {
         val file = File(dir, "utf16.kts")
         file.writeBytes("val a = 1".toByteArray(Charsets.UTF_16LE))
 
-        val failure = assertThrows(ScriptFiles.NotUtf8Exception::class.java) { ScriptFiles.read(file) }
+        val failure = assertThrows(UndecodableException::class.java) { ScriptFiles.read(file) }
 
         assertTrue(failure.message!!.contains("U+0000"), failure.message!!)
         assertTrue(failure.message!!.contains("UTF-16"), failure.message!!)
+        assertNull(failure.fallback, "no encoding makes those NULs go away")
+    }
+
+    /**
+     * A lone surrogate is the only thing left that an encoder can refuse: GB18030 covers the
+     * whole BMP and every supplementary character. No keyboard produces one, which is why the
+     * test builds the string by hand — the branch is a fuse, not a path.
+     */
+    @Test
+    fun `a character the encoding cannot hold stops the save`() {
+        val file = File(dir, "lone.kts").apply { writeText("val a = 1") }
+        val before = file.readBytes()
+
+        val failure = assertThrows(UnencodableException::class.java) {
+            ScriptFiles.writeAtomically(file, "val a = \"\uD800\"", ScriptFiles.Eol.LF, ScriptEncoding.GB18030)
+        }
+
+        assertTrue(failure.message!!.contains("U+D800"), failure.message!!)
+        assertArrayEquals(before, file.readBytes(), "a refused save must not touch the file")
+        assertEquals(listOf("lone.kts"), dir.list()!!.sorted(), "the temp file was left behind")
     }
 
     // ---- ticket 33: line endings --------------------------------------------

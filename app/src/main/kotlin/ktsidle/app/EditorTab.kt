@@ -35,6 +35,13 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     var eol: ScriptFiles.Eol = ScriptFiles.Eol.DEFAULT
 
     /**
+     * The encoding this document is written with (ADR-0055). Read and write use the same
+     * value: an encoding that only applies to one direction rewrites the file on the first
+     * save (GBK and GB18030 disagree on 100 code points), so the tab carries exactly one.
+     */
+    var encoding: ScriptEncoding = ScriptEncoding.UTF8
+
+    /**
      * The argument line this document was last run with, as the user typed it (ADR-0030).
      *
      * Kept as text, not a parsed list: the dialog has to show the quotes and spaces the

@@ -43,7 +43,7 @@
 - [0035 慢测试按「是否需要真进程」分家，默认任务仍跑全量](./0035-slow-tests-by-what-they-need.md)
 - [0036 产品版本号与 Kotlin 版本解耦，v0.1.x 绑定 Kotlin 2.4 线](./0036-product-versioning-decoupled-from-kotlin.md)
 - [0037 标准输入在 v0.1.x 只做批量输入，交互式留待下一个大版本](./0037-batch-stdin-in-v01.md)
-- [0038 只支持 UTF-8 文件；行尾按文件原样保留；保存补末尾换行](./0038-utf8-only-and-eol-preservation.md)
+- [0038 只支持 UTF-8 文件；行尾按文件原样保留；保存补末尾换行](./0038-utf8-only-and-eol-preservation.md) — 「只支持 UTF-8」与「BOM 不写回」由 [0055](./0055-open-and-save-in-the-files-own-encoding.md) 取代；行尾与末尾换行不变
 - [0039 构造时的会话是「未启动」，重启要在控制台留一条带时间的横幅](./0039-session-not-started-and-restart-banner.md)
 - [0040 编辑器的四件手感：Home 切换、退格按档、括号配对高亮、展开词不是补全](./0040-editor-typing-aids.md)
 - [0041 启动失败必须留痕：日志文件、全局异常处理、启动失败弹窗](./0041-startup-failures-must-leave-a-trace.md)
@@ -60,3 +60,4 @@
 - [0052 Kotlin 2.4 是唯一合理的 K2 线，产品版本不再绑线](./0052-kotlin-24-is-the-only-k2-line.md)
 - [0053 Tab 在补全弹窗打开时提交选中项，其余时刻仍是缩进](./0053-tab-commits-an-open-completion.md)
 - [0054 高亮只加「结构」，补全不换引擎：探针的三种形态与高亮粒度边界](./0054-highlight-granularity-and-probe-forms.md)
+- [0055 按文件自己的编码打开与写回：拒绝降级为兜底，GB18030 一个值顶住 GBK](./0055-open-and-save-in-the-files-own-encoding.md)

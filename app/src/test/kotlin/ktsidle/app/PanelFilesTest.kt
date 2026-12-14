@@ -1,10 +1,13 @@
 package ktsidle.app
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
+import javax.swing.JMenu
+import javax.swing.JMenuItem
 
 /**
  * What a document is bound to once it has a path: opening and saving, the overwrite guard,
@@ -443,19 +446,137 @@ class PanelFilesTest : PanelFixture() {
 
     // ---- line endings and encoding ----------------------------------------
 
+    /**
+     * ADR-0055 replaced "refuse every non-UTF-8 file" with one question. Answering no is still
+     * a refusal, and a quiet one: the user just said so, so there is nothing to report.
+     */
     @Test
-    fun `a non utf-8 file is refused instead of opened with replacement characters`() {
+    fun `cancelling the encoding question leaves the gbk file unopened`() {
         val file = File(dir, "gbk.kts")
         file.writeBytes("// 中文注释".toByteArray(charset("GBK")))
         val panel = KtsIdlePanel(session(), direct)
+        var asked = 0
+        panel.encodingPrompt = { _, _ ->
+            asked++
+            false
+        }
         var reported = ""
         panel.reportError = { reported = it }
 
         panel.loadScript(file)
 
+        assertEquals(1, asked, "one question, not one per save")
         assertEquals(1, panel.tabCount(), "no tab may be created for a file that was not read")
         assertEquals("", panel.scriptText())
-        assertTrue(reported.contains("UTF-8"), "the message has to name the problem: $reported")
+        assertEquals("", reported, "cancelling is an answer, not a failure")
+        assertTrue("未打开" in panel.statusText(), panel.statusText())
+    }
+
+    @Test
+    fun `a gbk file opens as gb18030 and is saved back byte for byte`() {
+        val bytes = "// 中文注释\nval 名字 = 1".toByteArray(charset("GBK"))
+        val file = File(dir, "gbk-open.kts").apply { writeBytes(bytes) }
+        val panel = KtsIdlePanel(session(), direct)
+        var offered: ScriptEncoding? = null
+        panel.encodingPrompt = { _, fallback ->
+            offered = fallback
+            true
+        }
+
+        panel.loadScript(file)
+
+        assertEquals(ScriptEncoding.GB18030, offered)
+        assertEquals("// 中文注释\nval 名字 = 1", panel.scriptText())
+        assertEquals(ScriptEncoding.GB18030, panel.currentTab().encoding)
+        assertTrue("GB18030" in panel.statusText(), "the status bar has to name the encoding: ${panel.statusText()}")
+
+        panel.saveScript()
+        assertArrayEquals(bytes + "\n".toByteArray(charset("GB18030")), file.readBytes())
+    }
+
+    @Test
+    fun `reopening a misread file as gb18030 reads it again without writing`() {
+        // C2 80 is a GBK character and, byte for byte, valid UTF-8: 8% of the GBK space is, so
+        // the probe cannot be right by construction and the menu is the way out (ADR-0055).
+        val bytes = byteArrayOf(0xC2.toByte(), 0x80.toByte())
+        val file = File(dir, "coincidence.kts").apply { writeBytes(bytes) }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.loadScript(file)
+        assertEquals(ScriptEncoding.UTF8, panel.currentTab().encoding)
+
+        onEdt { panel.reopenAs(ScriptEncoding.GB18030) }
+
+        assertEquals("\u8059", panel.scriptText())
+        assertEquals(ScriptEncoding.GB18030, panel.currentTab().encoding)
+        assertArrayEquals(bytes, file.readBytes(), "reopening is an interpretation, not a write")
+        assertFalse(panel.currentTab().isDirty, "the buffer matches what the file decodes to")
+    }
+
+    @Test
+    fun `converting a gb18030 document rewrites it as utf-8 in place`() {
+        val file = File(dir, "old.kts").apply { writeBytes("val 名字 = 1".toByteArray(charset("GBK"))) }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.encodingPrompt = { _, _ -> true }
+        panel.loadScript(file)
+
+        onEdt { panel.convertToUtf8() }
+
+        assertEquals("val 名字 = 1\n", file.readText())
+        assertEquals(ScriptEncoding.UTF8, panel.currentTab().encoding)
+        assertTrue("已转存为 UTF-8" in panel.statusText(), panel.statusText())
+    }
+
+    @Test
+    fun `reopening over unsaved edits asks before dropping them`() {
+        val file = File(dir, "gbk-dirty.kts").apply { writeBytes("val a = 1".toByteArray(charset("GBK"))) }
+        val panel = KtsIdlePanel(session(), direct)
+        panel.encodingPrompt = { _, _ -> true }
+        panel.loadScript(file)
+        panel.setScriptText("val a = 2 // mine")
+        var asked = false
+        panel.confirmDiscardPrompt = {
+            asked = true
+            false
+        }
+
+        onEdt { panel.reopenAs(ScriptEncoding.GB18030) }
+
+        assertTrue(asked, "a reopen replaces the buffer, so a dirty one has to be confirmed")
+        assertEquals("val a = 2 // mine", panel.scriptText(), "a cancelled reopen must not touch the buffer")
+    }
+
+    /**
+     * The entries are recomputed when 文件 opens; the test calls the same seam the listener
+     * does. A blank document has nothing to reopen and nothing to convert; a UTF-8 file can be
+     * re-read but is already UTF-8; a GB18030 file can be both.
+     */
+    @Test
+    fun `the encoding entries follow the tab that is on screen`() {
+        val panel = KtsIdlePanel(session(), direct)
+        val fileMenu = panel.menuBar.getMenu(0)
+        val reopen = (0 until fileMenu.menuComponentCount)
+            .mapNotNull { fileMenu.getMenuComponent(it) as? JMenu }
+            .first { it.text == "以编码重新打开" }
+        val convert = (0 until fileMenu.menuComponentCount)
+            .mapNotNull { fileMenu.getMenuComponent(it) as? JMenuItem }
+            .first { it.text == "转存为 UTF-8" }
+
+        panel.refreshEncodingMenu()
+        assertFalse(reopen.isEnabled, "a blank document has no file to re-read")
+        assertFalse(convert.isEnabled)
+
+        panel.loadScript(File(dir, "plain.kts").apply { writeText("val a = 1") })
+        panel.refreshEncodingMenu()
+        assertTrue(reopen.isEnabled)
+        assertFalse(convert.isEnabled, "a UTF-8 document has nothing to convert")
+
+        panel.encodingPrompt = { _, _ -> true }
+        // The text has to be Chinese: pure ASCII is valid GBK *and* valid UTF-8, so a file of
+        // it would open as UTF-8 without a question and this assertion would pass for the
+        // wrong reason.
+        panel.loadScript(File(dir, "gbk-menu.kts").apply { writeBytes("val 名字 = 1".toByteArray(charset("GBK"))) })
+        panel.refreshEncodingMenu()
+        assertTrue(convert.isEnabled)
     }
 
     @Test
@@ -498,7 +619,7 @@ class PanelFilesTest : PanelFixture() {
 
         onEdt { panel.loadScript(file) }
 
-        assertEquals("已打开 lf.kts", panel.statusText())
+        assertEquals("已打开 lf.kts · UTF-8", panel.statusText())
     }
 
     // ---- a file deleted underneath the window -----------------------------

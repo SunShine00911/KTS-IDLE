@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.event.KeyEvent
+import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
 
 /** Ticket 04: revealing a line and marking the diagnostics of a run. */
@@ -725,5 +726,55 @@ class ScriptEditorTest {
         }
 
         assertEquals("    val a = 1\n    val b = 2", editor.text(), "a selection indents every line it touches")
+    }
+
+    // ---- centring the caret's line (v11-01) ---------------------------------
+
+    /**
+     * A laid-out editor is the only way to observe a scroll, and headless `validate()` is not
+     * enough: the panel is never added to a displayable hierarchy, so every level has to lay
+     * out its own children. The visible band only exists after the viewport has sized the text
+     * pane, which is the third step.
+     */
+    private fun laidOutEditor(): ScriptEditor {
+        val editor = ScriptEditor()
+        editor.setText((1..400).joinToString("\n") { "line $it" })
+        onEdt {
+            editor.setSize(400, 200)
+            editor.doLayout()
+            val scroll = editor.components.filterIsInstance<JScrollPane>().first()
+            scroll.doLayout()
+            scroll.viewport.doLayout()
+        }
+        return editor
+    }
+
+    @Test
+    fun `Ctrl+L scrolls the caret's line to the middle of the view`() {
+        val editor = laidOutEditor()
+        val span = onEdtGet { editor.visibleLines() } ?: error("the viewport has no visible band")
+        val rows = span.last - span.first
+
+        onEdt {
+            editor.placeCaret(380, 1)
+            editor.pressKeyCode(KeyEvent.VK_L, control = true)
+        }
+
+        val after = onEdtGet { editor.visibleLines() } ?: error("no band after scrolling")
+        assertEquals(380 - rows / 2, after.first, "the rule, through the real viewport")
+        assertTrue(380 in after.first..after.last, "the caret's line must stay visible: $after")
+    }
+
+    @Test
+    fun `centring is a no-op when the editor was never laid out`() {
+        val editor = ScriptEditor()
+        editor.setText((1..400).joinToString("\n") { "line $it" })
+        editor.placeCaret(380, 1)
+
+        // No size, no view: the key must do nothing rather than throw out of a viewport of
+        // height zero (that is why visibleLines returns null instead of an empty span).
+        onEdt { editor.centerInsert() }
+
+        assertEquals(380, editor.caretLine())
     }
 }

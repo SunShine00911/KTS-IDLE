@@ -73,6 +73,9 @@ class ScriptEditor(
 
     private val scrollPane = JScrollPane(textPane)
     private val gutter = LineNumberGutter(textPane)
+
+    /** Reads the visible band and scrolls by lines; `center-insert` is its only caller so far. */
+    private val viewportScroll = ViewportScroll(scrollPane.viewport, textPane)
     /**
      * Ticket 02: the enclosing block headers, pinned above the text. Read-only and never focused:
      * it is a hint, not a place to type.
@@ -957,6 +960,14 @@ class ScriptEditor(
                 textPane.select(caret, caret)
             }
         })
+
+        // IDLE's center-insert (config-keys.def:15). Like Esc above it is a key with no menu
+        // item behind it — IDLE has none in `menudefs` either — so it is also carried in the
+        // reference's no-menu rows (ADR-0031, ticket v11-01).
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_L, menuShortcut), "ktsidle.centerInsert")
+        textPane.actionMap.put("ktsidle.centerInsert", object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent) = centerInsert()
+        })
     }
 
     /**
@@ -1023,6 +1034,20 @@ class ScriptEditor(
         val rect = runCatching { textPane.modelToView2D(textPane.caretPosition) }.getOrNull() ?: return
         textPane.scrollRectToVisible(rect.bounds)
     }
+
+    /**
+     * IDLE's `center-insert` (Ctrl+L; `config-keys.def:15` binds `Control-l` in every key set,
+     * and no menu holds it). Puts the caret's line in the middle of the visible band instead of
+     * merely somewhere inside it, which is what makes the key worth having: after a jump the
+     * eye gets the whole surrounding block, not a line at the bottom edge (ticket v11-01).
+     */
+    fun centerInsert() {
+        val span = viewportScroll.visibleLines() ?: return
+        viewportScroll.scrollLineToTop(CenterInsert.topLine(caretLine(), span.first, span.last))
+    }
+
+    /** Test seam: the lines the view is showing, once the editor has been laid out. */
+    internal fun visibleLines(): IntRange? = viewportScroll.visibleLines()
 
     private fun bindCloser(closer: Char) {
         val action = "ktsidle.close$closer"

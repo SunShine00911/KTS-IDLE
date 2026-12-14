@@ -22,7 +22,8 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Open… | `iomenu.open` | 打开… Ctrl+O | 对齐 |
 | Recent Files 级联（顺序、去重、剔除已删路径） | `editor.py:947-991`：`rf_list` 最新在前，同一路径先 `remove` 再 `insert(0)`；`:963-966` 用 `'\0' in path or not os.path.exists(path[0:-1])` 过滤掉死路径 | 最近打开（`RecentFiles` + `refreshRecentMenu`）：`remember` 去重移到队首，`prune()` 剔除已删文件 | 对齐（IDLE 在写列表时过滤，我们在建菜单时过滤——用户看到的一样。**原判词说「我们额外剔除已删除路径」是错的**：IDLE 也剔，这不是我们多做的） |
 | Recent Files 的条目上限 | `editor.py:967-968`：`ulchars = "1234567890ABCDEFGHIJK"`（21 个字符），`rf_list = rf_list[0:len(ulchars)]`——上限 21 是硬编码的，没有配置键 | `RecentFiles.DEFAULT_LIMIT = 21`（`RecentFiles.kt`），无配置键 | 对齐（v5-09 绿，2026-12-10）：`RecentFilesTest` ——25 个文件只留 21、最新在前；老存储 ≤10 条自然往上长，无迁移。台账原写「10 条」是**把我们自己的数字写成了 IDLE 的** |
-| Recent Files 菜单项的写法 | `editor.py:989`：`label=ulchars[i] + " " + file_name`，`file_name` 是绝对路径，`underline=0` 把序号同时做成键盘助记符 | `KtsIdlePanel.recentPosition()` + `${position} ${file.absolutePath}`：序号 + 完整路径，`toolTipText` 保留。序号字符表同 IDLE 的 `ulchars`（`1-9 0 A-K`） | 对齐（v5-10 绿，2026-12-10）：`PanelFilesTest` 三例——同名不同目录两项文本不同、序号序列 `1..9 0 A`、空列表显示「（暂无）」不带序号。**形态差异**：不绑 mnemonic——Swing 的 `setMnemonic` 触发方式与 Tk 的 `underline` 不同，绑了按不出来比没绑更糟（待验证，见工单） |
+| Recent Files 菜单项的写法 | `editor.py:989`：`label=ulchars[i] + " " + file_name`，`file_name` 是绝对路径，`underline=0` 把序号同时做成键盘助记符 | `KtsIdlePanel.recentPosition()` + `${position} ${file.absolutePath}`：序号 + 完整路径，`toolTipText` 保留。序号字符表同 IDLE 的 `ulchars`（`1-9 0 A-K`） | 对齐（v5-10 绿，2026-12-10）：`PanelFilesTest` 三例——同名不同目录两项文本不同、序号序列 `1..9 0 A`、空列表显示「（暂无）」不带序号。**形态差异**：不绑 mnemonic，见下一行 |
+| Recent Files 序号的键盘助记符 | `editor.py:989`：`underline=0` 把序号做成键盘助记符，展开菜单里按数字/字母直接选那一条 | 无：序号只做前缀，不绑 mnemonic（v5-10 决策，2026-12-10） | 延后（按需，无工单）：Swing 的 `setMnemonic` 与 Tk 的 `underline` 触发方式不同——是否要配 Alt、菜单已展开时按字符是否生效都取决于 LAF，绑了按不出来比没绑更糟。**触发条件**：有人在展开的菜单里想用键盘选第 N 项；第一步不是写代码，是在 Windows LAF 下实测已展开菜单的实际按键行为（[v5-10](../../.scratch/kts-idle-v5/issues/10-recent-files-show-path.md) 的 Comments 记着这次实测没做） |
 | Open Module… | `editor.open_module_event` | 无 | 不做：Python 的 `sys.path`+模块名寻址；`.kts` 没有模块名可开 |
 | Module Browser | `browser.py` | 无 | 不做：需要类/包内省与 import 图，Kotlin 脚本没有等价模型 |
 | Path Browser | `pathbrowser.py` | 无 | 不做：同上，它是 `sys.path` 的树视图 |
@@ -40,7 +41,8 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | 查找命中数（计数位 `1/5`、全部选中后的「共 N 处匹配」） | **IDLE 没有这个**：Find 面板从头到尾不显示计数，命中只是选中并 `see`（`search.py:106-115`），翻不到就 `bell()`（`search.py:103`、`:117`）；`searchbase.py` 全文件无计数控件。IDLE 唯一的计数在 Find in Files 的输出末尾 `Hits found: N`（`grep.py:184`），不是边查边显示 | `FindBar` 的计数位由 `updateFindCounter` 写 `i/n`（`KtsIdlePanel.kt:1588-1598`）：无匹配写 `0/0`，正则编译失败写报错偏移；「全部选中」后状态栏写「共 N 处匹配」（`:1618-1621`）；不响铃 | 已超（我们多给的，非 IDLE 行为；2026-12-10 核对 `search.py` / `searchbase.py` / `grep.py` 确认 IDLE 查找面板没有计数）。这一行原先并进上面「Find…」行才被判成 `对齐`——计数是我们的设计，不能拿来给别人记功 |
 | Regular expression（查找面板的第三个勾选；替换与文件内查找共用同一套编译规则） | `searchbase.py:172-176`；`searchengine.py:84-101`：按原文编译模式、错误报到正确位置，与 Whole word 同用而模式含 `(?i)` 类全局前缀时给专门提示；`replace.py:108-118`：`m.expand` 展开 `\1`，非法替换表达式就地报错 | 查找条第三个勾选 `正则`（默认关，同 `revar`）；`Search.find` 捕获 `PatternSyntaxException` 并把偏移写进计数位；替换走 `Search.expand`（`\0` 整段、`\1..\9` 组、`\\` 一个反斜杠）；`SearchInFiles` 用同一套 `Search.compile` 包整词，编译失败写进对话框状态栏 | 对齐（v5 绿，2026-12-10；`SearchTest` +6、`SearchInFilesTest` +3、`PanelFindTest` +2）。**两处已知差异**：① `整词 + (?i)` 在 IDLE/Python 里报「global flags not at the start」，Java 允许模式中间出现内联标志，所以我们直接命中——这是我们多给的，不是缺口；② 引擎是 Java `Regex` 而非 Python `re`，`\Z`、占有量词等构造语义有出入 |
 | `Wrap around`（关掉它，到文件尾 / 头就停，不绕回） | `searchbase.py:178-179`（`needwrapbutton` 为真才出现该勾选）；`searchengine.py:32`（`wrapvar` 默认 `True`）、`:140-158`（`search_forward(..., wrap, ...)`） | 查找条第三个勾选 `环绕`（`FindBar`，默认选中，同 `wrapvar`），`Search.Options.wrap` 传到 `nextIndex` / `indexAfter`：关掉后到端点返回 -1，面板停住并写「已到文件尾／文件开头，未环绕」 | 对齐（v5 绿，2026-12-10）：`SearchTest` +3（关掉后两端各自停住、默认仍环绕）+ `FindBarTest` +1（默认选中、取消后 `options().wrap == false`）+ `PanelFindTest` +1（三处匹配、末处按 F3 光标不动且状态栏出提示） |
-| Find Previous 的起点（反向首次按下从光标往上找） | `searchengine.py:180`：`search_backward(text, prog, line, col, wrap, ok)` 从光标行列起算，接受条件是 `m.start() < col`（严格在起点之前） | `Search.indexBefore(matches, offset, wrap)`：最后一个 `first < offset` 的匹配；`findNext(forward=false)` 的首次分支用它，与正向的 `indexAfter` 对称 | 对齐（v5 绿，2026-12-10）：`SearchTest` +2（严格小于的四个端点、无上方匹配时按环绕设置）+ `PanelFindTest` +2（光标在第二处之后按 Shift+F3 选中第二处；环绕关且上方无匹配则不动并提示）。**未并进本行的第二处表现**：点别处再按 F3 仍从旧 `findIndex` 推进，`Q1` 选了只修首次，那一处待单开工单 |
+| Find Previous 的起点（反向首次按下从光标往上找） | `searchengine.py:180`：`search_backward(text, prog, line, col, wrap, ok)` 从光标行列起算，接受条件是 `m.start() < col`（严格在起点之前） | `Search.indexBefore(matches, offset, wrap)`：最后一个 `first < offset` 的匹配；`findNext(forward=false)` 的首次分支用它，与正向的 `indexAfter` 对称 | 对齐（v5 绿，2026-12-10）：`SearchTest` +2（严格小于的四个端点、无上方匹配时按环绕设置）+ `PanelFindTest` +2（光标在第二处之后按 Shift+F3 选中第二处；环绕关且上方无匹配则不动并提示）。**未并进本行的第二处表现**见下一行 |
+| Find Again 的第二个起点问题（查找条开着、在编辑器里点别处，再按 F3） | `searchengine.py:140-158`、`:180`：`find_again` 每次从选区/插入点重算，没有跨次游标 | 仍从旧 `findIndex` 推进：`ensureMatches` 只看文本与查询变没变（`KtsIdlePanel.kt:1550-1555`），光标移动不使之失效，于是不看新插入点 | 延后（按需，无工单）：v5-03 的 `Q1` 选了只修「首次」那一层，这半明确留开（[v5-03](../../.scratch/kts-idle-v5/issues/03-find-previous-from-caret.md) 的 Comments 写着「仍然开着，没有工单号」）。**触发条件**：有人抱怨点别处之后按 F3 仍接着上次的位置往下走，或要贴 IDLE 的「每次从插入点重算」。改法是让 `findIndex` 只在「当前匹配仍被选中」时算数，否则退回从光标起算——会动连续 F3 的手感，得单独一轮验证 |
 | Replace… | `replace.py`（组展开见「Regular expression」行） | 替换条：单次 / 全部，整体一次撤销 | 对齐（不含 `\1` 组展开，见「Regular expression」行） |
 | Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | `SearchInFiles` + `FindInFilesWindow`（编辑 → 查找在文件里… Alt+F3） | 对齐（A1 绿，2026-12-09；正则与编译报错见「Regular expression」行，v5 已补）：目录 + 通配 + 区分大小写/整词/正则，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 22 + `PanelFindTest` 4 + `MenuBarTest` 1）。递归这一维见下一行 |
 | Find in Files 的 `Recurse down subdirectories` | `grep.py:102`（`recvar = BooleanVar(root)`，未赋初值 ⇒ 默认关）、`:130` 建勾选、`:177` 才把 `self.recvar.get()` 传进 `findfiles` | `FindInFilesWindow` 的「递归子目录」勾选 + `SearchInFiles.run(recurse = …)`（不勾只读所选目录这一层）；勾选经 `SearchPreferences` 记住（`find/in-files/recurse`），**默认关** | 对齐（v8-02 交付 2026-12-12：`SearchInFilesTest` 4——非递归只读本层并核对扫过文件数、递归读两层且仍按路径排序、隐藏目录两种模式都不进、勾选默认为关且被记住；`PanelFindTest` 1——上次勾上则下次种子为勾上）。与 IDLE 的差异只有「记住」这一处：IDLE 每次开窗都是未勾 |
@@ -137,7 +139,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | 中断执行后会话可继续（子进程收到 `KeyboardInterrupt`，变量还在） | `pyshell.interrupt_subprocess` + `run` 的 `SIGINT` 处理 | Stop = 杀进程重建，变量全丢（ADR-0023，GLOSSARY 已写明文案必须说清） | 不做硬承诺：JVM 没有向指定线程异步投递异常的原语（`Thread.stop` 已移除，`interrupt()` 只置标志位）。协作式取消要脚本配合，不是等价物 |
 | 撤销按字符类/词合并 | `undo.py` | 齐（ADR-0040） | 对齐 |
 | 智能退格 / 删词（Ctrl+Backspace、Ctrl+Delete） | `editor.smart_backspace_event`、`del_word_left/right` | 齐（退格退一个缩进档；删词用系统默认） | 对齐 |
-| 打开时按文件真实编码解码（询问/记忆编码） | `iomenu` + `[EditorWindow] encoding` | 只认 UTF-8，非 UTF-8 拒绝打开（ADR-0038） | 待议：ADR-0038 是「宁可拒绝也不毁文件」，IDLE 是「问一次，之后按该编码读写」。中文用户的 GBK 老文件在这条上被挡住；要动需要新 ADR 取代 0038 的拒绝分支 |
+| 打开时按文件真实编码解码（询问/记忆编码） | `iomenu` + `[EditorWindow] encoding` | 按文件自己的编码读写：UTF-8 / UTF-8 BOM / GB18030（顶住 GBK）/ 带 BOM 的 UTF-16；UTF-8 解不开才问一次，状态栏常显编码，文件 → 以编码重新打开 / 转存为 UTF-8（ADR-0055） | 对齐（v12 绿，2026-12-13；`ScriptFilesTest` 编码 9 条、`PanelFilesTest` 6 条、`MenuBarTest` 1 条）。记忆编码这半不做——IDLE 的 `[EditorWindow] encoding` 也是全局一项，我们跟标签走；Big5/Shift-JIS/UTF-32 同样不做（ADR-0055 决定 4） |
 | 运行前自动保存（`autosave`） | `runscript.py`：`if autosave and filename: save()` | 运行时取内存缓冲，不存在「跑的是旧文件」 | 对齐（问题已不存在，不是没做；`PanelSessionTest` 1：运行先把脏文档写到盘再跑） |
 | 外部修改检测 | `filelist`/`editor` 的 mtime 检查 | 齐（mtime+size，切标签与获焦时，ADR-0038） | 对齐 |
 | 单实例 / 文件交接 | 无（IDLE 允许多窗口各自独立） | 单实例 + `RAISE`/`OPEN` 交接（ADR-0034） | 已超：IDLE 的重复启动会开出第二个 IDLE，两边互相覆盖同一个文件 |
@@ -160,7 +162,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | `del-word-left` / `del-word-right` | Ctrl+BackSpace / Ctrl+Delete 删词 | 系统默认键位 | 对齐 |
 | `beginning-of-line` / `end-of-line` / `end-of-file` | Home / End / Ctrl+D | Swing 默认键位 | 对齐 |
 | `remove-selection` | `config-keys.def:34`：`remove-selection=<Key-Escape>`，Esc 取消选区 | `ScriptEditor.bindKeys` 的 `ktsidle.clearSelection`：Esc 把选区塌到光标处，光标不动（`JTextPane` 默认表里确实没有 Esc——JDK 21.0.13.1 实测 0 条，所以这条必须自己绑） | 对齐（v5-07 绿，2026-12-10）：`ScriptEditorTest` 两例——有选区时清掉且光标停在移动端；无选区时不动光标、不改文本 |
-| `center-insert`（Ctrl+L） | 把当前行滚到可视区中央 | 无 | 延后（按需）：一行 `scrollRectToVisible`，不值得排期 |
+| `center-insert`（Ctrl+L） | `config-keys.def:15`：五套键位集都绑 `Control-l`；`editor.py:1047-1057` 的 `center_insert_event` → `center()`：`top, bot = getwindowlines()`、`newtop = max(1, lineno - height//2)`、`text.yview(newtop)`——**行粒度**，不搬像素 | `ScriptEditor.centerInsert()`：`CenterInsert.topLine`（同一算式，`span = bot - top`）× `ViewportScroll`（读可见带两条边、把某行滚到顶端）；键绑在 `menuShortcut`（macOS 上是 Cmd+L，与同处的 Ctrl+Space、Ctrl+\ 一致） | 对齐（v11-01 绿，2026-12-13）：`CenterInsertTest` 5（正中 / 奇数跨度截断 / 不低于首行 / 一像素视口退回光标行 / 短文档交给视口夹）+ `ScriptEditorTest` 2（经真实视口滚到中间且光标行仍可见、未布局时空操作）+ `MenuBarTest` 1（快捷键表登记）。**形态差异**：滚动请求交给 `JViewport.setViewPosition`、越界由视口自己夹，等价于 Tk 的 `yview`；**无菜单项**，IDLE 的 `menudefs` 里也没有 |
 | `plain-newline-and-indent`（Ctrl+J） | 换行 + 当前缩进，不做智能重算 | Shift+Enter 换行不缩进 | 不做：语义已被 Shift+Enter 覆盖 |
 | `toggle-auto-coloring`（Ctrl+/） | 关掉语法着色 | Ctrl+/ 是注释 | 不做：着色是自写词法器一次遍历，关掉没有收益；这个键让给注释更值 |
 | `do-nothing`（Ctrl+F12） | 占位键 | — | 不做 |
@@ -213,20 +215,25 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 
 ## 5. `延后` 清单与触发条件
 
+**口径**：本表是第 1–3 节全部 `延后` 的汇总，**一个独立缺口一行**。同一件事被多处引用时并到一行（例：第 1 节「Configure IDLE → Highlighting」与「Configure IDLE → Keys」两行、第 2 节的「高亮主题 / 键位集」汇总行、第 3 节 `config.py` 行的延后部分，都归到「设置对话框」这一行）；反过来，某一行在表里找不到对应，或表里有行在第 1–3 节找不到源行，都是账错了。`按需` 的那些合在一行写，不为它们各开一行。
+
 | 项 | 触发条件 |
 | --- | --- |
 | 补全 / 调用提示 | **spike 已做（2026-12-11），结论：不需要 K2。** 反射可及部分进入 v6（判定见第 1 节两行）；仍延后的是**扩展函数与类型感知**——触发条件是真正需要「`xs.filter` 这类候选」的反馈。届时的第一步不是写代码：先读 [ADR-0054](./adr/0054-highlight-granularity-and-probe-forms.md)——它把「探针」拆成求值 / 编译 / 反射三种形态，说明编译探针（`kotlin-interactive-shell` 的做法）为何也被排除（FIR 内部 API 绑版本、跨进程一次编译、且这能力在 IDLE 那边不算缺口），以及什么信号才值得重新翻开它 |
 | 调试器 / 交互式栈树 | 下个版本节点；进之前先出 ADR：协议要加暂停/恢复与检查命令，与 ADR-0023 的原子请求模型正面冲突 |
 | 设置对话框（主题、键位、扩展、帮助源） | 主题与键位一起做；A6 已把字体 / 缩进 / 行号 / 去尾空格四项单独做掉 |
 | 扩展机制 | 远期；先有稳定的编辑器命令面 |
-| Format Paragraph、Toggle Tabs、Ctrl+C 中断、字体粗体 | 按需：有人提再评估，成本都不大，不值得排期 |
-| 文件编码（GBK/GB18030/UTF-16 打开与回写） | 有人拿非 UTF-8 文件被拒并抱怨时；需要新 ADR 取代 ADR-0038 的拒绝分支 |
+| Format Paragraph、Toggle Tabs、Ctrl+C 中断、字体粗体 | 按需：有人提再评估，成本都不大，不值得排期（`center-insert` 原在这个名单里，v11-01 已收掉，见第 2 节该行） |
+| 最近打开序号的键盘助记符 | 有人在展开的菜单里想用键盘选第 N 项；动手前先做 Windows LAF 实测——Swing 的 mnemonic 与 Tk 的 `underline` 触发方式不同，绑了按不出来比没绑更糟（第 1 节「Recent Files 序号的键盘助记符」行） |
+| Find Again 跟光标（第二轮） | 有人抱怨点别处之后再按 F3 仍从旧匹配往下走，或要贴「每次从插入点重算」；会动连续 F3 的手感，得单独一轮验证（第 1 节「Find Again 的第二个起点问题」行） |
 
 ## 维护方式
 
 - 一行补完 → 判定改成 `对齐`，行尾追加测试名与日期。
+- **判定只有 ADR-0044 的五个值；`待议` 是台账早期的第六值，2026-12-13 清零（最后一条是文件编码，转 [ADR-0055](./adr/0055-open-and-save-in-the-files-own-encoding.md)）。** 拿不准的事只有两条路：先出一份 ADR 把方案定下来，回来改判 `延后` 并把 ADR 链在行里；或者直接 `延后`，把「第一步做什么」写进触发条件。一个既不是「做」也不是「不做」的值，只会让人以为有人管着它。
 - **`对齐` 是结论，不是目标。** 写 `对齐` 之前先看「我们」列：那里还写着「无」的行不许判 `对齐`——那只是「该对齐」，应落 `补`（本阶段）、`延后` 或 `不做`。判定列回答「这一项现在落在哪」；「还没做」由 `补` 与 `延后` 承担，`对齐` 不兼职。
 - **一行只落一个值，缺一个选项就拆一行。** IDLE 的一个面板往往有多个勾选（查找面板：`Regular expression` / `Match case` / `Whole word` / `Wrap around`）。做了一半的行不许用 `对齐` 加括号糊过去——主体已做完的照写 `对齐` 并附证据，缺的那一项单列为一行落 `延后`/`补`/`不做`，两行互相引用。先例见第 1 节「Find…」与「Regular expression」两行。
+- **拿不准的事不许只写在括注里。** 「待验证」「这半先留开」「等有人提」这类备注，只要意味着「IDLE 有、我们还没有」，就必须是一行 `延后`（触发条件写清第一步要做什么），不能挂在 `对齐` 行的括号里了事——2026-12-13 数账时才发现两条这样的散落项（Recent Files 序号的助记符、Find Again 的第二个起点），它们没有工单号，等于没人在管。括注可以留，但只许指向那一行。
 - **引用函数要核到定义位置，不要顺着继承推。** 写 `模块.函数` 之前，先在声明的那个 idlelib 里 `grep -n 'def 函数名'` 确认它在**这个文件**里存在。`PyShell` 继承 `OutputWindow` / `EditorWindow` 的方法，把 `goto_file_line`、`python_docs` 记成 `pyshell.*` 就是这么来的（2026-12-10 修了三处）。更坏的情况是函数已经不存在：`pyshell.python_context_help` 在 3.15.2 里没有实现，只剩 `config.py` 的键位条目——**IDLE 自己也可能是死键**，不能因为 `config-keys.def` 里写了就认为它有这个能力。判「它有」之前，要找到那个 `bind` 或那个 `def`。
 - IDLE 升级（或 Kotlin 换线）后重跑枚举，diff 出新增菜单项/虚拟事件，进本表。
 - 枚举靠读源码，不靠记忆：`mainmenu.menudefs` 给菜单，`config-keys.def` 给虚拟事件（`<<...>>` 是功能的规范名），模块清单给非菜单能力。这三个来源变了，表就该动。

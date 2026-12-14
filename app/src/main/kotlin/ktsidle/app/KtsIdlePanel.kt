@@ -38,6 +38,8 @@ import javax.swing.JMenuItem
 import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JProgressBar
+import javax.swing.event.MenuEvent
+import javax.swing.event.MenuListener
 import javax.swing.JSplitPane
 import javax.swing.JTabbedPane
 import javax.swing.JToolBar
@@ -241,6 +243,19 @@ class KtsIdlePanel(
         "保存副本…",
         KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.ALT_DOWN_MASK)
     ) { saveCopyAs() }
+    val convertToUtf8Action: Action = action("转存为 UTF-8", null) { convertToUtf8() }
+
+    /**
+     * ADR-0055: the four ways to re-read a file, one per value of [ScriptEncoding]. No keys —
+     * IDLE's `[EditorWindow] encoding` is a setting, not a command, and nothing here is worth
+     * a global shortcut.
+     */
+    private val reopenMenu = JMenu("以编码重新打开").apply {
+        ScriptEncoding.rereadable.forEach { encoding ->
+            add(item(action("以 ${encoding.label} 重新打开", null) { reopenAs(encoding) }))
+        }
+    }
+    private val convertToUtf8Item = JMenuItem(convertToUtf8Action)
     val openAction: Action = action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcut)) {
         ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel, dialogDirectories)?.let(::loadScript)
     }
@@ -658,12 +673,10 @@ class KtsIdlePanel(
         }
         val loaded = try {
             ScriptFiles.load(file)
-        } catch (notUtf8: ScriptFiles.NotUtf8Exception) {
-            // ADR-0038: refuse rather than decode with replacement characters. Opening it
-            // read-only would only postpone the moment its contents get overwritten.
-            statusLabel.text = "无法打开 ${file.name}：不是 UTF-8"
-            reportError("${notUtf8.message}\n\n先用别的工具转成 UTF-8，再打开。")
-            return
+        } catch (undecodable: UndecodableException) {
+            // ADR-0055: not UTF-8 is no longer a refusal. GB18030 is offered once — opening
+            // writes nothing, but the next save writes back with the tab's encoding.
+            openWithAskedEncoding(file, undecodable) ?: return
         } catch (failure: Exception) {
             statusLabel.text = "无法打开 ${file.name}：${failure.message ?: "未知原因"}"
             reportError("无法读取 ${file.name}：${failure.message ?: "未知原因"}")
@@ -677,6 +690,7 @@ class KtsIdlePanel(
         val tab = placeholder ?: addTab()
         tab.file = file
         tab.eol = loaded.eol
+        tab.encoding = loaded.encoding
         tab.savedText = source
         tab.lastKnown = ScriptFiles.stamp(file)
         // ADR-0030: the argument line is part of the document's state, so opening a file
@@ -699,13 +713,40 @@ class KtsIdlePanel(
         tab.editor.focus()
     }
 
-    /** What the status bar says after an open; mixed line endings are the only surprise. */
-    private fun openedStatus(file: File, loaded: LoadedScript): String {
-        val convention = loaded.eol.name
-        return if (loaded.mixedEol) {
-            "已打开 ${file.name} · 混合行尾，保存时会统一为 $convention"
-        } else {
-            "已打开 ${file.name}"
+    /**
+     * What the status bar says after an open: the encoding the tab decided on, and mixed line
+     * endings. Both are "the save will write something you did not type", and the status bar is
+     * the only place either can be seen before it happens (ADR-0038, ADR-0055).
+     */
+    private fun openedStatus(file: File, loaded: LoadedScript): String = buildString {
+        append("已打开 ${file.name} · ${loaded.encoding.label}")
+        if (loaded.mixedEol) append(" · 混合行尾，保存时会统一为 ${loaded.eol.name}")
+    }
+
+    /**
+     * ADR-0055: the file is not UTF-8, and [failure] says which encoding would decode it.
+     *
+     * Null means "not opened" — no tab, nothing written. A file with no fallback is still
+     * refused outright, and the sentence lists what this build reads, because "先用别的工具
+     * 转码" is no longer the only answer for the common case.
+     */
+    private fun openWithAskedEncoding(file: File, failure: UndecodableException): LoadedScript? {
+        val fallback = failure.fallback
+        if (fallback == null) {
+            statusLabel.text = "无法打开 ${file.name}：${failure.detail}"
+            reportError("${failure.message}\n\n本版能读 UTF-8 与 GB18030（含 GBK）。")
+            return null
+        }
+        if (!encodingPrompt(file, fallback)) {
+            statusLabel.text = "未打开 ${file.name}"
+            return null
+        }
+        return try {
+            ScriptFiles.load(file, fallback)
+        } catch (again: UndecodableException) {
+            statusLabel.text = "无法打开 ${file.name}：${again.detail}"
+            reportError(again.message ?: "无法按 ${fallback.label} 打开 ${file.name}")
+            null
         }
     }
 
@@ -726,7 +767,12 @@ class KtsIdlePanel(
         return writeTo(tab, ScriptFiles.withKtsExtension(chosen))
     }
 
-    private fun writeTo(tab: EditorTab, target: File): Boolean {
+    /**
+     * Writes [tab] into [target]. [encoding] defaults to the tab's own, which is what a plain
+     * save must use: a file that was read as GB18030 goes back as GB18030 (ADR-0055). Only
+     * 「转存为 UTF-8」 passes something else.
+     */
+    private fun writeTo(tab: EditorTab, target: File, encoding: ScriptEncoding = tab.encoding): Boolean {
         if (!confirmOverwrite(tab, target)) return false
         // A new path is a new file's worth of risk: the chooser in save mode does not ask,
         // so a Save As onto yesterday's copy would replace it without a word (ticket v4-01).
@@ -743,9 +789,10 @@ class KtsIdlePanel(
             // not leave the document modified.
             val text = tab.editor.text()
             val diskText = if (text.endsWith("\n")) text else text + "\n"
-            val outcome = ScriptFiles.writeAtomically(target, diskText, tab.eol)
+            val outcome = ScriptFiles.writeAtomically(target, diskText, tab.eol, encoding)
             if (diskText != text) tab.editor.ensureTrailingNewline()
             tab.file = target
+            tab.encoding = encoding
             tab.savedText = tab.editor.text()
             tab.lastKnown = ScriptFiles.stamp(target)
             refreshTabTitles()
@@ -835,7 +882,7 @@ class KtsIdlePanel(
         val target = ScriptFiles.withKtsExtension(chosen)
         if (!confirmReplace(tab, target, "副本")) return
         try {
-            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text(), tab.eol)
+            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text(), tab.eol, tab.encoding)
             statusLabel.text = wrote("已复制到", target, outcome)
             recentFiles.remember(target)
             refreshRecentMenu()
@@ -899,22 +946,72 @@ class KtsIdlePanel(
         // instead of being folded into the three-way prompt above.
         if (tab.isDirty && !confirmDiscardPrompt(tab)) return
         val loaded = try {
-            ScriptFiles.load(file)
+            // The tab already decided how to read this file; re-probing would silently change
+            // that decision, and a GB18030 document would need the question again (ADR-0055).
+            ScriptFiles.load(file, tab.encoding)
         } catch (failure: Exception) {
             reportError("无法重新加载 ${file.name}：${failure.message ?: "未知原因"}")
             return
         }
         val source = loaded.text
         tab.eol = loaded.eol
+        tab.encoding = loaded.encoding
         tab.editor.setText(source)
         tab.savedText = source
         tab.lastKnown = ScriptFiles.stamp(file)
         refreshTabTitles()
         notifyTitle()
-        statusLabel.text = "已重新加载 ${file.name}" + if (loaded.mixedEol) {
+        statusLabel.text = "已重新加载 ${file.name} · ${loaded.encoding.label}" + if (loaded.mixedEol) {
             " · 混合行尾，保存时会统一为 ${loaded.eol.name}"
         } else {
             ""
+        }
+    }
+
+    /**
+     * ADR-0055: re-read the file's bytes under [encoding]. This changes the *interpretation*
+     * and writes nothing, which is what makes it safe to try: a wrong guess costs a click, not
+     * the file. Unsaved edits are asked about first, because the buffer is replaced.
+     */
+    fun reopenAs(encoding: ScriptEncoding) {
+        val tab = currentTab()
+        val file = tab.file
+        if (file == null) {
+            statusLabel.text = "未命名文档没有磁盘上的编码"
+            return
+        }
+        if (tab.isDirty && !confirmDiscardPrompt(tab)) return
+        val loaded = try {
+            ScriptFiles.load(file, encoding)
+        } catch (failure: Exception) {
+            statusLabel.text = "无法按 ${encoding.label} 重新打开 ${file.name}"
+            reportError("无法按 ${encoding.label} 重新打开 ${file.name}：${failure.message ?: "未知原因"}")
+            return
+        }
+        tab.encoding = loaded.encoding
+        tab.eol = loaded.eol
+        tab.editor.setText(loaded.text)
+        tab.savedText = loaded.text
+        tab.lastKnown = ScriptFiles.stamp(file)
+        refreshTabTitles()
+        notifyTitle()
+        statusLabel.text = openedStatus(file, loaded)
+    }
+
+    /**
+     * ADR-0055: the one action that changes a file's bytes — same characters, written as
+     * UTF-8. Nothing can be lost (UTF-8 encodes every code point), and it is what a user with
+     * a folder of GBK scripts actually wants: after this the file lives in git like the rest.
+     */
+    fun convertToUtf8() {
+        val tab = currentTab()
+        val file = tab.file
+        if (file == null || tab.encoding == ScriptEncoding.UTF8) {
+            statusLabel.text = "这个文档本来就按 UTF-8 保存"
+            return
+        }
+        if (writeTo(tab, file, ScriptEncoding.UTF8)) {
+            statusLabel.text = "已转存为 UTF-8：${file.name}"
         }
     }
 
@@ -1184,6 +1281,23 @@ class KtsIdlePanel(
             JOptionPane.YES_NO_OPTION,
             JOptionPane.WARNING_MESSAGE
         ) == JOptionPane.YES_OPTION
+    }
+
+    /**
+     * The file is not UTF-8, but [ScriptEncoding] would decode it (ADR-0055). One question,
+     * defaulting to "open": the alternative is a click on every legacy file, and the tab
+     * remembers the answer for as long as it holds the file. The sentence says the part that
+     * is not obvious — opening writes nothing, but later saves will.
+     */
+    internal var encodingPrompt: (File, ScriptEncoding) -> Boolean = { file, fallback ->
+        askChoice(
+            this,
+            "「${file.name}」不是 UTF-8（疑似 GBK/GB18030）。按 ${fallback.label} 打开吗？\n\n" +
+                "打开不会改动文件；但这个标签之后保存时都按 ${fallback.label} 写回。",
+            "文件编码",
+            arrayOf("按 ${fallback.label} 打开", "取消"),
+            messageType = JOptionPane.QUESTION_MESSAGE
+        ) == 0
     }
 
     /** The file changed on disk and is about to be overwritten by this save. */
@@ -1856,12 +1970,22 @@ class KtsIdlePanel(
             add(item(saveAsAction))
             add(item(saveCopyAction))
             addSeparator()
+            add(reopenMenu)
+            add(convertToUtf8Item)
+            addSeparator()
             add(item(printAction))
             addSeparator()
             add(recentMenu)
             addSeparator()
             add(item(quitAction))
         }
+        // ADR-0055: the two encoding entries depend on the tab on screen, and this is the only
+        // moment anyone can see them.
+        fileMenu.addMenuListener(object : MenuListener {
+            override fun menuSelected(event: MenuEvent) = refreshEncodingMenu()
+            override fun menuDeselected(event: MenuEvent) = Unit
+            override fun menuCanceled(event: MenuEvent) = Unit
+        })
 
         val editMenu = JMenu("编辑").apply {
             add(item(action("撤销", KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { currentTab().editor.undo() }))
@@ -1944,6 +2068,21 @@ class KtsIdlePanel(
     }
 
     private fun item(action: Action) = JMenuItem(action)
+
+    /**
+     * ADR-0055: both encoding entries need a file on disk, and 转存 has nothing to do once the
+     * tab is already UTF-8. Recomputed whenever 文件 opens — the only moment either is visible
+     * — so no other code path has to remember to call it.
+     */
+    internal fun refreshEncodingMenu() {
+        val tab = currentTab()
+        val bound = tab.file != null
+        reopenMenu.isEnabled = bound
+        for (index in 0 until reopenMenu.itemCount) {
+            reopenMenu.getItem(index).isEnabled = bound
+        }
+        convertToUtf8Item.isEnabled = bound && tab.encoding != ScriptEncoding.UTF8
+    }
 
     /**
      * The look every status-bar label shares: small, grey, with room to breathe.
