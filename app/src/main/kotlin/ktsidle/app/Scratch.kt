@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import java.io.File
 import java.io.IOException
@@ -32,11 +34,11 @@ internal object Scratch {
      * Writes [source] and returns the path to run. Throws when the disk refuses — the caller
      * falls back to asking for a real file rather than running from a path that is not there.
      */
-    fun write(source: String, home: File): File {
+    fun write(source: String, home: File, text: AppText = UiText.current): File {
         val target = file(home)
-        val parent = target.parentFile ?: throw IOException("${target.path} 没有父目录")
-        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("无法创建目录：${parent.path}")
-        ScriptFiles.writeAtomically(target, source)
+        val parent = target.parentFile ?: throw IOException(text.format("scratch.noParent", target.path))
+        if (!parent.isDirectory && !parent.mkdirs()) throw IOException(text.format("scratch.mkdirFailed", parent.path))
+        ScriptFiles.writeAtomically(target, source, text = text)
         return target
     }
 

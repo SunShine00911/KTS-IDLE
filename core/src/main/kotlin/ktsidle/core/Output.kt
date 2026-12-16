@@ -1,5 +1,7 @@
 package ktsidle.core
 
+import ktsidle.core.i18n.CoreText
+
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -59,7 +61,7 @@ internal class ChunkedStream(
     init {
         // A chunk smaller than the widest UTF-8 sequence cannot be cut at a character
         // boundary; refusing the configuration beats smuggling in a replacement box.
-        require(chunkBytes >= 4) { "chunkBytes 必须至少 4，实际 $chunkBytes" }
+        require(chunkBytes >= 4) { CoreText.format("core.output.chunkBytes", chunkBytes) }
     }
 
     override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
@@ -172,7 +174,7 @@ internal class ChunkedStream(
         const val FLUSH_MILLIS = 100L
 
         /** Said in the text the user is already reading, never as a separate notice. */
-        const val TRUNCATED = "……（本次输出过长，已省略后续输出）……\n"
+        val TRUNCATED: String get() = CoreText["core.output.truncated"]
     }
 }
 

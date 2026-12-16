@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 /**
  * The offline help document (ticket 41). IDLE renders a 65 KB `help.html` into a Tk window;
  * this is the digest that answers "what is this, how do I run something, what will bite me"
@@ -15,53 +18,46 @@ internal object HelpText {
     private const val GROUP_WIDTH = 60
     private const val KEY_WIDTH = 130
 
-    private val LIMITS = listOf(
-        "文件编码：UTF-8、GB18030（含 GBK）、带 BOM 的 UTF-16。UTF-8 解不开时会问一次是否按 GB18030 " +
-            "打开，答案记在当前标签上，之后保存按同一个编码写回，字节不变（ADR-0055）。" +
-            "认错了用 文件 → 以编码重新打开 改判（只重读，不写盘）；要把 GBK 文件变成 UTF-8，用 文件 → 转存为 UTF-8。",
-        "输出是边跑边显示的：脚本还在打印，控制台就跟着长，所以「先打印菜单再等输入」的程序看得到菜单。" +
-            "一次打印超过 50 行会折成「首行 + 已折叠 N 行 + 最后 49 行」，点那行提示展开。",
-        "标准输入：Ctrl+F5 里填的那段先读完；脚本接着读时，底栏提示符变成 ? ，" +
-            "回车送一行、Esc 结束输入（之后的 <tt>readLine()</tt> 返回 null）。",
-        "相对路径按启动器的目录解析，不是脚本目录。要读同目录文件，用 <tt>__FILE__</tt> 拼绝对路径。",
-        "单次输出每路 8 MB，超出时在末尾写明「已省略后续输出」，会话继续可用。"
+    private val LIMIT_KEYS = listOf(
+        "help.limit.encoding",
+        "help.limit.streaming",
+        "help.limit.stdin",
+        "help.limit.relative",
+        "help.limit.overflow"
     )
 
-    fun html(entries: List<ShortcutEntry>, version: String): String = buildString {
+    fun html(entries: List<ShortcutEntry>, version: String, text: AppText = UiText.current): String = buildString {
         append("<html><body>")
         append("<h1>KTS IDLE</h1>")
         append("<p><b>").append(escape(version))
-        append("</b> · 解压即用、能跑 .kts 也能当 Shell 用的 Kotlin 开发环境。</p>")
+        append("</b> · ").append(text["help.productTagline"]).append("</p>")
 
-        append("<p>字号：<tt>Ctrl+滚轮</tt>，或 格式 → 放大/缩小/重置字号")
-        append("（<tt>Ctrl+=</tt> / <tt>Ctrl+-</tt> / <tt>Ctrl+0</tt>）。")
-        append("改一次，编辑器、行号、控制台和以后新建的标签都跟着变，下次启动还是这个字号。</p>")
+        append("<p>").append(text["help.zoomIntro"]).append("</p>")
 
-        append("<h2>三步跑起来</h2><ol>")
-        append("<li>文件 → 打开…（Ctrl+O）选一个 .kts；也可以直接写——未命名文档先跑再命名，不必先存盘。</li>")
-        append("<li>按 F5 运行。结果在上半部分控制台，边跑边出；错误里的 <tt>file:line</tt> 可以点击跳回那一行。</li>")
-        append("<li>在控制台底部输入变量名回车——Shell 与脚本是同一个会话。</li>")
+        append("<h2>").append(text["help.quickStartTitle"]).append("</h2><ol>")
+        append("<li>").append(text["help.step1"]).append("</li>")
+        append("<li>").append(text["help.step2"]).append("</li>")
+        append("<li>").append(text["help.step3"]).append("</li>")
         append("</ol>")
 
-        append("<p>控制台右键：复制选中、复制可见部分、复制全部（折叠起来的内容也算）、")
-        append("转到 <tt>file:line</tt>、压缩连续空行、折叠长输出、另存为…。</p>")
+        append("<p>").append(text["help.consoleMenu"]).append("</p>")
 
-        append("<h2>快捷键</h2>")
-        append(shortcutTable(entries))
+        append("<h2>").append(text["help.shortcutsTitle"]).append("</h2>")
+        append(shortcutTable(entries, text))
 
-        append("<h2>已知限制</h2><ul>")
-        LIMITS.forEach { limit -> append("<li>").append(limit).append("</li>") }
+        append("<h2>").append(text["help.limitsTitle"]).append("</h2><ul>")
+        LIMIT_KEYS.forEach { key -> append("<li>").append(text[key]).append("</li>") }
         append("</ul>")
 
-        append("<p>完整说明、已知问题与发行说明在仓库 README；这个窗口是离线摘要。</p>")
+        append("<p>").append(text["help.footer"]).append("</p>")
         append("</body></html>")
     }
 
-    private fun shortcutTable(entries: List<ShortcutEntry>): String = buildString {
+    private fun shortcutTable(entries: List<ShortcutEntry>, text: AppText): String = buildString {
         append("<table border=0 cellspacing=1 cellpadding=3>")
-        append("<tr><td width=").append(GROUP_WIDTH).append("><b>分组</b></td>")
-        append("<td width=").append(KEY_WIDTH).append("><b>快捷键</b></td>")
-        append("<td><b>功能</b></td></tr>")
+        append("<tr><td width=").append(GROUP_WIDTH).append("><b>").append(text["help.tableGroup"]).append("</b></td>")
+        append("<td width=").append(KEY_WIDTH).append("><b>").append(text["help.tableKeys"]).append("</b></td>")
+        append("<td><b>").append(text["help.tableWhat"]).append("</b></td></tr>")
         entries.forEach { entry ->
             append("<tr><td>").append(escape(entry.group)).append("</td>")
             append("<td><tt>").append(escape(entry.keys)).append("</tt></td>")

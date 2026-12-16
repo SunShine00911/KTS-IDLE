@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import javax.swing.text.AttributeSet
 import javax.swing.text.StyledDocument
@@ -15,7 +17,8 @@ import javax.swing.text.StyledDocument
 internal class FoldedRegions(
     private val document: StyledDocument,
     private val attributes: (ConsoleLineStyle) -> AttributeSet,
-    private val onChanged: () -> Unit = {}
+    private val onChanged: () -> Unit = {},
+    private val labels: AppText = UiText.current
 ) {
 
     /** One contiguous run of output, and the document range it currently occupies. */
@@ -49,7 +52,7 @@ internal class FoldedRegions(
      * single insert that freezes the window.
      */
     fun append(text: String, style: ConsoleLineStyle) {
-        val region = open ?: Region(ConsoleBuffer()).also {
+        val region = open ?: Region(ConsoleBuffer(labels = labels)).also {
             it.start = document.length
             regions += it
             open = it

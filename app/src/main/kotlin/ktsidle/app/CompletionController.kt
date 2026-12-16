@@ -10,6 +10,8 @@ import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.text.JTextComponent
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import ktsidle.app.editor.Candidates
 import ktsidle.app.editor.CompletionAt
 import ktsidle.app.editor.CompletionText
@@ -33,7 +35,8 @@ internal class CompletionController(
     private val canRequest: () -> Boolean,
     private val request: (String, (List<String>) -> Unit) -> Unit,
     private val keywords: () -> Set<String> = { KotlinSyntax.KEYWORDS },
-    private val view: CompletionView = SwingCompletionView(),
+    labels: AppText = UiText.current,
+    private val view: CompletionView = SwingCompletionView(labels),
     private val autoDelayMs: Int = AUTO_DELAY_MS,
     /** Called when this popup is about to appear: the other typing aid must step aside. */
     private val onOpen: () -> Unit = {}

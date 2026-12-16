@@ -1,5 +1,9 @@
 package ktsidle.app
 
+import ktsidle.core.i18n.AppLanguage
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.LanguagePreference
+import ktsidle.core.i18n.CoreText
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
@@ -8,6 +12,7 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import java.io.File
+import java.util.Locale
 import javax.swing.JFrame
 
 /** The single application window (ADR-0015): menu bar, editor, console, status bar. */
@@ -19,12 +24,21 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
      * — reads and writes this one store. Everywhere else — tests, `--acceptance` — the panel
      * gets an in-memory one, so nothing writes the real registry behind the user's back.
      */
+    private val language: AppLanguage = LanguagePreference(settings).resolve().also {
+        CoreText.language = it
+        // Widgets built without an explicit label table read UiText.current, which follows
+        // Locale.getDefault(); aligning it keeps the whole window on one language.
+        Locale.setDefault(it.locale)
+    }
+
     val panel = KtsIdlePanel(
         session,
         textSize = TextSize(settings),
         textFace = TextFace(settings),
         editorPreferences = EditorPreferences(settings),
-        dialogDirectories = DialogDirectories(settings)
+        dialogDirectories = DialogDirectories(settings),
+        labels = AppText(language),
+        languagePreference = LanguagePreference(settings)
     )
 
     init {
@@ -68,7 +82,7 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
 
     /** A handed-over path may be gone by the time the request arrives; say so, do not throw. */
     private fun openHandedOver(file: File) {
-        if (file.isFile) open(file) else panel.say("无法打开 ${file.path}")
+        if (file.isFile) open(file) else panel.say(AppText(language).format("frame.cannotOpen", file.path))
     }
 
     private fun bringToFront() {

@@ -4,6 +4,8 @@ import java.awt.Dimension
 import java.awt.Window
 import java.awt.event.KeyEvent
 import java.io.File
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import javax.swing.JDialog
 import javax.swing.KeyStroke
 import ktsidle.app.ui.bindWindowKey
@@ -21,10 +23,11 @@ internal class FindInFilesWindow(
     owner: Window?,
     seed: FindInFilesRequest,
     preferences: SearchPreferences,
-    onOpen: (FileHit) -> Unit
-) : JDialog(owner, "查找在文件里", ModalityType.MODELESS) {
+    onOpen: (FileHit) -> Unit,
+    labels: AppText = UiText.current
+) : JDialog(owner, labels["files.findTitle"], ModalityType.MODELESS) {
 
-    private val panel = FindInFilesPanel(seed, preferences, onOpen)
+    private val panel = FindInFilesPanel(seed, preferences, onOpen, labels)
 
     init {
         contentPane.add(panel)

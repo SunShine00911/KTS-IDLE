@@ -1,5 +1,7 @@
 package ktsidle.core
 
+import ktsidle.core.i18n.CoreText
+
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -167,7 +169,7 @@ class ProcessSession(
         } catch (replaced: SessionReplacedException) {
             throw replaced
         } catch (failure: Exception) {
-            setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
+            setState(SessionState.Unavailable(failure.message ?: CoreText["core.process.startUnavailable"]))
             throw failure
         }
     }
@@ -191,7 +193,7 @@ class ProcessSession(
         } catch (replaced: SessionReplacedException) {
             throw replaced
         } catch (failure: Exception) {
-            setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
+            setState(SessionState.Unavailable(failure.message ?: CoreText["core.process.startUnavailable"]))
             throw failure
         }
     }
@@ -328,7 +330,7 @@ class ProcessSession(
             } catch (replaced: SessionReplacedException) {
                 throw replaced
             } catch (failure: Exception) {
-                setState(SessionState.Unavailable(failure.message ?: "执行进程无法启动"))
+                setState(SessionState.Unavailable(failure.message ?: CoreText["core.process.startUnavailable"]))
                 throw failure
             }
             val gen = synchronized(stateLock) { generation }
@@ -343,7 +345,7 @@ class ProcessSession(
                 onExchangeFailure(target, gen, failure)
             }
             if (synchronized(stateLock) { generation } != gen) {
-                throw SessionReplacedException("请求 #${reply.response.requestId} 已被停止操作作废")
+                throw SessionReplacedException(CoreText.format("core.process.requestCancelled", reply.response.requestId))
             }
             if (!quiet) setState(SessionState.Ready)
             return reply.toResult()
@@ -356,7 +358,7 @@ class ProcessSession(
      */
     private fun onExchangeFailure(target: Child, gen: Long, failure: Exception): Nothing {
         if (synchronized(stateLock) { generation } != gen) {
-            throw SessionReplacedException("执行进程已被替换：${failure.message}")
+            throw SessionReplacedException(CoreText.format("core.process.replacedCause", failure.message))
         }
         if (failure is ProtocolException) {
             // The child is alive and speaking; it sent a frame we refuse. The stream is
@@ -365,8 +367,7 @@ class ProcessSession(
             // single response outgrew the protocol's ceiling (ADR-0042).
             val survived = target.isAlive
             if (survived) target.kill()
-            val notice = "本次结果超过协议单帧上限（${MAX_FRAME_BYTES / (1024 * 1024)} MB），" +
-                "已丢弃该次结果并重置会话"
+            val notice = CoreText.format("core.process.frameTooLargeNotice", MAX_FRAME_BYTES / (1024 * 1024))
             onChildExit(target, target.exitCode(), notice)
             throw SessionCrashedException(notice, failure)
         }
@@ -388,21 +389,21 @@ class ProcessSession(
             onChildExit(
                 target,
                 code,
-                if (survived) "执行进程通信中断，已终止该进程，会话已重置"
-                else "执行进程已退出（code $code），会话已重置"
+                if (survived) CoreText["core.process.commLostReset"]
+                else CoreText.format("core.process.exitedReset", code)
             )
             throw SessionCrashedException(
-                if (survived) "执行进程通信中断，已终止该进程" else "执行进程已退出（code $code）",
+                if (survived) CoreText["core.process.commLostKilled"] else CoreText.format("core.process.exitedShort", code),
                 failure
             )
         }
         if (!target.isAlive) {
             val code = target.exitCode()
             onChildExit(target, code)
-            throw SessionCrashedException("执行进程已退出（code $code）", failure)
+            throw SessionCrashedException(CoreText.format("core.process.exitedShort", code), failure)
         }
         setState(SessionState.Ready)
-        throw IllegalStateException("执行进程通信失败：${failure.message}", failure)
+        throw IllegalStateException(CoreText.format("core.process.communicationFailed", failure.message), failure)
     }
 
     /**
@@ -442,10 +443,10 @@ class ProcessSession(
         child?.takeIf { it.isAlive && matches(requested) }?.let { return it }
         spawnLock.withLock {
             child?.takeIf { it.isAlive && matches(requested) }?.let { return it }
-            check(!closed) { "会话已关闭" }
+            check(!closed) { CoreText["core.process.sessionClosed"] }
             if (requested != null && !matches(requested)) retireChild()
             openChild(initial = startupMillisValue < 0, context = requested ?: currentContext)
-            return child ?: error("执行进程尚未就绪")
+            return child ?: error(CoreText["core.process.notReady"])
         }
     }
 
@@ -485,7 +486,7 @@ class ProcessSession(
             if (closed || generation != gen) {
                 spawned.deathHandled = true
                 spawned.kill()
-                throw SessionReplacedException("执行进程已被替换")
+                throw SessionReplacedException(CoreText["core.process.replaced"])
             }
             child = spawned
         }
@@ -502,17 +503,17 @@ class ProcessSession(
                 generation != gen || closed
             }
             spawned.kill()
-            if (replaced) throw SessionReplacedException("执行进程已被替换")
-            throw IllegalStateException("执行进程预热失败：${failure.message}", failure)
+            if (replaced) throw SessionReplacedException(CoreText["core.process.replaced"])
+            throw IllegalStateException(CoreText.format("core.process.prewarmFailed", failure.message), failure)
         }
         // From here on the connection waits as long as the script does (ADR-0027): 0 means no
         // read timeout, and only stop() may end a request.
         spawned.socket.soTimeout = requestTimeoutMs
-        if (synchronized(stateLock) { generation } != gen) throw SessionReplacedException("执行进程已被替换")
+        if (synchronized(stateLock) { generation } != gen) throw SessionReplacedException(CoreText["core.process.replaced"])
         // A context change is a reset the user must see: variables are gone (ADR-0024).
         val previous = currentContext
         if (previous != null && context != null && !previous.sameAs(context)) {
-            notify(SessionEvent.Notice("运行上下文已改变，会话已重置（文件：${context.displayName}）"))
+            notify(SessionEvent.Notice(CoreText.format("core.process.contextChanged", context.displayName)))
         }
         currentContext = context
         startupMillisValue = (System.nanoTime() - startedAt) / 1_000_000
@@ -543,9 +544,9 @@ class ProcessSession(
         } catch (failure: Exception) {
             recoveryFailures++
             if (recoveryFailures >= MAX_RECOVERY_ATTEMPTS) {
-                val reason = failure.message ?: failure::class.simpleName ?: "未知原因"
+                val reason = failure.message ?: failure::class.simpleName ?: CoreText["core.session.unknownReason"]
                 setState(SessionState.Unavailable(reason))
-                notify(SessionEvent.Notice("执行进程无法恢复：$reason"))
+                notify(SessionEvent.Notice(CoreText.format("core.process.recoveryFailed", reason)))
             } else {
                 submitRecovery()
             }
@@ -559,7 +560,7 @@ class ProcessSession(
     private fun onChildExit(
         target: Child,
         exitCode: Int,
-        message: String = "执行进程已退出（code $exitCode），会话已重置"
+        message: String = CoreText.format("core.process.exitedReset", exitCode)
     ) {
         val owns = synchronized(stateLock) {
             if (closed || child !== target || target.deathHandled) {
@@ -587,6 +588,7 @@ class ProcessSession(
             val started = ProcessBuilder(
                 javaExecutable.absolutePath,
                 "-Dfile.encoding=UTF-8",
+                "-Dktsidle.language=${CoreText.language.tag}",
                 "-cp",
                 childClasspath,
                 mainClass,
@@ -619,7 +621,7 @@ class ProcessSession(
             )
             val childVersion = Frames.readHelloAck(source)
             check(childVersion == PROTOCOL_VERSION) {
-                "执行进程协议版本不匹配：期望 $PROTOCOL_VERSION，实际 $childVersion"
+                CoreText.format("core.process.protocolMismatch", PROTOCOL_VERSION, childVersion)
             }
             // The handshake and the warm-up are still start-up: they keep the start-up budget,
             // not the request budget. A cold compiler answer takes ~3.8 s, and a host that
@@ -632,7 +634,7 @@ class ProcessSession(
             log("[session] cannot start the execution process: ${failure::class.java.name}: ${failure.message}")
             failure.stackTrace.take(LOG_FRAMES).forEach { frame -> log("[session]     at $frame") }
             runCatching { process?.destroyForcibly() }
-            throw IllegalStateException("无法启动执行进程：${failure.message}", failure)
+            throw IllegalStateException(CoreText.format("core.process.startFailed", failure.message), failure)
         } finally {
             runCatching { server.close() }
         }
@@ -717,7 +719,7 @@ private class ReplyReader(private val log: (String) -> Unit) {
         var expected = 0L
         while (true) {
             val frame = Frames.readChildFrame(input)
-                ?: throw EOFException("执行进程关闭了连接（请求 #$requestId）")
+                ?: throw EOFException(CoreText.format("core.process.childClosedRequest", requestId))
             when (frame) {
                 is ChildFrame.Answer -> return Reply(
                     response = frame.response,
@@ -752,12 +754,12 @@ private class ReplyReader(private val log: (String) -> Unit) {
         // A chunk for another request means the two sides disagree about where one request
         // ended; guessing which one is real would corrupt both.
         if (chunk.requestId != requestId) {
-            throw ProtocolException("输出块属于请求 #${chunk.requestId}，当前请求是 #$requestId")
+            throw ProtocolException(CoreText.format("core.process.outputChunkWrongRequest", chunk.requestId, requestId))
         }
         // TCP preserves order, so a gap is a bug on one side. Log it and keep the text:
         // dropping output to punish a counter would punish the user.
         if (chunk.seq != expected) {
-            log("[session] 输出块序号不连续：期望 $expected，收到 ${chunk.seq}")
+            log(CoreText.format("core.process.outputSeqGap", expected, chunk.seq))
         }
         if (output != null) output.accept(chunk.channel, chunk.text) else collected?.add(chunk.channel, chunk.text)
         return chunk.seq + 1

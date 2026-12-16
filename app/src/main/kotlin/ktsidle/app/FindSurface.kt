@@ -1,6 +1,8 @@
 package ktsidle.app
 
 import ktsidle.app.editor.ScriptEditor
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import ktsidle.app.editor.Search
 
 /**
@@ -37,7 +39,10 @@ internal interface FindSurface {
     val canReplace: Boolean
 }
 
-internal class EditorFindSurface(private val editor: ScriptEditor) : FindSurface {
+internal class EditorFindSurface(
+    private val editor: ScriptEditor,
+    private val labels: AppText = UiText.current
+) : FindSurface {
 
     override fun text(): String = editor.text()
 
@@ -46,7 +51,7 @@ internal class EditorFindSurface(private val editor: ScriptEditor) : FindSurface
     override fun selection(): String = editor.selectedText()
 
     override fun find(query: String, options: Search.Options): Search.Result =
-        editor.findResult(query, options)
+        editor.findResult(query, options, labels)
 
     override fun select(range: IntRange) = editor.select(range)
 
@@ -59,7 +64,10 @@ internal class EditorFindSurface(private val editor: ScriptEditor) : FindSurface
     override val canReplace: Boolean = true
 }
 
-internal class ConsoleFindSurface(private val console: ConsoleView) : FindSurface {
+internal class ConsoleFindSurface(
+    private val console: ConsoleView,
+    private val labels: AppText = UiText.current
+) : FindSurface {
 
     /**
      * The console's document, not [ConsoleView.fullText]: folded middles are not in the
@@ -73,7 +81,7 @@ internal class ConsoleFindSurface(private val console: ConsoleView) : FindSurfac
     override fun selection(): String = console.find.selection()
 
     override fun find(query: String, options: Search.Options): Search.Result =
-        Search.find(console.text(), query, options)
+        Search.find(console.text(), query, options, labels)
 
     override fun select(range: IntRange) = console.find.select(range)
 

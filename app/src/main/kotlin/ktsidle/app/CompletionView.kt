@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.awt.GraphicsEnvironment
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -38,7 +40,7 @@ internal interface CompletionView {
  * Non-focusable on purpose — taking focus would move the caret out of the editor the moment
  * Ctrl+Space is pressed. No icons and no documentation pane: the list is the whole feature.
  */
-internal class SwingCompletionView : CompletionView {
+internal class SwingCompletionView(private val labels: AppText = UiText.current) : CompletionView {
 
     override var onPick: (Int) -> Unit = {}
     override var onSelect: (Int) -> Unit = {}
@@ -79,7 +81,7 @@ internal class SwingCompletionView : CompletionView {
     }
 
     private fun createWindow(): JWindow {
-        val rows = completionList(model).apply {
+        val rows = completionList(model, labels).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             // Fixed on purpose: the row geometry of the popup is computed from this font, so it
             // does not follow the body face — a wider face would clip the list (v8-03).
@@ -121,7 +123,7 @@ internal class SwingCompletionView : CompletionView {
  * The candidate list itself, built without a window so its accessible name can be checked
  * headless (v13-03, ADR-0056). The popup adds selection behaviour and geometry on top.
  */
-internal fun completionList(model: ListModel<String>): JList<String> =
+internal fun completionList(model: ListModel<String>, labels: AppText = UiText.current): JList<String> =
     JList(model).apply {
-        accessibleContext.accessibleName = "补全候选"
+        accessibleContext.accessibleName = labels["completion.listName"]
     }

@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import java.io.File
 import java.io.IOException
@@ -34,8 +36,6 @@ object ScriptFiles {
 
     const val EXTENSION = "kts"
     private const val APP_NAME = "KTS IDLE"
-    private const val UNTITLED = "未命名"
-
     /** The line ending a file was written with. The buffer itself only ever holds `\n`. */
     enum class Eol(val separator: String) {
         LF("\n"),
@@ -58,18 +58,23 @@ object ScriptFiles {
      * Reads [file] under [encoding], or under whatever its bytes say when that is null.
      * The bytes never reach this object: [ScriptCodec] owns that half.
      */
-    fun load(file: File, encoding: ScriptEncoding? = null): LoadedScript = ScriptCodec.load(file, encoding)
+    fun load(
+        file: File,
+        encoding: ScriptEncoding? = null,
+        text: AppText = UiText.current
+    ): LoadedScript = ScriptCodec.load(file, encoding, text)
 
     /** The buffer's text for [file]; most callers want [load] because it also reports the EOL. */
-    fun read(file: File): String = load(file).text
+    fun read(file: File, text: AppText = UiText.current): String = load(file, text = text).text
 
     /** Writes [source] with the given line ending and encoding, in LF terms (ticket 33). */
     fun write(
         file: File,
         source: String,
         eol: Eol = Eol.LF,
-        encoding: ScriptEncoding = ScriptEncoding.UTF8
-    ) = file.writeBytes(ScriptCodec.bytesFor(source, eol, encoding))
+        encoding: ScriptEncoding = ScriptEncoding.UTF8,
+        text: AppText = UiText.current
+    ) = file.writeBytes(ScriptCodec.bytesFor(source, eol, encoding, text))
 
     /** Converts a buffer's `\n` into the file's convention; never turns `\r\n` into `\r\r\n`. */
     fun toDisk(source: String, eol: Eol): String = when (eol) {
@@ -105,16 +110,17 @@ object ScriptFiles {
         file: File,
         source: String,
         eol: Eol = Eol.LF,
-        encoding: ScriptEncoding = ScriptEncoding.UTF8
+        encoding: ScriptEncoding = ScriptEncoding.UTF8,
+        text: AppText = UiText.current
     ): SaveOutcome {
         val target = file.absoluteFile
-        val parent = target.parentFile ?: throw IOException("${target.path} 没有父目录")
-        if (!parent.isDirectory) throw IOException("目录不存在：${parent.path}")
+        val parent = target.parentFile ?: throw IOException(text.format("files.noParent", target.path))
+        if (!parent.isDirectory) throw IOException(text.format("files.dirMissing", parent.path))
         val temp = File(parent, "${target.name}.tmp-" + UUID.randomUUID().toString().take(8))
         try {
             // Encoded before the temp file exists too: a character the encoding cannot hold
             // must leave no file behind at all (ADR-0055).
-            temp.writeBytes(ScriptCodec.bytesFor(source, eol, encoding))
+            temp.writeBytes(ScriptCodec.bytesFor(source, eol, encoding, text))
             return try {
                 Files.move(
                     temp.toPath(),
@@ -136,8 +142,8 @@ object ScriptFiles {
     fun withKtsExtension(file: File): File =
         if (file.name.contains('.')) file else File(file.parentFile, "${file.name}.$EXTENSION")
 
-    fun title(file: File?, dirty: Boolean): String {
-        val name = file?.name ?: UNTITLED
+    fun title(file: File?, dirty: Boolean, text: AppText = UiText.current): String {
+        val name = file?.name ?: text["files.untitledName"]
         val marker = if (dirty) "* " else ""
         return "$marker$name — $APP_NAME"
     }

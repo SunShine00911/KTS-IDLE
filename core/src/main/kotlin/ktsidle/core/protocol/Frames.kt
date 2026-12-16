@@ -1,5 +1,7 @@
 package ktsidle.core.protocol
 
+import ktsidle.core.i18n.CoreText
+
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -86,7 +88,7 @@ enum class RequestKind(val code: Byte) {
     companion object {
         fun fromCode(code: Byte): RequestKind =
             entries.firstOrNull { it.code == code }
-                ?: throw ProtocolException("未知的请求类型：$code")
+                ?: throw ProtocolException(CoreText.format("core.protocol.unknownRequestKind", code))
     }
 }
 
@@ -98,7 +100,7 @@ enum class ResponseStatus(val code: Byte) {
     companion object {
         fun fromCode(code: Byte): ResponseStatus =
             entries.firstOrNull { it.code == code }
-                ?: throw ProtocolException("未知的响应状态：$code")
+                ?: throw ProtocolException(CoreText.format("core.protocol.unknownResponseStatus", code))
     }
 }
 
@@ -170,7 +172,7 @@ enum class OutputChannel(val code: Byte) {
     companion object {
         fun fromCode(code: Byte): OutputChannel =
             entries.firstOrNull { it.code == code }
-                ?: throw ProtocolException("未知的输出流：$code")
+                ?: throw ProtocolException(CoreText.format("core.protocol.unknownOutputChannel", code))
     }
 }
 
@@ -248,7 +250,7 @@ object Frames {
         val version = source.readInt()
         val path = source.readString()
         val argCount = source.readInt()
-        if (argCount < 0 || argCount > MAX_ARGS) throw ProtocolException("参数个数超出上限：$argCount")
+        if (argCount < 0 || argCount > MAX_ARGS) throw ProtocolException(CoreText.format("core.protocol.argCountTooLarge", argCount))
         val args = ArrayList<String>(argCount)
         repeat(argCount) { args += source.readString() ?: "" }
         return Hello(token, version, path, args)
@@ -288,7 +290,7 @@ object Frames {
         val payload = readPayload(input) ?: return null
         val source = DataInputStream(payload)
         val tag = source.readByte().toInt()
-        if (tag != TAG_REQUEST) throw ProtocolException("期望请求帧，收到类型 $tag")
+        if (tag != TAG_REQUEST) throw ProtocolException(CoreText.format("core.protocol.expectedRequestFrame", tag))
         val kind = RequestKind.fromCode(source.readByte())
         val requestId = source.readLong()
         // Mirrors writeRequest: Reset is the only kind without a source, path and stdin.
@@ -316,7 +318,7 @@ object Frames {
         val payload = readPayload(input) ?: return null
         val source = DataInputStream(payload)
         val tag = source.readByte().toInt()
-        if (tag != TAG_READ_RESPONSE) throw ProtocolException("期望读回复帧，收到类型 $tag")
+        if (tag != TAG_READ_RESPONSE) throw ProtocolException(CoreText.format("core.protocol.expectedReadResponseFrame", tag))
         val requestId = source.readLong()
         val eof = source.readByte().toInt() != 0
         val line = source.readString()
@@ -347,7 +349,7 @@ object Frames {
             TAG_READ_REQUEST -> ChildFrame.Read(
                 ReadRequest(source.readLong(), source.readString())
             )
-            else -> throw ProtocolException("未知的子进程帧类型：$tag")
+            else -> throw ProtocolException(CoreText.format("core.protocol.unknownChildFrame", tag))
         }
     }
 
@@ -360,7 +362,7 @@ object Frames {
         val payload = readPayload(input) ?: return null
         val source = DataInputStream(payload)
         val tag = source.readByte().toInt()
-        if (tag != TAG_RESPONSE) throw ProtocolException("期望响应帧，收到类型 $tag")
+        if (tag != TAG_RESPONSE) throw ProtocolException(CoreText.format("core.protocol.expectedResponseFrame", tag))
         return readResponseBody(source)
     }
 
@@ -374,13 +376,13 @@ object Frames {
             return null // clean end of stream: the peer closed the connection
         }
         if (length < 0 || length > MAX_FRAME_BYTES) {
-            throw ProtocolException("帧长度超过上限或为负：$length（上限 $MAX_FRAME_BYTES）")
+            throw ProtocolException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
         }
         val payload = ByteArray(length)
         try {
             stream.readFully(payload)
         } catch (eof: EOFException) {
-            throw EOFException("帧被截断：声明 $length 字节，实际不足")
+            throw EOFException(CoreText.format("core.protocol.frameTruncated", length))
         }
         return DataInputStream(payload.inputStream())
     }
@@ -428,7 +430,7 @@ private fun readResponseBody(source: DataInputStream): EvalResponse {
 private fun DataInputStream.readString(): String? {
     val size = readInt()
     if (size < 0) return null
-    if (size > MAX_FRAME_BYTES) throw ProtocolException("字符串长度超过上限：$size")
+    if (size > MAX_FRAME_BYTES) throw ProtocolException(CoreText.format("core.protocol.stringTooLong", size))
     val bytes = ByteArray(size)
     readFully(bytes)
     return String(bytes, Charsets.UTF_8)
@@ -464,7 +466,7 @@ private fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
     sink.flush()
     val payload = buffer.toByteArray()
     if (payload.size > MAX_FRAME_BYTES) {
-        throw ProtocolException("帧超过上限：${payload.size} > $MAX_FRAME_BYTES")
+        throw ProtocolException(CoreText.format("core.protocol.frameTooLarge", payload.size, MAX_FRAME_BYTES))
     }
     DataOutputStream(out).apply {
         writeInt(payload.size)

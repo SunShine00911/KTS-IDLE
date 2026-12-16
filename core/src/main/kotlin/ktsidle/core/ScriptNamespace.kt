@@ -1,5 +1,7 @@
 package ktsidle.core
 
+import ktsidle.core.i18n.CoreText
+
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -154,7 +156,7 @@ object ScriptNamespace {
         ) ?: return null
         val base = CallTip.forMethod(name, first)
         val extra = methods.size - 1
-        return if (extra > 0) "$base（还有 $extra 个重载）" else base
+        return if (extra > 0) CoreText.format("core.namespace.overloads", base, extra) else base
     }
 
     /**

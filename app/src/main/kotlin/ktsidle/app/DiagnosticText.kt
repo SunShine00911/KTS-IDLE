@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
@@ -29,15 +31,16 @@ data class DiagnosticLine(
  */
 object DiagnosticText {
 
-    fun render(diagnostic: ScriptDiagnostic): List<DiagnosticLine> =
-        listOf(headline(diagnostic)) + diagnostic.frames.map { frameLine(diagnostic.path, it) }
+    fun render(diagnostic: ScriptDiagnostic, text: AppText = UiText.current): List<DiagnosticLine> =
+        listOf(headline(diagnostic, text)) + diagnostic.frames.map { frameLine(diagnostic.path, it, text) }
 
-    private fun headline(diagnostic: ScriptDiagnostic): DiagnosticLine {
+    private fun headline(diagnostic: ScriptDiagnostic, text: AppText): DiagnosticLine {
         val line = diagnostic.line
         if (line != null) {
             // The position itself is the link: S3 asks that a compile error can be clicked
             // through to the same line and column the compiler reported.
-            val position = "行 $line" + (diagnostic.column?.let { ", 列 $it" } ?: "")
+            val position = text.format("diagnostic.line", line) +
+                (diagnostic.column?.let { text.format("console.positionColumn", it) } ?: "")
             return DiagnosticLine(
                 listOf(
                     Segment(position, JumpTarget(diagnostic.path, line, diagnostic.column)),
@@ -47,11 +50,11 @@ object DiagnosticText {
         }
         // A failure with frames is an exception: the type already says what went wrong, and
         // an extra "错误:" in front would just be noise. Everything else keeps the prefix.
-        val text = if (diagnostic.frames.isEmpty()) "错误: ${diagnostic.message}" else diagnostic.message
-        return DiagnosticLine(listOf(Segment(text)))
+        val plain = if (diagnostic.frames.isEmpty()) text.format("diagnostic.errorPrefix", diagnostic.message) else diagnostic.message
+        return DiagnosticLine(listOf(Segment(plain)))
     }
 
-    private fun frameLine(path: String?, frame: ScriptFrame): DiagnosticLine {
+    private fun frameLine(path: String?, frame: ScriptFrame, text: AppText): DiagnosticLine {
         val name = "${frame.className}.${frame.methodName}"
         val number = frame.line
         val file = frame.fileName
@@ -61,7 +64,11 @@ object DiagnosticText {
             // Kept, but marked: "your code called commons-lang here" is useful, a wall of
             // library frames pretending to be your own code is not.
             val suffix = location?.let { " ($it)" } ?: ""
-            return DiagnosticLine(listOf(Segment("  [库] at $name$suffix")), isFrame = true, isLibrary = true)
+            return DiagnosticLine(
+                listOf(Segment(text.format("diagnostic.libraryFrame", name, suffix))),
+                isFrame = true,
+                isLibrary = true
+            )
         }
         if (location == null || number == null) {
             return DiagnosticLine(listOf(Segment("  at $name")), isFrame = true)
@@ -77,6 +84,6 @@ object DiagnosticText {
     }
 
     /** Fallback for sinks that only take text: same words, no links. */
-    fun plainText(diagnostic: ScriptDiagnostic): String =
-        render(diagnostic).joinToString("") { it.text + "\n" }
+    fun plainText(diagnostic: ScriptDiagnostic, text: AppText = UiText.current): String =
+        render(diagnostic, text).joinToString("") { it.text + "\n" }
 }

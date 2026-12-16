@@ -1,5 +1,7 @@
 package ktsidle.core.host
 
+import ktsidle.core.i18n.CoreText
+
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -241,7 +243,7 @@ private class ParentLink(private val input: DataInputStream, private val output:
     fun read(prompt: String?): InputLine {
         synchronized(output) { HostFrames.writeReadRequest(output, ReadRequest(requestId, prompt)) }
         val response = Frames.readReadResponse(input)
-            ?: throw EOFException("父进程关闭了连接（读请求 #$requestId）")
+            ?: throw EOFException(CoreText.format("core.host.parentClosedRead", requestId))
         return InputLine(response.line, response.eof)
     }
 }

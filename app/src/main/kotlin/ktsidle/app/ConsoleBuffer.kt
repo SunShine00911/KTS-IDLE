@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 /**
  * How one console line is drawn. The vocabulary lives here, next to the model, so the model
@@ -42,12 +44,13 @@ data class ConsoleLine(val text: String, val style: ConsoleLineStyle)
  */
 class ConsoleBuffer(
     private val foldAfter: Int = FOLD_AFTER,
-    private val headLines: Int = HEAD_LINES
+    private val headLines: Int = HEAD_LINES,
+    private val labels: AppText = UiText.current
 ) {
 
     init {
-        require(headLines >= 1) { "至少要保留首行，实际 $headLines" }
-        require(foldAfter > headLines + 1) { "阈值 $foldAfter 行容不下首行与尾部" }
+        require(headLines >= 1) { labels.format("console.headLinesMin", headLines) }
+        require(foldAfter > headLines + 1) { labels.format("console.foldThreshold", foldAfter) }
     }
 
     private val lines = ArrayList<ConsoleLine>()
@@ -88,7 +91,7 @@ class ConsoleBuffer(
         if (!folded) return ArrayList(lines)
         return buildList {
             addAll(lines.subList(0, headLines))
-            add(ConsoleLine(hintText(hiddenCount), ConsoleLineStyle.Hint))
+            add(ConsoleLine(hintText(hiddenCount, labels), ConsoleLineStyle.Hint))
             addAll(lines.subList(lines.size - tailCount, lines.size))
         }
     }
@@ -154,6 +157,7 @@ class ConsoleBuffer(
         /** One line of head, so a reader can tell what the output started with. */
         const val HEAD_LINES = 1
 
-        fun hintText(hidden: Int): String = "…… 已折叠 $hidden 行，点击展开 ……\n"
+        fun hintText(hidden: Int, text: AppText = UiText.current): String =
+            text.format("console.foldHint", hidden)
     }
 }

@@ -1,5 +1,7 @@
 package ktsidle.core
 
+import ktsidle.core.i18n.CoreText
+
 import org.jetbrains.kotlin.cli.common.repl.IReplStageState
 import org.jetbrains.kotlin.cli.common.repl.ReplCodeLine
 import org.jetbrains.kotlin.cli.common.repl.ReplCompileResult
@@ -301,11 +303,11 @@ class DefaultKtsSession(
     override val state: SessionState = SessionState.Ready
 
     override fun stop(): Nothing = throw UnsupportedOperationException(
-        "进程内会话无法硬停：求值在调用线程上同步进行，杀不掉。请使用 ProcessSession（ADR-0023）。"
+        CoreText["core.inProcess.noStop"]
     )
 
     override fun restart(): Nothing = throw UnsupportedOperationException(
-        "进程内会话无法重启：请使用 reset() 清空变量，或改用 ProcessSession（ADR-0023）。"
+        CoreText["core.inProcess.noRestart"]
     )
 
     override fun addListener(listener: (SessionEvent) -> Unit): AutoCloseable = AutoCloseable { }
@@ -376,10 +378,10 @@ class DefaultKtsSession(
             // what was thrown or where (ticket 04).
             is ReplEvalResult.Error.Runtime -> errors += runtimeDiagnostic(evaluated, injectedLines, path, scope)
             is ReplEvalResult.Error -> errors += parseDiagnostics(evaluated.message, injectedLines, path, scope)
-            is ReplEvalResult.HistoryMismatch -> errors += ScriptDiagnostic("会话历史不匹配")
+            is ReplEvalResult.HistoryMismatch -> errors += ScriptDiagnostic(CoreText["core.session.historyMismatch"])
             is ReplEvalResult.Incomplete -> {
                 incomplete = true
-                errors += ScriptDiagnostic("会话输入不完整")
+                errors += ScriptDiagnostic(CoreText["core.session.incompleteInput"])
             }
             else -> Unit
         }
@@ -471,7 +473,7 @@ class DefaultKtsSession(
             val coordinate = DEPENDS_ON.find(trimmed)?.groupValues?.get(1) ?: return null
             if (MavenCoordinate.parse(coordinate) != null) return null
             return ScriptDiagnostic(
-                message = "依赖坐标格式无效：'$coordinate'，应为 group:artifact:version",
+                message = CoreText.format("core.depends.invalidCoordinate", coordinate),
                 path = path,
                 line = line.coerceAtLeast(1)
             )
@@ -542,7 +544,7 @@ class DefaultKtsSession(
         private fun clarify(message: String): String {
             val coordinate = UNRESOLVED_FILE.find(message)?.groupValues?.get(1) ?: return message
             if (MavenCoordinate.parse(coordinate) == null) return message
-            return "依赖解析失败：找不到 '$coordinate'。请检查坐标版本，或确认仓库可访问（离线时需已缓存）。"
+            return CoreText.format("core.depends.resolveFailed", coordinate)
         }
 
         /**

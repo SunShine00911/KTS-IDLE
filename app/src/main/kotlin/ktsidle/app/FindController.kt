@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 import ktsidle.app.editor.Search
 import ktsidle.app.editor.ScriptEditor
 import java.awt.KeyboardFocusManager
@@ -29,7 +32,8 @@ internal class FindController(
     /** One sentence for the status bar. */
     private val report: (String) -> Unit,
     /** A dialog, for the two cases the status bar would be too quiet for. */
-    private val notice: (String) -> Unit
+    private val notice: (String) -> Unit,
+    private val labels: AppText = UiText.current
 ) {
 
     /** Matches of the current query in the current tab, and which one the caret sits on. */
@@ -78,7 +82,7 @@ internal class FindController(
         val mayReplace = replacing && surface().canReplace
         bar.showReplacing(mayReplace)
         // A dialog here would be louder than the news: the bar simply does not grow a row.
-        if (replacing && !mayReplace) report(CONSOLE_READ_ONLY_REPLACE)
+        if (replacing && !mayReplace) report(labels["find.consoleReadOnly"])
         bar.focusQuery()
         refresh()
     }
@@ -102,11 +106,11 @@ internal class FindController(
         refreshSource()
         val selected = surface().selection()
         if (selected.isBlank()) {
-            notice("先选中要查找的文本")
+            notice(labels["find.selectTextFirst"])
             return
         }
         if ('\n' in selected) {
-            notice("选中的内容跨多行，查找框只接受单行")
+            notice(labels["find.selectionMultiline"])
             return
         }
         bar.setQuery(selected)
@@ -136,7 +140,7 @@ internal class FindController(
         if (target < 0) {
             // Nothing moved, so the counter still says where the caret is. Saying it out loud is
             // the whole point of the switch: silence here reads as "the file has no other match".
-            report(if (forward) "已到文件尾，未环绕" else "已到文件开头，未环绕")
+            report(if (forward) labels["find.atEnd"] else labels["find.atStart"])
             return
         }
         index = target
@@ -188,13 +192,13 @@ internal class FindController(
         refreshSource()
         ensureMatches()
         surface().highlight(matches)
-        report(if (matches.isEmpty()) "没有匹配" else "共 ${matches.size} 处匹配")
+        report(if (matches.isEmpty()) labels["find.noMatch"] else labels.format("find.matchCount", matches.size))
         updateCounter()
     }
 
     private fun replaceOne() {
         if (!surface().canReplace) {
-            report(CONSOLE_READ_ONLY_REPLACE)
+            report(labels["find.consoleReadOnly"])
             return
         }
         ensureMatches()
@@ -211,25 +215,25 @@ internal class FindController(
 
     private fun replaceAll() {
         if (!surface().canReplace) {
-            report(CONSOLE_READ_ONLY_REPLACE)
+            report(labels["find.consoleReadOnly"])
             return
         }
         ensureMatches()
         if (matches.isEmpty()) {
             val failure = error
-            report(failure ?: "没有匹配")
+            report(failure ?: labels["find.noMatch"])
             return
         }
         val text = currentEditor().text()
         val template = bar.replacement()
         val edits = matches.map { it to Search.expandAt(text, compiled, it, template) }
         val count = currentEditor().replaceAll(edits)
-        report("已替换 $count 处")
+        report(labels.format("find.replacedCount", count))
         refresh()
     }
 
     private fun surface(): FindSurface =
-        if (inConsole) ConsoleFindSurface(console) else EditorFindSurface(currentEditor())
+        if (inConsole) ConsoleFindSurface(console, labels) else EditorFindSurface(currentEditor(), labels)
 
     /** `F3` and the bar's buttons follow the keyboard, unless the keyboard is in the bar. */
     private fun refreshSource() {
@@ -242,8 +246,4 @@ internal class FindController(
         return SwingUtilities.isDescendingFrom(owner, bar)
     }
 
-    private companion object {
-        /** Says why the replace row stayed shut; the console is read-only (ADR-0019). */
-        const val CONSOLE_READ_ONLY_REPLACE = "控制台只读，没有替换"
-    }
 }

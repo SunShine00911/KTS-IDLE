@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.core.i18n.AppLanguage
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.LanguagePreference
 import ktsidle.core.ProcessSession
 import java.io.File
 import javax.swing.JOptionPane
@@ -63,10 +66,11 @@ private fun launch(args: List<String>) {
         exitProcess(code)
     }
 
+    val text = AppText(LanguagePreference().resolve())
     val acceptance = try {
-        AcceptanceOptions.parse(args)
+        AcceptanceOptions.parse(args, text)
     } catch (invalid: IllegalArgumentException) {
-        System.err.println("参数错误：${invalid.message}")
+        System.err.println(text.format("main.argError", invalid.message))
         exitProcess(2)
     }
     if (acceptance != null) {
@@ -80,7 +84,7 @@ private fun launch(args: List<String>) {
     }
 
     SwingUtilities.invokeLater {
-        runCatching { startWindow(args) }.onFailure(::reportStartupFailure)
+        runCatching { startWindow(args, text) }.onFailure { reportStartupFailure(it, text) }
     }
 }
 
@@ -88,21 +92,18 @@ private fun launch(args: List<String>) {
  * The window never appeared, so the only way to say why is a dialog. It carries the log
  * path: a user can paste that, and a stack they cannot see is worthless.
  */
-private fun reportStartupFailure(error: Throwable) {
+private fun reportStartupFailure(error: Throwable, text: AppText) {
     AppLog.report("start-up failed", error)
     val log = AppLog.location
-    val message = buildString {
-        append("KTS Idle 没能启动：")
-        append(error.message ?: error::class.java.simpleName)
-        append("\n\n")
-        if (log != null) {
-            append("日志：${log.absolutePath}\n把这份日志发出来可以定位原因。")
-        } else {
-            append("日志文件没能创建；用 bin\\kts-idle.bat --console 启动可以看到控制台输出。")
-        }
+    val reason = error.message ?: error::class.java.simpleName
+    val message = if (log != null) {
+        text.format("main.startupFailedBody", reason, log.absolutePath)
+    } else {
+        val windows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+        text.format(if (windows) "main.startupFailedNoLog" else "main.startupFailedNoLogPlain", reason)
     }
     runCatching {
-        JOptionPane.showMessageDialog(null, message, "KTS Idle 启动失败", JOptionPane.ERROR_MESSAGE)
+        JOptionPane.showMessageDialog(null, message, text["main.startupFailedTitle"], JOptionPane.ERROR_MESSAGE)
     }.onFailure { dialogFailure ->
         // If the look-and-feel is what broke, the dialog cannot open either; the log can.
         AppLog.report("start-up dialog failed", dialogFailure)
@@ -118,7 +119,7 @@ private fun reportStartupFailure(error: Throwable) {
  * exists; that early request is one the user just made, so it waits on the event thread
  * instead of being dropped.
  */
-private fun startWindow(args: List<String>) {
+private fun startWindow(args: List<String>, text: AppText) {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
 
     val session = ProcessSession()
@@ -130,8 +131,8 @@ private fun startWindow(args: List<String>) {
     val claim = Instance.own(home) { command -> SwingUtilities.invokeLater { window?.accept(command) } }
     when (claim) {
         is Claim.Held -> Unit
-        Claim.Taken -> exitProcess(refuse(home, args))
-        is Claim.Unavailable -> System.err.println("无法建立单实例锁（${claim.reason}）；本次照常启动")
+        Claim.Taken -> exitProcess(refuse(home, args, text))
+        is Claim.Unavailable -> System.err.println(text.format("main.lockUnavailable", claim.reason))
     }
 
     // ADR-0024: no warm-up at start-up. The process is spawned once a document is bound
@@ -153,26 +154,27 @@ private fun startWindow(args: List<String>) {
  * Exit code 0 when the holder accepted the request (the command the user typed did take
  * effect, even though this process did not become the instance), 3 when it did not.
  */
-private fun refuse(home: File, args: List<String>): Int {
+private fun refuse(home: File, args: List<String>, text: AppText): Int {
     val requested = args.firstOrNull()?.let(::File)
     val handed = Instance.handOver(home, requested?.let { Instance.openCommand(it.absolutePath) } ?: Instance.RAISE)
     if (handed) return 0
 
     val holder = Instance.holder(home)
+    val chinese = text.language == AppLanguage.ZH_CN
     val who = listOfNotNull(
         holder?.pid?.let { "pid $it" },
         holder?.host,
-        holder?.since?.let { "$it 启动" }
-    ).joinToString("，")
-    val presence = if (who.isEmpty()) "" else "（$who）"
+        holder?.since?.let { text.format("main.instanceWhoStarted", it) }
+    ).joinToString(if (chinese) "，" else ", ")
+    val presence = if (who.isEmpty()) "" else if (chinese) "（$who）" else " ($who)"
     val outcome = if (requested != null) {
-        "这次没能把 ${requested.name} 交给它，请在那个窗口里打开。"
+        text.format("main.handOverFailed", requested.name)
     } else {
-        "本次启动已取消，切换到那个窗口即可。"
+        text["main.launchCancelled"]
     }
     JOptionPane.showMessageDialog(
         null,
-        "KTS Idle 已在运行$presence。$outcome",
+        text.format("main.alreadyRunning", presence, outcome),
         "KTS Idle",
         JOptionPane.INFORMATION_MESSAGE
     )

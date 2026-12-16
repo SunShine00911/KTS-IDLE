@@ -1,5 +1,9 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.LanguageChoice
+import ktsidle.app.i18n.LanguagePreference
+import ktsidle.app.i18n.UiText
 import ktsidle.app.editor.IndentStyle
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.editor.Search
@@ -100,19 +104,26 @@ class KtsIdlePanel(
      * Where Open and Save As start (ticket v4-06). In-memory by default so tests never write
      * the user's registry; `IdleFrame` passes the stored one.
      */
-    private val dialogDirectories: DialogDirectories = DialogDirectories()
+    private val dialogDirectories: DialogDirectories = DialogDirectories(),
+    /**
+     * The language the window is drawn in (ADR-0057). In-memory by default so a test panel
+     * does not read or write the user's registry; `IdleFrame` passes the stored preference.
+     */
+    private val labels: AppText = UiText.current,
+    private val languagePreference: LanguagePreference = LanguagePreference(MemorySettings())
 ) : JPanel(BorderLayout()) {
 
-    private val console = ConsoleView(textSize, textFace)
+    private val console = ConsoleView(textSize, textFace, labels)
     private val controller = SessionController(
         session,
         console,
         executor,
         onRunningChanged = { running -> runOnEdt { setRunning(running) } },
         onStateChanged = { state -> runOnEdt { showState(state) } },
-        onWaitingForInput = { waiting -> runOnEdt { waitingForInput(waiting) } }
+        onWaitingForInput = { waiting -> runOnEdt { waitingForInput(waiting) } },
+        labels = labels
     )
-    private val replInput = ReplInput(textSize, textFace).apply {
+    private val replInput = ReplInput(textSize, textFace, labels).apply {
         onSubmit = { submitRepl(it) }
         onEndInput = { endScriptInput() }
     }
@@ -121,12 +132,13 @@ class KtsIdlePanel(
      * rather than holding one, so a tab switch cannot leave it on the tab that was in front.
      */
     private val find = FindController(
-        bar = FindBar().apply { isVisible = false },
+        bar = FindBar(labels).apply { isVisible = false },
         console = console,
         currentEditor = { currentTab().editor },
         holdsConsole = { consoleHasFocus() },
         report = { message -> statusLabel.text = message },
-        notice = { message -> reportNotice(message) }
+        notice = { message -> reportNotice(message) },
+        labels = labels
     )
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
@@ -143,13 +155,13 @@ class KtsIdlePanel(
         focusTraversalKeysEnabled = false
         // ADR-0056: page titles name the individual tabs; the strip itself needs a name so
         // a tree walk can tell which page list it is looking at.
-        accessibleContext.accessibleName = "文档标签"
+        accessibleContext.accessibleName = labels["panel.tabsName"]
     }
 
     /** The documents, their headers and their typing aids, kept in step in one place. */
-    private val tabSet = TabSet(tabs)
+    private val tabSet = TabSet(tabs, labels)
 
-    private val statusLabel = chromeLabel("就绪")
+    private val statusLabel = chromeLabel(labels["panel.ready"])
 
     /**
      * Who the live session belongs to, kept on screen at all times (ADR-0032). The console
@@ -157,7 +169,7 @@ class KtsIdlePanel(
      * previous document's variables, and until this label existed the only clue was a notice
      * printed at the moment of the switch — which is exactly when the user was not looking.
      */
-    private val sessionLabel = chromeLabel(SESSION_NONE, left = 0)
+    private val sessionLabel = chromeLabel(labels["panel.sessionNone"], left = 0)
 
     /** Startup is the one wait with no output to watch; a moving bar says "still working". */
     private val busyBar = JProgressBar().apply {
@@ -166,7 +178,7 @@ class KtsIdlePanel(
         isBorderPainted = false
         preferredSize = Dimension(72, 8)
         maximumSize = Dimension(72, 8)
-        accessibleContext.accessibleName = "启动进度"
+        accessibleContext.accessibleName = labels["panel.progressName"]
     }
     /**
      * Cursor position (ticket 11). A separate label from [statusLabel] because the two say
@@ -200,14 +212,14 @@ class KtsIdlePanel(
     /** Notified whenever the window title would change. */
     var onTitleChanged: (String) -> Unit = {}
 
-    val runAction: Action = action("运行脚本", KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
+    val runAction: Action = action(labels["action.run"], KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0)) { runCurrentScript() }
     /**
      * Ticket 08. `Ctrl+F5` rather than the ticket's `Shift+F5`: that binding is Stop and has
      * been since ticket 02, and moving a shipped accelerator would break the one shortcut a
      * user reaches for while a script is stuck.
      */
     val runWithArgumentsAction: Action = action(
-        "带参数运行…",
+        labels["action.runWithArgs"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F5, menuShortcut)
     ) { runWithArguments() }
     /**
@@ -215,64 +227,65 @@ class KtsIdlePanel(
      * is where a Kotlin user's hand already goes when they want "does this even build".
      */
     val checkAction: Action = action(
-        "检查（只编译）",
+        labels["action.check"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F9, menuShortcut)
     ) { checkCurrentScript() }
     val stopAction: Action = action(
-        "停止并重置会话",
+        labels["action.stop"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F5, KeyEvent.SHIFT_DOWN_MASK)
     ) { stopRun() }.apply { isEnabled = false }
     val restartAction: Action = action(
-        "重启会话",
+        labels["action.restart"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F5, KeyEvent.SHIFT_DOWN_MASK or menuShortcut)
     ) { restartSession() }
-    val resetAction: Action = action("重置会话", KeyStroke.getKeyStroke(KeyEvent.VK_R, menuShortcut)) { resetSession() }
+    val resetAction: Action = action(labels["action.reset"], KeyStroke.getKeyStroke(KeyEvent.VK_R, menuShortcut)) { resetSession() }
     val sendToReplAction: Action = action(
-        "发送到 REPL",
+        labels["action.sendToRepl"],
         KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuShortcut)
     ) { sendSelectionToRepl() }
-    val clearOutputAction: Action = action("清空控制台", null) { controller.clearOutput() }
-    val zoomInAction: Action = action("放大字号", KeyStroke.getKeyStroke(KeyEvent.VK_EQUALS, menuShortcut)) {
+    val clearOutputAction: Action = action(labels["action.clearConsole"], null) { controller.clearOutput() }
+    val zoomInAction: Action = action(labels["action.zoomIn"], KeyStroke.getKeyStroke(KeyEvent.VK_EQUALS, menuShortcut)) {
         zoomBy(1)
     }
-    val zoomOutAction: Action = action("缩小字号", KeyStroke.getKeyStroke(KeyEvent.VK_MINUS, menuShortcut)) {
+    val zoomOutAction: Action = action(labels["action.zoomOut"], KeyStroke.getKeyStroke(KeyEvent.VK_MINUS, menuShortcut)) {
         zoomBy(-1)
     }
-    val resetZoomAction: Action = action("重置字号", KeyStroke.getKeyStroke(KeyEvent.VK_0, menuShortcut)) {
+    val resetZoomAction: Action = action(labels["action.resetZoom"], KeyStroke.getKeyStroke(KeyEvent.VK_0, menuShortcut)) {
         resetFontSize()
     }
-    val newTabAction: Action = action("新建标签", KeyStroke.getKeyStroke(KeyEvent.VK_T, menuShortcut)) { newScript() }
-    val closeTabAction: Action = action("关闭标签", KeyStroke.getKeyStroke(KeyEvent.VK_W, menuShortcut)) { closeCurrentTab() }
+    val newTabAction: Action = action(labels["action.newTab"], KeyStroke.getKeyStroke(KeyEvent.VK_T, menuShortcut)) { newScript() }
+    val closeTabAction: Action =
+        action(labels["action.closeTab"], KeyStroke.getKeyStroke(KeyEvent.VK_W, menuShortcut)) { closeCurrentTab() }
     val saveCopyAction: Action = action(
-        "保存副本…",
+        labels["action.saveCopy"],
         KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.ALT_DOWN_MASK)
     ) { saveCopyAs() }
-    val convertToUtf8Action: Action = action("转存为 UTF-8", null) { convertToUtf8() }
+    val convertToUtf8Action: Action = action(labels["action.convertToUtf8"], null) { convertToUtf8() }
 
     /**
      * ADR-0055: the four ways to re-read a file, one per value of [ScriptEncoding]. No keys —
      * IDLE's `[EditorWindow] encoding` is a setting, not a command, and nothing here is worth
      * a global shortcut.
      */
-    private val reopenMenu = JMenu("以编码重新打开").apply {
+    private val reopenMenu = JMenu(labels["mainMenu.reopenAs"]).apply {
         ScriptEncoding.rereadable.forEach { encoding ->
-            add(item(action("以 ${encoding.label} 重新打开", null) { reopenAs(encoding) }))
+            add(item(action(labels.format("mainMenu.reopenAsEncoding", encoding.label), null) { reopenAs(encoding) }))
         }
     }
     private val convertToUtf8Item = JMenuItem(convertToUtf8Action)
-    val openAction: Action = action("打开…", KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcut)) {
-        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel, dialogDirectories)?.let(::loadScript)
+    val openAction: Action = action(labels["action.open"], KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcut)) {
+        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel, dialogDirectories, labels)?.let(::loadScript)
     }
-    val saveAction: Action = action("保存", KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut)) { saveScript() }
+    val saveAction: Action = action(labels["action.save"], KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut)) { saveScript() }
     val saveAsAction: Action = action(
-        "另存为…",
+        labels["action.saveAs"],
         KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.SHIFT_DOWN_MASK)
     ) { saveDocumentAs(currentTab()) }
-    val quitAction: Action = action("退出", KeyStroke.getKeyStroke(KeyEvent.VK_Q, menuShortcut)) {
+    val quitAction: Action = action(labels["action.quit"], KeyStroke.getKeyStroke(KeyEvent.VK_Q, menuShortcut)) {
         requestCloseThroughWindow()
     }
 
-    private val recentMenu = JMenu("最近打开")
+    private val recentMenu = JMenu(labels["mainMenu.recent"])
 
     /**
      * Built on first use rather than during construction. [buildMenuBar] reads the action
@@ -330,11 +343,12 @@ class KtsIdlePanel(
 
     private fun addTab(): EditorTab {
         val tab = EditorTab(
-            ScriptEditor(textSize, textFace).apply {
+            ScriptEditor(textSize, textFace, labels).apply {
                 setLineNumbersVisible(editorPreferences.lineNumbers)
                 setCodeContextVisible(editorPreferences.codeContext)
                 setIndentWidth(editorPreferences.indentWidth)
-            }
+            },
+            labels
         )
         tab.editor.onModified = { tabEdited(tab) }
         // Both callbacks read the *current* tab at fire time rather than capturing this one:
@@ -369,6 +383,7 @@ class KtsIdlePanel(
         request = { qualifier, answer ->
             controller.complete(qualifier) { names -> runOnEdt { answer(names) } }
         },
+        labels = labels,
         onOpen = ::closeCallTips
     )
 
@@ -446,7 +461,7 @@ class KtsIdlePanel(
      */
     internal var openBrowser: (java.net.URI) -> Unit = { uri ->
         if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-            throw UnsupportedOperationException("当前系统没有可用的浏览器")
+            throw UnsupportedOperationException(labels["panel.browserUnavailable"])
         }
         Desktop.getDesktop().browse(uri)
     }
@@ -459,9 +474,9 @@ class KtsIdlePanel(
     internal fun openKotlinDocs() {
         try {
             openBrowser(KOTLIN_DOCS)
-            statusLabel.text = "已在浏览器打开 Kotlin 文档"
+            statusLabel.text = labels["panel.docsOpened"]
         } catch (failure: Exception) {
-            reportNotice("无法打开浏览器，请手动访问 $KOTLIN_DOCS（${failure.message ?: failure::class.simpleName}）")
+            reportNotice(labels.format("panel.docsOpenFailed", KOTLIN_DOCS, failure.message ?: failure::class.simpleName))
         }
     }
 
@@ -469,7 +484,7 @@ class KtsIdlePanel(
      * Help → 快捷键. The rows are read off the menu bar plus the bindings that no longer have
      * a menu (ADR-0031), so the dialog cannot promise a key the app does not bind.
      */
-    internal fun shortcutEntries(): List<ShortcutEntry> = menuShortcuts(menuBar) + windowShortcuts()
+    internal fun shortcutEntries(): List<ShortcutEntry> = menuShortcuts(menuBar) + windowShortcuts(labels)
 
     internal fun openShortcuts() {
         displayShortcuts(shortcutEntries())
@@ -480,20 +495,20 @@ class KtsIdlePanel(
      * is how they assert what the dialog would list.
      */
     internal var displayShortcuts: (List<ShortcutEntry>) -> Unit = { entries ->
-        showShortcutReference(this, entries)
+        showShortcutReference(this, entries, labels)
     }
 
     /**
      * Help → 使用说明 (ticket 41). Offline by construction: the document is generated here,
      * the only live part is the shortcut table read off the menu bar.
      */
-    internal fun openHelp() = displayHelp(HelpText.html(shortcutEntries(), About.version))
+    internal fun openHelp() = displayHelp(HelpText.html(shortcutEntries(), About.version(labels), labels))
 
-    internal var displayHelp: (String) -> Unit = { html -> showHelpWindow(this, html) }
+    internal var displayHelp: (String) -> Unit = { html -> showHelpWindow(this, html, labels) }
 
     /** Ticket 03: Shift+F1 looks up the word under the caret (IDLE's context help). */
     val contextHelpAction: Action = action(
-        "查阅当前词",
+        labels["action.contextHelp"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F1, KeyEvent.SHIFT_DOWN_MASK)
     ) { contextHelp() }
 
@@ -507,10 +522,10 @@ class KtsIdlePanel(
         val selection = tab.editor.selectedText().takeIf { it.isNotBlank() && '\n' !in it }
         val word = selection ?: Words.at(tab.editor.text(), tab.editor.caretOffset())
         if (word == null) {
-            statusLabel.text = "光标下没有可查的词"
+            statusLabel.text = labels["panel.noWordUnderCaret"]
             return
         }
-        openInBrowser(ContextHelp.uri(word), "已在浏览器搜索 $word（kotlinlang.org）")
+        openInBrowser(ContextHelp.uri(word), labels.format("panel.searchedWeb", word))
     }
 
     /**
@@ -525,7 +540,7 @@ class KtsIdlePanel(
             // A modal dialog for "I could not open a browser" is worse than the address itself:
             // the address is what the user needs, and the console is where addresses live.
             console.appendNotice(
-                "无法打开浏览器，请手动访问 $uri（${failure.message ?: failure::class.simpleName}）"
+                labels.format("panel.uriOpenFailed", uri, failure.message ?: failure::class.simpleName)
             )
         }
     }
@@ -534,7 +549,12 @@ class KtsIdlePanel(
     internal fun openAbout() = displayAbout()
 
     internal var displayAbout: () -> Unit = {
-        JOptionPane.showMessageDialog(this, About.text(), "关于 ${About.NAME}", JOptionPane.INFORMATION_MESSAGE)
+        JOptionPane.showMessageDialog(
+            this,
+            About.text(labels),
+            labels.format("about.dialogTitle", About.NAME),
+            JOptionPane.INFORMATION_MESSAGE
+        )
     }
 
     /** Closes [tab], asking first when it holds unsaved edits. Returns false on cancel. */
@@ -626,7 +646,7 @@ class KtsIdlePanel(
 
     fun documentTitle(): String {
         val tab = currentTab()
-        return ScriptFiles.title(tab.file, tab.isDirty)
+        return ScriptFiles.title(tab.file, tab.isDirty, labels)
     }
 
     fun consoleText(): String = console.text()
@@ -649,13 +669,13 @@ class KtsIdlePanel(
             if (!untitled.isDirty) {
                 // The placeholder from startup (or from closing the last tab) is already the
                 // blank document the user asked for. Saying so beats doing nothing visible.
-                statusLabel.text = "已有一个空白文档"
+                statusLabel.text = labels["panel.alreadyBlank"]
                 return
             }
             // It holds work, so it is a document the user wants to keep; it gets the name it
             // was going to need anyway, and New then starts from an actually blank page.
             if (!saveDocumentAs(untitled)) {
-                statusLabel.text = "未命名文档只能有一个：请先为它命名"
+                statusLabel.text = labels["panel.untitledOnlyOne"]
                 return
             }
         }
@@ -676,14 +696,15 @@ class KtsIdlePanel(
             return
         }
         val loaded = try {
-            ScriptFiles.load(file)
+            ScriptFiles.load(file, text = labels)
         } catch (undecodable: UndecodableException) {
             // ADR-0055: not UTF-8 is no longer a refusal. GB18030 is offered once — opening
             // writes nothing, but the next save writes back with the tab's encoding.
             openWithAskedEncoding(file, undecodable) ?: return
         } catch (failure: Exception) {
-            statusLabel.text = "无法打开 ${file.name}：${failure.message ?: "未知原因"}"
-            reportError("无法读取 ${file.name}：${failure.message ?: "未知原因"}")
+            val reason = failure.message ?: labels["panel.unknownFailure"]
+            statusLabel.text = labels.format("panel.openUnknownReason", file.name, reason)
+            reportError(labels.format("panel.readUnknownReason", file.name, reason))
             return
         }
         val source = loaded.text
@@ -723,8 +744,8 @@ class KtsIdlePanel(
      * the only place either can be seen before it happens (ADR-0038, ADR-0055).
      */
     private fun openedStatus(file: File, loaded: LoadedScript): String = buildString {
-        append("已打开 ${file.name} · ${loaded.encoding.label}")
-        if (loaded.mixedEol) append(" · 混合行尾，保存时会统一为 ${loaded.eol.name}")
+        append(labels.format("panel.openedStatus", file.name, loaded.encoding.label))
+        if (loaded.mixedEol) append(labels.format("panel.mixedEol", loaded.eol.name))
     }
 
     /**
@@ -737,19 +758,19 @@ class KtsIdlePanel(
     private fun openWithAskedEncoding(file: File, failure: UndecodableException): LoadedScript? {
         val fallback = failure.fallback
         if (fallback == null) {
-            statusLabel.text = "无法打开 ${file.name}：${failure.detail}"
-            reportError("${failure.message}\n\n本版能读 UTF-8 与 GB18030（含 GBK）。")
+            statusLabel.text = labels.format("panel.openUnknownReason", file.name, failure.detail)
+            reportError(labels.format("panel.openFallbackHint", failure.message))
             return null
         }
         if (!encodingPrompt(file, fallback)) {
-            statusLabel.text = "未打开 ${file.name}"
+            statusLabel.text = labels.format("panel.notOpened", file.name)
             return null
         }
         return try {
-            ScriptFiles.load(file, fallback)
+            ScriptFiles.load(file, fallback, labels)
         } catch (again: UndecodableException) {
-            statusLabel.text = "无法打开 ${file.name}：${again.detail}"
-            reportError(again.message ?: "无法按 ${fallback.label} 打开 ${file.name}")
+            statusLabel.text = labels.format("panel.openUnknownReason", file.name, again.detail)
+            reportError(again.message ?: labels.format("panel.cannotReopenFallback", fallback.label, file.name))
             null
         }
     }
@@ -780,7 +801,7 @@ class KtsIdlePanel(
         if (!confirmOverwrite(tab, target)) return false
         // A new path is a new file's worth of risk: the chooser in save mode does not ask,
         // so a Save As onto yesterday's copy would replace it without a word (ticket v4-01).
-        if (!confirmReplace(tab, target, "另存为")) return false
+        if (!confirmReplace(tab, target, labels["panel.saveDialogVerb"])) return false
         // Asked before the write binds the tab to `target`: a first save or a Save As moves
         // the document to a new path, and its argument line has to move with it (ADR-0030).
         val rebinding = !tab.isBoundTo(target)
@@ -793,7 +814,7 @@ class KtsIdlePanel(
             // not leave the document modified.
             val text = tab.editor.text()
             val diskText = if (text.endsWith("\n")) text else text + "\n"
-            val outcome = ScriptFiles.writeAtomically(target, diskText, tab.eol, encoding)
+            val outcome = ScriptFiles.writeAtomically(target, diskText, tab.eol, encoding, labels)
             if (diskText != text) tab.editor.ensureTrailingNewline()
             tab.file = target
             tab.encoding = encoding
@@ -801,7 +822,7 @@ class KtsIdlePanel(
             tab.lastKnown = ScriptFiles.stamp(target)
             refreshTabTitles()
             notifyTitle()
-            statusLabel.text = wrote("已保存", target, outcome)
+            statusLabel.text = wrote(labels["panel.saved"], target, outcome)
             recentFiles.remember(target)
             refreshRecentMenu()
             // The old path keeps its own line: the file it names may still exist, and it is
@@ -816,7 +837,7 @@ class KtsIdlePanel(
         } catch (failure: Exception) {
             // A failed save must be visible: silently keeping the dirty marker is how people
             // lose a morning of work.
-            reportWriteFailure("保存", "保存", target, failure)
+            reportWriteFailure(labels["panel.saveVerb"], labels["panel.saveVerb"], target, failure)
             false
         }
     }
@@ -864,7 +885,7 @@ class KtsIdlePanel(
      * rename could be atomic (a filesystem that cannot rename says so instead of pretending).
      */
     private fun wrote(verb: String, target: File, outcome: SaveOutcome): String =
-        "$verb ${target.name}" + if (outcome.atomic) "" else "（文件系统不支持原子保存）"
+        "$verb ${target.name}" + if (outcome.atomic) "" else labels["panel.noAtomicSupport"]
 
     /**
      * A failed write, said twice on purpose: one line in the status bar, one dialog.
@@ -874,9 +895,9 @@ class KtsIdlePanel(
      * always read that way, and this keeps both while deleting the copy-paste.
      */
     private fun reportWriteFailure(statusVerb: String, dialogVerb: String, target: File, failure: Exception) {
-        val reason = failure.message ?: "未知原因"
-        statusLabel.text = "${statusVerb}失败：$reason"
-        reportError("无法$dialogVerb ${target.name}：$reason")
+        val reason = failure.message ?: labels["panel.unknownFailure"]
+        statusLabel.text = labels.format("panel.writeFailed", statusVerb, reason)
+        reportError(labels.format("panel.cannotWrite", dialogVerb, target.name, reason))
     }
 
     /** `Save Copy As`: writes the text elsewhere and leaves the tab bound to its own file. */
@@ -884,14 +905,14 @@ class KtsIdlePanel(
         val tab = currentTab()
         val chosen = chooseSaveTarget(tab.file) ?: return
         val target = ScriptFiles.withKtsExtension(chosen)
-        if (!confirmReplace(tab, target, "副本")) return
+        if (!confirmReplace(tab, target, labels["panel.saveCopyVerb"])) return
         try {
-            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text(), tab.eol, tab.encoding)
-            statusLabel.text = wrote("已复制到", target, outcome)
+            val outcome = ScriptFiles.writeAtomically(target, tab.editor.text(), tab.eol, tab.encoding, labels)
+            statusLabel.text = wrote(labels["panel.copyTo"], target, outcome)
             recentFiles.remember(target)
             refreshRecentMenu()
         } catch (failure: Exception) {
-            reportWriteFailure("复制", "写入", target, failure)
+            reportWriteFailure(labels["panel.copyVerb"], labels["panel.writeVerb"], target, failure)
         }
     }
 
@@ -902,12 +923,12 @@ class KtsIdlePanel(
      */
     fun saveConsoleAs() {
         val target = chooseConsoleTarget(currentTab().file) ?: return
-        if (target.exists() && !replacePrompt(target, "另存控制台", false)) return
+        if (target.exists() && !replacePrompt(target, labels["panel.saveConsoleDialogVerb"], false)) return
         try {
-            val outcome = ScriptFiles.writeAtomically(target, console.fullText())
-            statusLabel.text = wrote("控制台已保存", target, outcome)
+            val outcome = ScriptFiles.writeAtomically(target, console.fullText(), text = labels)
+            statusLabel.text = wrote(labels["panel.consoleSaved"], target, outcome)
         } catch (failure: Exception) {
-            reportWriteFailure("保存", "写入", target, failure)
+            reportWriteFailure(labels["panel.saveVerb"], labels["panel.writeVerb"], target, failure)
         }
     }
 
@@ -952,9 +973,9 @@ class KtsIdlePanel(
         val loaded = try {
             // The tab already decided how to read this file; re-probing would silently change
             // that decision, and a GB18030 document would need the question again (ADR-0055).
-            ScriptFiles.load(file, tab.encoding)
+            ScriptFiles.load(file, tab.encoding, labels)
         } catch (failure: Exception) {
-            reportError("无法重新加载 ${file.name}：${failure.message ?: "未知原因"}")
+            reportError(labels.format("panel.cannotReload", file.name, failure.message ?: labels["panel.unknownFailure"]))
             return
         }
         val source = loaded.text
@@ -965,8 +986,8 @@ class KtsIdlePanel(
         tab.lastKnown = ScriptFiles.stamp(file)
         refreshTabTitles()
         notifyTitle()
-        statusLabel.text = "已重新加载 ${file.name} · ${loaded.encoding.label}" + if (loaded.mixedEol) {
-            " · 混合行尾，保存时会统一为 ${loaded.eol.name}"
+        statusLabel.text = labels.format("panel.reloaded", file.name, loaded.encoding.label) + if (loaded.mixedEol) {
+            labels.format("panel.mixedEol", loaded.eol.name)
         } else {
             ""
         }
@@ -981,15 +1002,22 @@ class KtsIdlePanel(
         val tab = currentTab()
         val file = tab.file
         if (file == null) {
-            statusLabel.text = "未命名文档没有磁盘上的编码"
+            statusLabel.text = labels["panel.untitledNoEncoding"]
             return
         }
         if (tab.isDirty && !confirmDiscardPrompt(tab)) return
         val loaded = try {
-            ScriptFiles.load(file, encoding)
+            ScriptFiles.load(file, encoding, labels)
         } catch (failure: Exception) {
-            statusLabel.text = "无法按 ${encoding.label} 重新打开 ${file.name}"
-            reportError("无法按 ${encoding.label} 重新打开 ${file.name}：${failure.message ?: "未知原因"}")
+            statusLabel.text = labels.format("panel.cannotReopenEncoding", encoding.label, file.name)
+            reportError(
+                labels.format(
+                    "panel.cannotReopenEncodingReason",
+                    encoding.label,
+                    file.name,
+                    failure.message ?: labels["panel.unknownFailure"]
+                )
+            )
             return
         }
         tab.encoding = loaded.encoding
@@ -1011,11 +1039,11 @@ class KtsIdlePanel(
         val tab = currentTab()
         val file = tab.file
         if (file == null || tab.encoding == ScriptEncoding.UTF8) {
-            statusLabel.text = "这个文档本来就按 UTF-8 保存"
+            statusLabel.text = labels["panel.alreadyUtf8"]
             return
         }
         if (writeTo(tab, file, ScriptEncoding.UTF8)) {
-            statusLabel.text = "已转存为 UTF-8：${file.name}"
+            statusLabel.text = labels.format("panel.convertedUtf8", file.name)
         }
     }
 
@@ -1027,7 +1055,7 @@ class KtsIdlePanel(
         // pruning happens here rather than in the store so `list()` stays a pure read.
         val files = recentFiles.prune()
         if (files.isEmpty()) {
-            recentMenu.add(JMenuItem("（暂无）").apply { isEnabled = false })
+            recentMenu.add(JMenuItem(labels["panel.noRecent"]).apply { isEnabled = false })
             return
         }
         files.forEachIndexed { index, file ->
@@ -1044,7 +1072,7 @@ class KtsIdlePanel(
 
     private fun openRecent(file: File) {
         if (!file.isFile) {
-            reportNotice("文件已不存在：${file.path}")
+            reportNotice(labels.format("panel.recentGone", file.path))
             recentFiles.forget(file)
             refreshRecentMenu()
             return
@@ -1083,7 +1111,7 @@ class KtsIdlePanel(
     private fun rememberSession(tab: EditorTab, target: File, args: List<String>) {
         tab.runPath = target
         sessionOwner = tab
-        sessionOwnerName = if (tab.file == null) "${Scratch.FILE_NAME}（未命名）" else tab.displayName
+        sessionOwnerName = if (tab.file == null) labels.format("panel.scratchName", Scratch.FILE_NAME) else tab.displayName
         sessionArgs = args
         refreshSessionLabels()
     }
@@ -1098,12 +1126,18 @@ class KtsIdlePanel(
 
     private fun refreshSessionLabels() {
         val owner = sessionOwnerName
-        val detail = RunBlocks.arguments(sessionArgs).let { if (it.isEmpty()) "" else " args=$it" }
-        sessionLabel.text = if (owner == null) SESSION_NONE else "会话：$owner$detail"
-        sessionLabel.toolTipText = if (owner == null) {
-            "尚无会话；下一次运行会建立会话"
+        val detail = RunBlocks.arguments(sessionArgs).let {
+            if (it.isEmpty()) "" else labels.format("panel.sessionArgsDetail", it)
+        }
+        sessionLabel.text = if (owner == null) {
+            labels["panel.sessionNone"]
         } else {
-            "REPL 与控制台属于这个会话；切换文档不会重置它，改变运行文件的路径才会"
+            labels.format("panel.sessionLabel", owner, detail)
+        }
+        sessionLabel.toolTipText = if (owner == null) {
+            labels["panel.noSession"]
+        } else {
+            labels["panel.sessionExplain"]
         }
         tabSet.all().forEach { tab -> tabSet.headerOf(tab)?.setSessionOwner(tab === sessionOwner) }
     }
@@ -1140,7 +1174,7 @@ class KtsIdlePanel(
      */
     fun checkCurrentScript() {
         val tab = currentTab()
-        val target = documentForRun("检查") ?: return
+        val target = documentForRun(labels["panel.checkName"]) ?: return
         controller.check(tab.editor.text(), target.absolutePath, tab.displayName) { errors ->
             runOnEdt { tab.editor.showDiagnostics(errors) }
         }
@@ -1155,7 +1189,7 @@ class KtsIdlePanel(
      * what the document becomes. If the scratch file cannot be written the old Save As rule
      * comes back, with a notice saying why.
      */
-    private fun documentForRun(actionLabel: String = "运行"): File? {
+    private fun documentForRun(actionLabel: String = labels["panel.runName"]): File? {
         val tab = currentTab()
         if (tab.file == null) return documentForUntitled(tab, actionLabel)
         return if (tab.isDirty && !saveDocument(tab)) null else tab.file
@@ -1169,7 +1203,7 @@ class KtsIdlePanel(
         runScratch(tab) ?: if (saveDocumentAs(tab)) {
             tab.file
         } else {
-            statusLabel.text = "请先保存后再$actionLabel"
+            statusLabel.text = labels.format("panel.saveBeforeRun", actionLabel)
             null
         }
 
@@ -1183,17 +1217,17 @@ class KtsIdlePanel(
         tab.scratchPath = target
         if (!scratchNoticeShown) {
             scratchNoticeShown = true
-            console.appendNotice("— 未命名文档通过临时文件运行：${target.path} —\n")
+            console.appendNotice(labels.format("panel.scratchRunNotice", target.path))
         }
         target
     } catch (failure: Exception) {
-        reportNotice("无法写入临时文件（${failure.message ?: failure::class.simpleName}），将要求先保存")
+        reportNotice(labels.format("panel.scratchWriteFailed", failure.message ?: failure::class.simpleName))
         null
     }
 
     /** Test seam for the scratch write; the default is the user's `~/.kts-idle/temp.kts`. */
     internal var scratchProvider: (String) -> File = { source ->
-        Scratch.write(source, File(System.getProperty("user.home")))
+        Scratch.write(source, File(System.getProperty("user.home")), labels)
     }
 
     /**
@@ -1235,7 +1269,7 @@ class KtsIdlePanel(
 
     /** Returns the raw argument line and standard input, or null when the user cancels. */
     internal var argumentsPrompt: (String, String) -> ScriptDialogs.RunInputs? = { args, stdin ->
-        ScriptDialogs.askRunInputs(this, args, stdin)
+        ScriptDialogs.askRunInputs(this, args, stdin, labels)
     }
 
     /** Which choice the user made about an unsaved tab. */
@@ -1243,17 +1277,17 @@ class KtsIdlePanel(
 
     /** Where "save as" points; null when the user cancels. */
     internal var chooseSaveTarget: (File?) -> File? = { current ->
-        ScriptDialogs.chooseScriptToSave(this, current, dialogDirectories)
+        ScriptDialogs.chooseScriptToSave(this, current, dialogDirectories, labels)
     }
 
     /** The file vanished from disk while the tab held it (ticket 34). */
     internal var fileDeletedPrompt: (EditorTab) -> DeletedChoice = { tab ->
         val choice = askChoice(
             this,
-            "「${tab.displayName}」在磁盘上已不存在（可能被删除或改名）。",
-            "文件已不存在",
-            arrayOf("关闭标签", "另存为", "保留内容"),
-            initial = "保留内容",
+            labels.format("dialog.deletedBody", tab.displayName),
+            labels["dialog.deletedTitle"],
+            arrayOf(labels["dialog.closeTab"], labels["dialog.saveAs"], labels["dialog.keepContent"]),
+            initial = labels["dialog.keepContent"],
             optionType = JOptionPane.YES_NO_CANCEL_OPTION
         )
         when (choice) {
@@ -1267,10 +1301,10 @@ class KtsIdlePanel(
     internal var externalChangePrompt: (EditorTab) -> ExternalChangeChoice = { tab ->
         val reload = askChoice(
             this,
-            "「${tab.displayName}」已在外部修改。要重新加载磁盘上的内容吗？",
-            "文件已在外部修改",
-            arrayOf("重新加载", "保留当前内容"),
-            initial = "重新加载",
+            labels.format("dialog.externallyModified", tab.displayName),
+            labels["dialog.externallyModifiedTitle"],
+            arrayOf(labels["dialog.reload"], labels["dialog.keepCurrent"]),
+            initial = labels["dialog.reload"],
             messageType = JOptionPane.QUESTION_MESSAGE
         )
         if (reload == 0) ExternalChangeChoice.RELOAD else ExternalChangeChoice.KEEP
@@ -1280,7 +1314,7 @@ class KtsIdlePanel(
     internal var confirmDiscardPrompt: (EditorTab) -> Boolean = { tab ->
         JOptionPane.showConfirmDialog(
             this,
-            "「${tab.displayName}」有未保存的修改，重新加载会丢弃它们。继续吗？",
+            labels.format("dialog.reloadDiscard", tab.displayName),
             "KTS IDLE",
             JOptionPane.YES_NO_OPTION,
             JOptionPane.WARNING_MESSAGE
@@ -1296,10 +1330,10 @@ class KtsIdlePanel(
     internal var encodingPrompt: (File, ScriptEncoding) -> Boolean = { file, fallback ->
         askChoice(
             this,
-            "「${file.name}」不是 UTF-8（疑似 GBK/GB18030）。按 ${fallback.label} 打开吗？\n\n" +
-                "打开不会改动文件；但这个标签之后保存时都按 ${fallback.label} 写回。",
-            "文件编码",
-            arrayOf("按 ${fallback.label} 打开", "取消"),
+            labels.format("dialog.encodingQuestion", file.name, fallback.label) +
+                labels.format("dialog.encodingQuestionTail", fallback.label),
+            labels["dialog.encodingTitle"],
+            arrayOf(labels.format("dialog.openAsEncoding", fallback.label), labels["dialog.cancel"]),
             messageType = JOptionPane.QUESTION_MESSAGE
         ) == 0
     }
@@ -1307,15 +1341,19 @@ class KtsIdlePanel(
     /** The file changed on disk and is about to be overwritten by this save. */
     internal var overwritePrompt: (EditorTab, Boolean) -> OverwriteChoice = { tab, deleted ->
         val message = if (deleted) {
-            "「${tab.displayName}」在磁盘上已不存在，是否另存为？"
+            labels.format("dialog.deletedSaveAs", tab.displayName)
         } else {
-            "「${tab.displayName}」已在外部修改，保存会覆盖它。"
+            labels.format("dialog.modifiedOnSave", tab.displayName)
         }
-        val options = if (deleted) arrayOf("另存为", "放弃") else arrayOf("覆盖", "放弃", "另存为")
+        val options = if (deleted) {
+            arrayOf(labels["dialog.saveAs"], labels["dialog.discard"])
+        } else {
+            arrayOf(labels["dialog.overwrite"], labels["dialog.discard"], labels["dialog.saveAs"])
+        }
         val choice = askChoice(
             this,
             message,
-            "文件已在外部修改",
+            labels["dialog.externallyModifiedTitle"],
             options,
             optionType = JOptionPane.YES_NO_CANCEL_OPTION
         )
@@ -1334,15 +1372,15 @@ class KtsIdlePanel(
      */
     internal var replacePrompt: (File, String, Boolean) -> Boolean = { target, verb, shared ->
         val message = buildString {
-            append("${verb}会替换「${target.name}」，磁盘上的内容将丢失。")
-            if (shared) append("\n\n它也开在另一个标签里，那个标签里的内容不会跟着变。")
+            append(labels.format("dialog.saveAsVariant", verb, target.name))
+            if (shared) append(labels["dialog.saveAsOtherTab"])
         }
         askChoice(
             this,
             message,
-            "文件已存在",
-            arrayOf("覆盖", "取消"),
-            initial = "取消"
+            labels["dialog.fileExists"],
+            arrayOf(labels["dialog.overwrite"], labels["dialog.cancel"]),
+            initial = labels["dialog.cancel"]
         ) == 0
     }
 
@@ -1354,22 +1392,22 @@ class KtsIdlePanel(
      */
     internal var quitRunningPrompt: (Boolean) -> Boolean = { waiting ->
         val message = if (waiting) {
-            "脚本正在等输入。退出会终止它：脚本里的变量，以及还没送进去的那行输入，都会丢弃。"
+            labels["dialog.quitAwaitingInput"]
         } else {
-            "脚本还在运行。退出会终止它，脚本里的变量会丢弃——和「停止」的结果一样。"
+            labels["dialog.quitRunning"]
         }
         askChoice(
             this,
             message,
-            "脚本还在运行",
-            arrayOf("退出并终止", "取消"),
-            initial = "取消"
+            labels["dialog.scriptRunning"],
+            arrayOf(labels["dialog.quitAndTerminate"], labels["dialog.cancel"]),
+            initial = labels["dialog.cancel"]
         ) == 0
     }
 
     /** Where the console's own text goes; null when the user cancels (ticket v4-04). */
     internal var chooseConsoleTarget: (File?) -> File? = { current ->
-        ScriptDialogs.chooseConsoleSave(this, current, dialogDirectories)
+        ScriptDialogs.chooseConsoleSave(this, current, dialogDirectories, labels)
     }
 
     /** Failure and notice dialogs, so a headless test never opens a window. */
@@ -1384,10 +1422,10 @@ class KtsIdlePanel(
     private fun askCloseChoice(tab: EditorTab): CloseChoice {
         val choice = askChoice(
             this,
-            "「${tab.displayName}」有未保存的修改，是否保存？",
+            labels.format("dialog.unsavedClose", tab.displayName),
             "KTS IDLE",
-            arrayOf("保存", "不保存", "取消"),
-            initial = "保存",
+            arrayOf(labels["dialog.save"], labels["dialog.dontSave"], labels["dialog.cancel"]),
+            initial = labels["dialog.save"],
             optionType = JOptionPane.YES_NO_CANCEL_OPTION,
             messageType = JOptionPane.QUESTION_MESSAGE
         )
@@ -1457,17 +1495,17 @@ class KtsIdlePanel(
         awaitingInput = waiting
         replInput.setWaiting(waiting)
         if (waiting) {
-            statusLabel.text = "脚本正在等待输入…（回车送一行，Esc 结束输入）"
+            statusLabel.text = labels["dialog.awaitingInput"]
             replInput.focusInput()
         } else {
-            statusLabel.text = if (controller.isBusy) "运行中…" else "就绪"
+            statusLabel.text = if (controller.isBusy) labels["panel.running"] else labels["panel.ready"]
         }
     }
 
     /** Esc: the script's stream ends here, `readLine()` answers null from now on. */
     private fun endScriptInput() {
         if (!awaitingInput) return
-        console.appendNotice("— 已结束脚本的输入（EOF）—\n")
+        console.appendNotice(labels["panel.scriptInputEnded"])
         controller.endInput()
     }
 
@@ -1543,7 +1581,7 @@ class KtsIdlePanel(
 
     // ---- find, replace, go to line (ticket 05) --------------------------------
 
-    val findAction: Action = action("查找…", KeyStroke.getKeyStroke(KeyEvent.VK_F, menuShortcut)) {
+    val findAction: Action = action(labels["mainMenu.find"], KeyStroke.getKeyStroke(KeyEvent.VK_F, menuShortcut)) {
         showFind(replacing = false)
     }
 
@@ -1552,17 +1590,17 @@ class KtsIdlePanel(
      * "completion" ADR-0007 ruled out (ADR-0040).
      */
     val expandWordAction: Action = action(
-        "展开词",
+        labels["mainMenu.expandWord"],
         KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, InputEvent.ALT_DOWN_MASK)
     ) { currentTab().editor.expandWord() }
-    val replaceAction: Action = action("替换…", KeyStroke.getKeyStroke(KeyEvent.VK_H, menuShortcut)) {
+    val replaceAction: Action = action(labels["mainMenu.replace"], KeyStroke.getKeyStroke(KeyEvent.VK_H, menuShortcut)) {
         showFind(replacing = true)
     }
-    val findNextAction: Action = action("查找下一个", KeyStroke.getKeyStroke(KeyEvent.VK_F3, 0)) {
+    val findNextAction: Action = action(labels["action.findNext"], KeyStroke.getKeyStroke(KeyEvent.VK_F3, 0)) {
         find.next(forward = true)
     }
     val findPreviousAction: Action = action(
-        "查找上一个",
+        labels["action.findPrevious"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F3, KeyEvent.SHIFT_DOWN_MASK)
     ) { find.next(forward = false) }
 
@@ -1573,10 +1611,10 @@ class KtsIdlePanel(
      * so this deliberately does not go through [showFind] (which puts the caret in the box).
      */
     val findSelectionAction: Action = action(
-        "查找选中文本",
+        labels["action.findSelection"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F3, menuShortcut)
     ) { findSelection() }
-    val goToLineAction: Action = action("转到行…", KeyStroke.getKeyStroke(KeyEvent.VK_G, menuShortcut)) {
+    val goToLineAction: Action = action(labels["action.goToLine"], KeyStroke.getKeyStroke(KeyEvent.VK_G, menuShortcut)) {
         goToLine()
     }
     /**
@@ -1584,31 +1622,31 @@ class KtsIdlePanel(
      * `F3` is Find Next and `Ctrl+F3` is "find the selection".
      */
     val findInFilesAction: Action = action(
-        "查找在文件里…",
+        labels["action.findInFiles"],
         KeyStroke.getKeyStroke(KeyEvent.VK_F3, InputEvent.ALT_DOWN_MASK)
     ) { openFindInFiles() }
-    val commentAction: Action = action("注释/取消注释", KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, menuShortcut)) {
+    val commentAction: Action = action(labels["action.comment"], KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, menuShortcut)) {
         currentTab().editor.toggleComment()
     }
-    val indentAction: Action = action("缩进选区", null) { currentTab().editor.indentSelection() }
-    val outdentAction: Action = action("反缩进选区", null) { currentTab().editor.outdentSelection() }
+    val indentAction: Action = action(labels["action.indent"], null) { currentTab().editor.indentSelection() }
+    val outdentAction: Action = action(labels["action.outdent"], null) { currentTab().editor.outdentSelection() }
 
     /**
      * v8-01. The whole document, not the selection: IDLE's `Rstrip` walks every line and then
      * folds the file end. No accelerator, because `config-keys.def` gives `rstrip` none.
      */
-    val rstripAction: Action = action("去除行尾空白", null) { currentTab().editor.rstripDocument() }
+    val rstripAction: Action = action(labels["action.rstrip"], null) { currentTab().editor.rstripDocument() }
 
     /**
      * Tickets v6-02/03. Both live in the Edit menu because that is where IDLE puts them, and
      * the menu is the shortcut registry (ADR-0031): the same action is bound on the editor
      * and on the REPL input, so the key works wherever the caret is.
      */
-    val completionAction: Action = action("显示补全", KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut)) {
+    val completionAction: Action = action(labels["action.showCompletion"], KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut)) {
         activeCompletion()?.forceOpen()
     }
     val callTipAction: Action = action(
-        "显示调用提示",
+        labels["action.showCallTip"],
         KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut)
     ) { activeCallTip()?.forceOpen() }
 
@@ -1703,7 +1741,7 @@ class KtsIdlePanel(
         // Decision v5-04: the console has no line numbers to go to, and folding makes "line N"
         // ambiguous there; jumping the editor behind it would answer a question nobody asked.
         if (consoleHasFocus()) {
-            statusLabel.text = "控制台没有行号，转到行只在编辑器里可用"
+            statusLabel.text = labels["panel.consoleNoLines"]
             return
         }
         val input = linePrompt("") ?: return
@@ -1711,17 +1749,17 @@ class KtsIdlePanel(
         val line = lineText.trim().toIntOrNull()
         val column = columnText?.trim()?.toIntOrNull()
         if (line == null || (columnText != null && column == null)) {
-            reportNotice("请输入行号，或「行:列」")
+            reportNotice(labels["panel.lineInputHint"])
             return
         }
         val editor = currentTab().editor
         if (!editor.goToLine(line, column)) {
-            reportNotice("没有第 $line 行（共 ${editor.lineCount()} 行）")
+            reportNotice(labels.format("panel.noSuchLine", line, editor.lineCount()))
         }
     }
 
     internal var linePrompt: (String) -> String? = { initial ->
-        JOptionPane.showInputDialog(this, "行号（或 行:列）", initial)
+        JOptionPane.showInputDialog(this, labels["panel.lineDialogTitle"], initial)
     }
 
     // ---- font size (ADR-0043) ----------------------------------------------
@@ -1740,7 +1778,7 @@ class KtsIdlePanel(
      * this line a user cannot tell "one point bigger" from "already at the limit".
      */
     private fun showTextSize(size: Int) {
-        statusLabel.text = "字号 $size pt"
+        statusLabel.text = labels.format("panel.fontSizeStatus", size)
     }
 
     /** Test seam: what the console is actually drawn at. */
@@ -1765,7 +1803,7 @@ class KtsIdlePanel(
         editorPreferences.lineNumbers = visible
         eachTab { it.setLineNumbersVisible(visible) }
         lineNumbersItem?.isSelected = visible
-        statusLabel.text = if (visible) "已显示行号" else "已隐藏行号"
+        statusLabel.text = labels[if (visible) "panel.lineNumbersShown" else "panel.lineNumbersHidden"]
     }
 
     /** Test seam: the column state of the tab in front. */
@@ -1779,7 +1817,7 @@ class KtsIdlePanel(
         editorPreferences.codeContext = visible
         eachTab { it.setCodeContextVisible(visible) }
         codeContextItem?.isSelected = visible
-        statusLabel.text = if (visible) "已显示代码上下文" else "已隐藏代码上下文"
+        statusLabel.text = labels[if (visible) "panel.codeContextShown" else "panel.codeContextHidden"]
     }
 
     internal fun codeContextVisible(): Boolean = currentTab().editor.codeContextVisible()
@@ -1800,10 +1838,10 @@ class KtsIdlePanel(
         JCheckBoxMenuItem(label, initial).apply { addActionListener { onToggle(isSelected) } }
 
     private fun codeContextMenuItem(): JCheckBoxMenuItem =
-        viewCheckBox("显示代码上下文", editorPreferences.codeContext, ::setCodeContext).also { codeContextItem = it }
+        viewCheckBox(labels["mainMenu.codeContext"], editorPreferences.codeContext, ::setCodeContext).also { codeContextItem = it }
 
     private fun lineNumbersMenuItem(): JCheckBoxMenuItem =
-        viewCheckBox("显示行号", editorPreferences.lineNumbers, ::setLineNumbers).also { lineNumbersItem = it }
+        viewCheckBox(labels["mainMenu.lineNumbers"], editorPreferences.lineNumbers, ::setLineNumbers).also { lineNumbersItem = it }
 
     /**
      * Ticket 05: full height, same width, same x — IDLE's Alt+2.
@@ -1813,7 +1851,7 @@ class KtsIdlePanel(
      * the one from two days ago.
      */
     val zoomHeightAction: Action = action(
-        "窗口高度最大化",
+        labels["mainMenu.zoomHeight"],
         KeyStroke.getKeyStroke(KeyEvent.VK_2, InputEvent.ALT_DOWN_MASK)
     ) { toggleZoomHeight() }
 
@@ -1858,7 +1896,8 @@ class KtsIdlePanel(
         fontFamily = textFace.family,
         indentWidth = editorPreferences.indentWidth,
         lineNumbers = editorPreferences.lineNumbers,
-        trimOnSave = editorPreferences.trimOnSave
+        trimOnSave = editorPreferences.trimOnSave,
+        language = languagePreference.choice
     )
 
     /**
@@ -1868,11 +1907,11 @@ class KtsIdlePanel(
      * which is what a cancel is.
      */
     internal var editSettings: (EditorSettings) -> EditorSettings? = { current ->
-        SettingsDialog.show(SwingUtilities.getWindowAncestor(this), current)
+        SettingsDialog.show(SwingUtilities.getWindowAncestor(this), current, labels)
     }
 
     val settingsAction: Action = action(
-        "设置…",
+        labels["action.settings"],
         KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, menuShortcut)
     ) { openSettings() }
 
@@ -1886,6 +1925,8 @@ class KtsIdlePanel(
      * keyboard shortcuts show the change at once. One store, no second truth (ticket 06).
      */
     fun applySettings(settings: EditorSettings) {
+        val languageChanged = languagePreference.choice != settings.language
+        languagePreference.choice = settings.language
         textSize.set(settings.fontSize)
         textFace.set(settings.fontFamily)
         setIndentWidth(settings.indentWidth)
@@ -1893,7 +1934,11 @@ class KtsIdlePanel(
         trimOnSave = settings.trimOnSave
         // Last, so the four calls above cannot race for the same label and leave whichever
         // ran last on screen as if it were the only thing that changed.
-        statusLabel.text = "设置已保存"
+        statusLabel.text = if (languageChanged) {
+            labels["settings.languageSavedRestart"]
+        } else {
+            labels["settings.saved"]
+        }
     }
 
     /**
@@ -1920,7 +1965,7 @@ class KtsIdlePanel(
     internal var printer: () -> Printer = { SystemPrinter() }
 
     val printAction: Action = action(
-        "打印…",
+        labels["action.print"],
         KeyStroke.getKeyStroke(KeyEvent.VK_P, menuShortcut)
     ) { printDocument() }
 
@@ -1936,9 +1981,10 @@ class KtsIdlePanel(
         val tab = currentTab()
         val document = PrintDocument(
             text = tab.editor.text(),
-            title = tab.file?.name ?: PrintLayout.UNTITLED,
+            title = tab.file?.name ?: labels["print.untitled"],
             font = tab.editor.textFont(),
-            tabWidth = editorPreferences.indentWidth
+            tabWidth = editorPreferences.indentWidth,
+            labels = labels
         )
         val job = try {
             printer()
@@ -1949,7 +1995,7 @@ class KtsIdlePanel(
         try {
             if (!job.confirm()) return
             job.print(document)
-            statusLabel.text = "已送打印"
+            statusLabel.text = labels["panel.printSent"]
         } catch (failure: Exception) {
             reportPrintFailure(failure)
         }
@@ -1959,13 +2005,13 @@ class KtsIdlePanel(
     private fun reportPrintFailure(failure: Exception) {
         val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure::class.java.simpleName
         Log.write("[print] ${failure::class.java.name}: $reason")
-        reportError("打印失败：$reason")
+        reportError(labels.format("panel.printFailed", reason))
     }
 
     private fun buildMenuBar(): JMenuBar {
         val shortcut = menuShortcut
 
-        val fileMenu = JMenu("文件").apply {
+        val fileMenu = JMenu(labels["mainMenu.file"]).apply {
             add(item(newTabAction))
             add(item(closeTabAction))
             addSeparator()
@@ -1991,14 +2037,20 @@ class KtsIdlePanel(
             override fun menuCanceled(event: MenuEvent) = Unit
         })
 
-        val editMenu = JMenu("编辑").apply {
-            add(item(action("撤销", KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { currentTab().editor.undo() }))
-            add(item(action("重做", KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { currentTab().editor.redo() }))
+        val editMenu = JMenu(labels["mainMenu.edit"]).apply {
+            add(item(action(labels["mainMenu.undo"], KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { currentTab().editor.undo() }))
+            add(item(action(labels["mainMenu.redo"], KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { currentTab().editor.redo() }))
             addSeparator()
-            add(item(action("剪切", KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { currentTab().editor.cut() }))
-            add(item(action("复制", KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { currentTab().editor.copy() }))
-            add(item(action("粘贴", KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { currentTab().editor.paste() }))
-            add(item(action("全选", KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) { currentTab().editor.selectAll() }))
+            add(item(action(labels["mainMenu.cut"], KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { currentTab().editor.cut() }))
+            add(item(action(labels["mainMenu.copy"], KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { currentTab().editor.copy() }))
+            add(item(action(labels["mainMenu.paste"], KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { currentTab().editor.paste() }))
+            add(
+                item(
+                    action(labels["mainMenu.selectAll"], KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) {
+                        currentTab().editor.selectAll()
+                    }
+                )
+            )
             addSeparator()
             add(item(findAction))
             add(item(findNextAction))
@@ -2013,13 +2065,13 @@ class KtsIdlePanel(
             add(item(callTipAction))
         }
 
-        val formatMenu = JMenu("格式").apply {
+        val formatMenu = JMenu(labels["mainMenu.format"]).apply {
             add(item(commentAction))
             add(item(indentAction))
             add(item(outdentAction))
             add(item(rstripAction))
             addSeparator()
-            add(JCheckBoxMenuItem("保存时去除行尾空白", trimOnSave).apply {
+            add(JCheckBoxMenuItem(labels["mainMenu.trimOnSave"], trimOnSave).apply {
                 addActionListener { trimOnSave = isSelected }
                 trimOnSaveItem = this
             })
@@ -2027,7 +2079,7 @@ class KtsIdlePanel(
 
         // Ticket 04: the "how it looks" switches live together instead of being mixed into
         // 格式, which is about changing the text. IDLE keeps the same split in Options.
-        val viewMenu = JMenu("视图").apply {
+        val viewMenu = JMenu(labels["mainMenu.view"]).apply {
             add(lineNumbersMenuItem())
             add(codeContextMenuItem())
             add(zoomHeightItem())
@@ -2039,7 +2091,7 @@ class KtsIdlePanel(
             add(item(settingsAction))
         }
 
-        val runMenu = JMenu("运行").apply {
+        val runMenu = JMenu(labels["mainMenu.run"]).apply {
             add(item(runAction))
             add(item(runWithArgumentsAction))
             add(item(checkAction))
@@ -2052,13 +2104,13 @@ class KtsIdlePanel(
             add(item(clearOutputAction))
         }
 
-        val helpMenu = JMenu("帮助").apply {
-            add(item(action("使用说明", null) { openHelp() }))
-            add(item(action("快捷键…", KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0)) { openShortcuts() }))
-            add(item(action("Kotlin 文档", null) { openKotlinDocs() }))
+        val helpMenu = JMenu(labels["mainMenu.help"]).apply {
+            add(item(action(labels["action.usage"], null) { openHelp() }))
+            add(item(action(labels["action.shortcuts"], KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0)) { openShortcuts() }))
+            add(item(action(labels["action.kotlinDocs"], null) { openKotlinDocs() }))
             add(item(contextHelpAction))
             addSeparator()
-            add(item(action("关于 KTS IDLE", null) { openAbout() }))
+            add(item(action(labels["action.about"], null) { openAbout() }))
         }
 
         return JMenuBar().apply {
@@ -2160,14 +2212,14 @@ class KtsIdlePanel(
             // ADR-0039: the window at rest. Nothing has been asked for, so there is nothing
             // to report and no progress bar to spin — the four-second note belongs to
             // Starting, which begins the instant a child is actually spawned.
-            SessionState.NotStarted -> "就绪"
+            SessionState.NotStarted -> labels["panel.ready"]
             // The one wait with no output to watch. Naming the work and its usual cost is
             // the difference between "frozen" and "starting"; the bar says it is still going.
-            SessionState.Starting -> "正在启动执行进程…（首次约 4 秒，编译器初始化）"
-            SessionState.Ready -> "就绪"
-            SessionState.Busy -> "运行中…"
-            SessionState.Restarting -> "正在重启执行进程…（首次约 4 秒，编译器初始化）"
-            is SessionState.Unavailable -> "执行进程不可用：${state.reason}"
+            SessionState.Starting -> labels["panel.starting"]
+            SessionState.Ready -> labels["panel.ready"]
+            SessionState.Busy -> labels["panel.running"]
+            SessionState.Restarting -> labels["panel.restarting"]
+            is SessionState.Unavailable -> labels.format("panel.unavailable", state.reason)
         }
         busyBar.isVisible = state == SessionState.Starting || state == SessionState.Restarting
         // Stop must stay clickable whenever a submission is in flight — including the window
@@ -2192,9 +2244,6 @@ class KtsIdlePanel(
     private companion object {
         /** S8's Help target. Kotlin's own documentation, not a JetBrains product page. */
         val KOTLIN_DOCS: java.net.URI = java.net.URI.create("https://kotlinlang.org/docs/home.html")
-
-        /** What the session label says before anything has run and after the session is gone. */
-        const val SESSION_NONE = "会话：—"
 
         /**
          * The characters IDLE puts in front of its recent entries (`editor.py`'s `ulchars`).

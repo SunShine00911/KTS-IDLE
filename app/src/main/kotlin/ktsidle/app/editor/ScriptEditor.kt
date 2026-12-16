@@ -33,6 +33,8 @@ import javax.swing.text.StyleConstants
 import javax.swing.undo.AbstractUndoableEdit
 import javax.swing.undo.UndoManager
 import javax.swing.undo.UndoableEdit
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
@@ -50,7 +52,8 @@ import ktsidle.core.ScriptDiagnostic
  */
 class ScriptEditor(
     private val textSize: TextSize = TextSize(),
-    private val textFace: TextFace = TextFace()
+    private val textFace: TextFace = TextFace(),
+    private val labels: AppText = UiText.current
 ) : JPanel(BorderLayout()) {
 
     private val textPane = object : JTextPane() {
@@ -71,7 +74,7 @@ class ScriptEditor(
         border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
         // ADR-0056: the text is already readable through AccessibleText; the name is what
         // lets a screen reader and a UI test point at this editor among several widgets.
-        accessibleContext.accessibleName = "脚本编辑器"
+        accessibleContext.accessibleName = labels["editor.name"]
     }
 
     private val scrollPane = JScrollPane(textPane)
@@ -93,7 +96,7 @@ class ScriptEditor(
         font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
         isVisible = false
-        accessibleContext.accessibleName = "代码上下文"
+        accessibleContext.accessibleName = labels["editor.contextName"]
     }
     private val highlighter = KotlinHighlighter()
     private val undoManager = UndoManager()
@@ -436,12 +439,12 @@ class ScriptEditor(
         return true
     }
 
-    fun findMatches(query: String, options: Search.Options): List<IntRange> =
-        Search.findAll(text(), query, options)
+    fun findMatches(query: String, options: Search.Options, labels: AppText = this.labels): List<IntRange> =
+        Search.findAll(text(), query, options, labels)
 
     /** The same search, with the error a broken pattern produces and the pattern itself. */
-    fun findResult(query: String, options: Search.Options): Search.Result =
-        Search.find(text(), query, options)
+    fun findResult(query: String, options: Search.Options, labels: AppText = this.labels): Search.Result =
+        Search.find(text(), query, options, labels)
 
     /** Paints every match; marks live in the highlighter, never in the document. */
     fun showMatches(ranges: List<IntRange>) {
@@ -471,14 +474,14 @@ class ScriptEditor(
      * Replaces every match in one step (ticket 05). Doing it as N separate edits would make
      * `Ctrl+Z` walk back N times, which is not what undoing "replace all" means.
      */
-    fun replaceAll(ranges: List<IntRange>, replacement: String, label: String = "全部替换"): Int =
+    fun replaceAll(ranges: List<IntRange>, replacement: String, label: String = labels["editor.replaceAllLabel"]): Int =
         replaceAll(ranges.map { it to replacement }, label)
 
     /**
      * The same, with one replacement per match — what a regex needs, because `\1` means a
      * different string for every hit.
      */
-    fun replaceAll(edits: List<Pair<IntRange, String>>, label: String = "全部替换"): Int {
+    fun replaceAll(edits: List<Pair<IntRange, String>>, label: String = labels["editor.replaceAllLabel"]): Int {
         if (edits.isEmpty()) return 0
         var updated = text()
         edits.sortedByDescending { it.first.first }.forEach { (range, replacement) ->
@@ -488,15 +491,15 @@ class ScriptEditor(
         return edits.size
     }
 
-    fun toggleComment(): Boolean = applyLineEdit("注释") { start, end ->
+    fun toggleComment(): Boolean = applyLineEdit(labels["editor.commentLabel"]) { start, end ->
         LineEdits.toggleComment(text(), start, end)
     }
 
-    fun indentSelection(): Boolean = applyLineEdit("缩进") { start, end ->
+    fun indentSelection(): Boolean = applyLineEdit(labels["editor.indentLabel"]) { start, end ->
         LineEdits.indent(text(), start, end, indentStyle)
     }
 
-    fun outdentSelection(): Boolean = applyLineEdit("反缩进") { start, end ->
+    fun outdentSelection(): Boolean = applyLineEdit(labels["editor.outdentLabel"]) { start, end ->
         LineEdits.outdent(text(), start, end, indentStyle)
     }
 
@@ -522,7 +525,7 @@ class ScriptEditor(
 
     /** Cleans trailing whitespace on the document itself, so undo can put it back. */
     fun trimTrailingWhitespace(): Boolean =
-        applyTextEdit(LineEdits.trimTrailingWhitespace(text()), "去除行尾空白")
+        applyTextEdit(LineEdits.trimTrailingWhitespace(text()), labels["editor.trimLabel"])
 
     /**
      * IDLE's Format → Strip Trailing Whitespace: line tails *and* the end of the file (v8-01).
@@ -533,7 +536,7 @@ class ScriptEditor(
      * cannot drag the other along.
      */
     fun rstripDocument(): Boolean =
-        applyTextEdit(LineEdits.rstrip(text()), "去除行尾空白")
+        applyTextEdit(LineEdits.rstrip(text()), labels["editor.trimLabel"])
 
     /**
      * Ends the document with a line break before it goes to disk (ADR-0038).
@@ -808,11 +811,11 @@ class ScriptEditor(
         fun forward(source: String, label: String) = JMenuItem(label).apply {
             addActionListener { textPane.actionMap.get(source)?.actionPerformed(event()) }
         }
-        contextMenu.add(forward(DefaultEditorKit.cutAction, "剪切"))
-        contextMenu.add(forward(DefaultEditorKit.copyAction, "复制"))
-        contextMenu.add(forward(DefaultEditorKit.pasteAction, "粘贴"))
+        contextMenu.add(forward(DefaultEditorKit.cutAction, labels["editor.cut"]))
+        contextMenu.add(forward(DefaultEditorKit.copyAction, labels["editor.copy"]))
+        contextMenu.add(forward(DefaultEditorKit.pasteAction, labels["editor.paste"]))
         contextMenu.addSeparator()
-        contextMenu.add(JMenuItem("转到行…").apply { addActionListener { onGoToLine() } })
+        contextMenu.add(JMenuItem(labels["editor.goToLine"]).apply { addActionListener { onGoToLine() } })
         textPane.componentPopupMenu = contextMenu
     }
 
@@ -1218,7 +1221,7 @@ class ScriptEditor(
             return false
         }
         val updated = text().replaceRange(expansion.from, expansion.to, expansion.word)
-        applyTextEdit(updated, "展开词")
+        applyTextEdit(updated, labels["editor.expandWordLabel"])
         textPane.caretPosition = expansion.from + expansion.word.length
         expandCycle = expansion.next
         return true

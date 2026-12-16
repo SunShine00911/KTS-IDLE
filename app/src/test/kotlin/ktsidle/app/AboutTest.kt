@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.core.i18n.AppLanguage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -34,6 +36,7 @@ class AboutTest {
             "this classpath carries a manifest, so the fallback is not what is being exercised"
         )
 
-        assertEquals(About.DEV, About.version)
+        val zh = AppText(AppLanguage.ZH_CN)
+        assertEquals(zh["about.devBuild"], About.version(zh))
     }
 }

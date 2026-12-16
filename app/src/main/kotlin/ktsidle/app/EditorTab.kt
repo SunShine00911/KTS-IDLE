@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.core.PathIdentity
@@ -17,7 +19,10 @@ import java.io.File
  * File binding lives here rather than inside [ScriptEditor]: the editor stays a text
  * surface, so each tab gets its own undo history, caret and error marks for free.
  */
-class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
+class EditorTab(
+    val editor: ScriptEditor = ScriptEditor(),
+    private val text: AppText = UiText.current
+) {
 
     var file: File? = null
 
@@ -83,7 +88,7 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
 
     val isDirty: Boolean get() = editor.text() != savedText
 
-    val displayName: String get() = file?.name ?: UNTITLED
+    val displayName: String get() = file?.name ?: text["tab.untitled"]
 
     /** Tab label: `*` for unsaved edits, truncated because a tab is not a path display. */
     fun tabTitle(limit: Int = TITLE_LIMIT): String {
@@ -92,7 +97,7 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
         return if (isDirty) "* $short" else short
     }
 
-    fun tooltip(): String = file?.absolutePath ?: "$UNTITLED（尚未保存）"
+    fun tooltip(): String = file?.absolutePath ?: text["tab.untitledTooltip"]
 
     /**
      * Whether this tab is bound to [other], using the same identity the core compares run
@@ -106,8 +111,7 @@ class EditorTab(val editor: ScriptEditor = ScriptEditor()) {
     fun isBoundTo(path: String): Boolean =
         file?.let { PathIdentity.same(it.absolutePath, path) } == true
 
-    companion object {
-        const val UNTITLED = "未命名"
-        private const val TITLE_LIMIT = 20
+    private companion object {
+        const val TITLE_LIMIT = 20
     }
 }

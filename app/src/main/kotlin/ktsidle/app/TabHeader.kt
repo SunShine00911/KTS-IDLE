@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.FlowLayout
@@ -27,7 +29,8 @@ private val CLOSE_OVER = Palette.DANGER_HOVER
  * mouse that is only passing over it (the rollover colour) and announce itself to assistive
  * technology as "关闭 <title>".
  */
-internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)) {
+internal class TabHeader(title: String, private val labels: AppText = UiText.current) :
+    JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)) {
 
     val titleLabel = JLabel(title)
 
@@ -44,7 +47,7 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
     }.apply {
         font = font.deriveFont(Font.PLAIN, 8f)
         foreground = Palette.LINK
-        toolTipText = "会话属于这份文档"
+        toolTipText = labels["tab.sessionOwnerTooltip"]
         isVisible = false
     }
 
@@ -53,7 +56,7 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
         isBorderPainted = false
         isContentAreaFilled = false
         isOpaque = false
-        toolTipText = CLOSE_HINT
+        toolTipText = labels["tab.closeTooltip"]
         foreground = CLOSE_IDLE
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         // A tab strip whose × only reacts once pressed feels dead; the colour is the only
@@ -91,10 +94,7 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
 
     fun setTitle(title: String) {
         titleLabel.text = title
-        closeButton.accessibleContext.accessibleName = "关闭 $title"
+        closeButton.accessibleContext.accessibleName = labels.format("tab.closeName", title)
     }
 
-    private companion object {
-        const val CLOSE_HINT = "关闭标签（Ctrl+W）"
-    }
 }

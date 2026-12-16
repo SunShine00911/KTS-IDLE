@@ -42,5 +42,9 @@
 | 无障碍树（Accessibility Tree） | 由 Swing 的 `javax.accessibility.AccessibleContext` 提供的界面语义树：角色、名称、状态、动作与文本。测试侧沿真实组件层级遍历、属性仍读 `AccessibleContext`（ADR-0056） | 可访问快照、dump 树（不另造第二套结构） |
 | 无障碍名（Accessible Name） | 控件的 `accessibleName`：读屏与 UI 测试用来点名控件的短中文名，优先复用可见文案或 Action 名，无可见文字才补 | 标题（过窄）、标签（指 `JLabel` 本身） |
 | 装饰件（Decorative） | 纯视觉、不承载操作或文本语义的控件（行号栏、`▲` 会话标记）：不进无障碍树 | 隐藏控件（指 `isVisible=false`） |
+| 语言选择（Language Choice） | 设置里的语言项 `LanguageChoice`：`auto`（跟随系统，默认）、`zh-CN`、`en-US`，存于配置键 `ui/language`（ADR-0057） | 区域（Locale，仅系统值）、语言包（安装物） |
+| 系统语言（System Language） | `Locale.getDefault()` 报出的用户系统区域；检测只看主语言子标签，`zh*` → `zh-CN`、`en*` → `en-US`，其余回退 `en-US` | 界面语言（指最终选择的结果） |
+| 回退语言（Fallback Language） | 系统语言不在支持列表时采用的语言，本项目为 `en-US`（`AppLanguage.FALLBACK`） | 默认语言（易和「默认跟随系统」混） |
+| 文案表（Text Catalog） | 一种语言的全部界面/核心文案，存在 UTF-8 `.properties` 资源里，键缺失即抛错（`TextCatalog`）；界面侧门面是 `AppText`，核心侧是进程级的 `CoreText`（ADR-0057） | 翻译文件（过泛）、资源包（指 jar） |
 
 > 本表会在 `grill-with-docs` / `domain-modeling` 过程中随决策增长。

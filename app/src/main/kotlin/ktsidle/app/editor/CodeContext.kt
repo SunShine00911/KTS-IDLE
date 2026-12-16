@@ -1,5 +1,8 @@
 package ktsidle.app.editor
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 /**
  * Ticket 02: which blocks enclose the caret (IDLE's `codecontext.py`).
  *
@@ -19,7 +22,12 @@ internal object CodeContext {
     /** [depth] is 1 for the outermost block; the view indents by it. */
     data class Header(val depth: Int, val text: String)
 
-    fun headers(text: String, caretLine: Int, maxLines: Int = MAX_LINES): List<Header> {
+    fun headers(
+        text: String,
+        caretLine: Int,
+        maxLines: Int = MAX_LINES,
+        labels: AppText = UiText.current
+    ): List<Header> {
         val lines = text.split('\n')
         val caretIndex = (caretLine - 1).coerceIn(0, lines.size - 1)
         val stack = if (caretLine <= 1) {
@@ -32,7 +40,7 @@ internal object CodeContext {
         // ones are summarized rather than dropped, because "there is more above" is information.
         if (stack.size <= maxLines) return stack
         val hidden = stack.size - (maxLines - 1)
-        return listOf(Header(depth = 0, text = "…（外还有 $hidden 层）")) + stack.takeLast(maxLines - 1)
+        return listOf(Header(depth = 0, text = labels.format("codeContext.more", "…", hidden))) + stack.takeLast(maxLines - 1)
     }
 
     private fun enclosingBlocks(prefix: String, lines: List<String>): List<Header> {

@@ -1,5 +1,7 @@
 package ktsidle.core.protocol
 
+import ktsidle.core.i18n.CoreText
+
 /**
  * How much of one captured stream a response may carry (ADR-0042).
  *
@@ -44,7 +46,11 @@ object Capture {
 
         val dropped = bytes.size - kept
         val megabytes = maxBytes / (1024 * 1024)
-        val limit = if (megabytes > 0) "$megabytes MB" else "$maxBytes 字节"
-        return "……（本次输出过长，已省略开头 $dropped 字节，单次上限 $limit）……\n" + text.substring(start)
+        val limit = if (megabytes > 0) {
+            CoreText.format("core.capture.limitMb", megabytes)
+        } else {
+            CoreText.format("core.capture.limitBytes", maxBytes)
+        }
+        return CoreText.format("core.capture.truncatedHead", dropped, limit) + text.substring(start)
     }
 }

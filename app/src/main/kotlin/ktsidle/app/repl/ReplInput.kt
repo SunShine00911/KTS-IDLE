@@ -1,5 +1,7 @@
 package ktsidle.app.repl
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import java.awt.BorderLayout
@@ -38,7 +40,8 @@ import ktsidle.app.ui.bindKey
  */
 class ReplInput(
     private val textSize: TextSize = TextSize(),
-    private val textFace: TextFace = TextFace()
+    private val textFace: TextFace = TextFace(),
+    private val labels: AppText = UiText.current
 ) : JPanel(BorderLayout()) {
 
     /** Called with the submission; return true when it was accepted, false to keep the text. */
@@ -79,7 +82,7 @@ class ReplInput(
         border = BorderFactory.createEmptyBorder(6, 0, 6, 8)
         // ADR-0056: the text is exposed by AccessibleText; this name is what a reader or a
         // UI test asks for when it wants the shell's input line.
-        accessibleContext.accessibleName = "REPL 输入"
+        accessibleContext.accessibleName = labels["repl.inputName"]
     }
 
     private val scroller = JScrollPane(field).apply {

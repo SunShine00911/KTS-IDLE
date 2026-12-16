@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
@@ -23,8 +26,9 @@ class UndecodableException(
     val file: File,
     val detail: String,
     cause: Throwable? = null,
-    val fallback: ScriptEncoding? = null
-) : Exception("${file.name}：$detail", cause)
+    val fallback: ScriptEncoding? = null,
+    message: String = "${file.name}: $detail"
+) : Exception(message, cause)
 
 /**
  * The buffer holds a character [encoding] cannot write. Saving is refused rather than
@@ -35,8 +39,9 @@ class UndecodableException(
 class UnencodableException(
     val encoding: ScriptEncoding,
     val codePoint: Int,
+    message: String,
     cause: Throwable? = null
-) : Exception("${encoding.label} 编不出 U+%04X，保存已取消".format(codePoint), cause)
+) : Exception(message, cause)
 
 /**
  * Text in, bytes out — the half of file handling that knows about BOMs and encodings, split
@@ -59,13 +64,22 @@ object ScriptCodec {
      * start of the buffer explains nothing — and remembered as [LoadedScript.encoding] so the
      * save puts it back.
      */
-    fun load(file: File, encoding: ScriptEncoding? = null): LoadedScript {
+    fun load(
+        file: File,
+        encoding: ScriptEncoding? = null,
+        text: AppText = UiText.current
+    ): LoadedScript {
         val bytes = file.readBytes()
-        return if (encoding == null) probe(file, bytes) else decode(file, bytes, encoding)
+        return if (encoding == null) probe(file, bytes, text) else decode(file, bytes, encoding, text)
     }
 
     /** The bytes for [source]: the file's line endings, then its encoding, then its BOM. */
-    fun bytesFor(source: String, eol: ScriptFiles.Eol, encoding: ScriptEncoding): ByteArray {
+    fun bytesFor(
+        source: String,
+        eol: ScriptFiles.Eol,
+        encoding: ScriptEncoding,
+        labels: AppText = UiText.current
+    ): ByteArray {
         val text = ScriptFiles.toDisk(source, eol)
         val encoder = encoding.charset.newEncoder()
             .onMalformedInput(CodingErrorAction.REPORT)
@@ -73,7 +87,13 @@ object ScriptCodec {
         val body = try {
             encoder.encode(CharBuffer.wrap(text))
         } catch (invalid: CharacterCodingException) {
-            throw UnencodableException(encoding, firstUnencodable(text, encoding), invalid)
+            val first = firstUnencodable(text, encoding)
+            throw UnencodableException(
+                encoding,
+                first,
+                labels.format("codec.unencodable", encoding.label, "%04X".format(first)),
+                invalid
+            )
         }
         val bytes = ByteArray(body.remaining())
         body.get(bytes)
@@ -81,34 +101,48 @@ object ScriptCodec {
     }
 
     /** ADR-0055 的顺序：BOM 是硬证据 → 严格 UTF-8 → 含 U+0000 拒 → GB18030 交给调用方去问。 */
-    private fun probe(file: File, bytes: ByteArray): LoadedScript {
+    private fun probe(file: File, bytes: ByteArray, text: AppText): LoadedScript {
         val marked = ScriptEncoding.bomOf(bytes)
         if (marked == ScriptEncoding.UTF16LE || marked == ScriptEncoding.UTF16BE) {
-            return decode(file, bytes, marked)
+            return decode(file, bytes, marked, text)
         }
         val utf8 = tryDecode(stripBom(bytes, marked), ScriptEncoding.UTF8)
         if (utf8 != null) {
-            return checked(file, utf8, if (marked == null) ScriptEncoding.UTF8 else ScriptEncoding.UTF8_BOM)
+            return checked(file, utf8, if (marked == null) ScriptEncoding.UTF8 else ScriptEncoding.UTF8_BOM, text)
         }
-        return refuse(file, bytes, marked)
+        return refuse(file, bytes, marked, text)
     }
 
     /** UTF-8 said no. Offer GB18030 when it decodes, and refuse outright when it does not. */
-    private fun refuse(file: File, bytes: ByteArray, marked: ScriptEncoding?): LoadedScript {
-        if (marked != null) throw UndecodableException(file, "BOM 之后不是 UTF-8")
+    private fun refuse(file: File, bytes: ByteArray, marked: ScriptEncoding?, text: AppText): LoadedScript {
+        if (marked != null) throw undecodable(file, text["codec.bomNotUtf8"], text)
         val fallback = ScriptEncoding.GB18030.takeIf { candidate -> tryDecode(bytes, candidate) != null }
-        throw UndecodableException(
+        throw undecodable(
             file,
-            if (fallback == null) "不是 UTF-8，也不是 GBK/GB18030" else "不是 UTF-8（疑似 GBK/GB18030）",
+            if (fallback == null) text["codec.notUtf8NorGb"] else text["codec.suspectGb"],
+            text,
             fallback = fallback
         )
     }
 
+    private fun undecodable(
+        file: File,
+        detail: String,
+        text: AppText,
+        fallback: ScriptEncoding? = null
+    ): UndecodableException =
+        UndecodableException(
+            file,
+            detail,
+            fallback = fallback,
+            message = text.format("codec.fileDetail", file.name, detail)
+        )
+
     /** One encoding, taken as the answer: what the reopen menu and the tab's own reads use. */
-    private fun decode(file: File, bytes: ByteArray, encoding: ScriptEncoding): LoadedScript {
-        val text = tryDecode(stripBom(bytes, encoding), encoding)
-            ?: throw UndecodableException(file, "无法按 ${encoding.label} 解码")
-        return checked(file, text, encoding)
+    private fun decode(file: File, bytes: ByteArray, encoding: ScriptEncoding, locale: AppText): LoadedScript {
+        val decoded = tryDecode(stripBom(bytes, encoding), encoding)
+            ?: throw undecodable(file, locale.format("codec.cannotDecode", encoding.label), locale)
+        return checked(file, decoded, encoding, locale)
     }
 
     /**
@@ -116,9 +150,9 @@ object ScriptCodec {
      * is evidence the bytes are UTF-16 without a BOM (`v\0a\0…` passes every UTF-8 test) or
      * UTF-32. Checked after every decode, not just the UTF-8 one (ADR-0038, ADR-0055).
      */
-    private fun checked(file: File, text: String, encoding: ScriptEncoding): LoadedScript {
+    private fun checked(file: File, text: String, encoding: ScriptEncoding, locale: AppText): LoadedScript {
         if (text.indexOf('\u0000') >= 0) {
-            throw UndecodableException(file, "内容含 U+0000，疑似 UTF-16（无 BOM）")
+            throw undecodable(file, locale["codec.containsNul"], locale)
         }
         val eol = ScriptFiles.Eol.detect(text)
         return LoadedScript(text.replace("\r\n", "\n"), eol, hasMixedEol(text), encoding)

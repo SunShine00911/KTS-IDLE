@@ -1,6 +1,8 @@
 package ktsidle.app
 
+import ktsidle.core.i18n.AppLanguage
 import ktsidle.app.ui.TextSize
+import ktsidle.core.i18n.CoreText
 import ktsidle.core.DependencyCache
 import ktsidle.core.KtsSession
 import ktsidle.core.SessionState
@@ -11,6 +13,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.Locale
 import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 
@@ -40,6 +43,10 @@ object Acceptance {
         options: AcceptanceOptions,
         out: (String) -> Unit = ::println
     ): Int {
+        // The driver is a regression test of the Chinese bundle: pin it so a checkout on an
+        // English or French machine asserts the same console banners as the one that wrote it.
+        CoreText.language = AppLanguage.ZH_CN
+        Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
         val problems = mutableListOf<String>()
 
         fun problem(message: String) {

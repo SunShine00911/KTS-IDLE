@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
@@ -37,32 +39,33 @@ import javax.swing.SwingUtilities
 internal class FindInFilesPanel(
     seed: FindInFilesWindow.FindInFilesRequest,
     private val preferences: SearchPreferences,
-    private val onOpen: (FileHit) -> Unit
+    private val onOpen: (FileHit) -> Unit,
+    private val labels: AppText = UiText.current
 ) : JPanel(BorderLayout()) {
 
     private val directoryField = JTextField(seed.directory.absolutePath, 28).apply {
-        accessibleContext.accessibleName = "目录"
+        accessibleContext.accessibleName = labels["files.directory"]
     }
     private val globField = JTextField(seed.glob, 8).apply {
-        toolTipText = "文件名通配，例如 *.kts"
-        accessibleContext.accessibleName = "文件名"
+        toolTipText = labels["files.globTooltip"]
+        accessibleContext.accessibleName = labels["files.glob"]
     }
     private val queryField = JTextField(seed.query, 16).apply {
-        accessibleContext.accessibleName = "查询"
+        accessibleContext.accessibleName = labels["files.query"]
     }
-    private val caseBox = JCheckBox("区分大小写", seed.caseSensitive)
-    private val wordBox = JCheckBox("整词", seed.wholeWord)
-    private val regexBox = JCheckBox("正则", seed.regex)
+    private val caseBox = JCheckBox(labels["files.caseSensitive"], seed.caseSensitive)
+    private val wordBox = JCheckBox(labels["files.wholeWord"], seed.wholeWord)
+    private val regexBox = JCheckBox(labels["files.regex"], seed.regex)
 
     /** IDLE's `Recurse down subdirectories`: off unless the user ticked it last time (v8-02). */
-    private val recurseBox = JCheckBox("递归子目录", seed.recurse).apply {
-        toolTipText = "不勾只搜这一层；勾上再往下走，隐藏目录仍然跳过"
+    private val recurseBox = JCheckBox(labels["files.recurse"], seed.recurse).apply {
+        toolTipText = labels["files.recurseTooltip"]
     }
-    internal val searchButton = JButton("搜索")
+    internal val searchButton = JButton(labels["files.search"])
     private val statusLabel = JLabel(" ")
     private val model = DefaultListModel<String>()
     private val results = JList(model).apply {
-        accessibleContext.accessibleName = "搜索结果"
+        accessibleContext.accessibleName = labels["files.searchResults"]
     }
     private val hits = mutableListOf<FileHit>()
     private val cancelled = AtomicBoolean(false)
@@ -91,9 +94,9 @@ internal class FindInFilesPanel(
         searchButton.addActionListener { if (searching) cancelSearch() else startSearch() }
         queryField.addActionListener { if (!searching) startSearch() }
 
-        val directoryLabel = JLabel("目录：").apply { labelFor = directoryField }
-        val globLabel = JLabel("文件名：").apply { labelFor = globField }
-        val queryLabel = JLabel("查询：").apply { labelFor = queryField }
+        val directoryLabel = JLabel(labels["files.directoryLabel"]).apply { labelFor = directoryField }
+        val globLabel = JLabel(labels["files.globLabel"]).apply { labelFor = globField }
+        val queryLabel = JLabel(labels["files.queryLabel"]).apply { labelFor = queryField }
         val form = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             border = BorderFactory.createEmptyBorder(10, 10, 4, 10)
@@ -139,10 +142,10 @@ internal class FindInFilesPanel(
         worker.shutdownNow()
     }
 
-    private fun browseButton() = JButton("浏览…").apply {
+    private fun browseButton() = JButton(labels["files.browse"]).apply {
         addActionListener {
             val chooser = JFileChooser(File(directoryField.text)).apply {
-                dialogTitle = "选择要搜索的目录"
+                dialogTitle = labels["files.browseTitle"]
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
             }
             if (chooser.showOpenDialog(this@FindInFilesPanel) == JFileChooser.APPROVE_OPTION) {
@@ -159,12 +162,12 @@ internal class FindInFilesPanel(
     private fun startSearch() {
         val root = File(directoryField.text.trim()).absoluteFile
         if (!root.isDirectory) {
-            statusLabel.text = "没有这个目录：${root.absolutePath}"
+            statusLabel.text = labels.format("files.noSuchDirectory", root.absolutePath)
             return
         }
         val query = queryField.text
         if (query.isBlank()) {
-            statusLabel.text = "先输入要查找的文本"
+            statusLabel.text = labels["files.emptyQuery"]
             return
         }
         // Remembered at the moment of searching, not at success: a directory the user chose is
@@ -178,8 +181,8 @@ internal class FindInFilesPanel(
         model.clear()
         cancelled.set(false)
         searching = true
-        searchButton.text = "取消"
-        statusLabel.text = "搜索中…"
+        searchButton.text = labels["files.cancel"]
+        statusLabel.text = labels["files.searching"]
 
         val glob = globField.text
         val caseSensitive = caseBox.isSelected
@@ -190,7 +193,8 @@ internal class FindInFilesPanel(
             val outcome = SearchInFiles().run(
                 root, glob, query, caseSensitive, wholeWord, regex, recurse,
                 cancel = { cancelled.get() },
-                onBatch = { batch -> SwingUtilities.invokeLater { if (searching) append(batch, root) } }
+                onBatch = { batch -> SwingUtilities.invokeLater { if (searching) append(batch, root) } },
+                labels = labels
             )
             SwingUtilities.invokeLater { finish(outcome) }
         }
@@ -198,7 +202,7 @@ internal class FindInFilesPanel(
 
     private fun cancelSearch() {
         cancelled.set(true)
-        statusLabel.text = "正在停止…"
+        statusLabel.text = labels["files.stopping"]
     }
 
     private fun append(batch: List<FileHit>, root: File) {
@@ -210,15 +214,21 @@ internal class FindInFilesPanel(
 
     private fun finish(outcome: SearchOutcome) {
         searching = false
-        searchButton.text = "搜索"
+        searchButton.text = labels["files.search"]
         statusLabel.text = when {
             outcome.error != null -> outcome.error
-            outcome.cancelled -> "已取消，已找到 ${outcome.hits.size} 处"
-            outcome.hits.isEmpty() -> "没有匹配（扫了 ${outcome.scannedFiles} 个文件）"
+            outcome.cancelled -> labels.format("files.cancelled", outcome.hits.size)
+            outcome.hits.isEmpty() -> labels.format("files.noMatch", outcome.scannedFiles)
             else -> buildString {
-                append("找到 ${outcome.hits.size} 处，${outcome.hits.map { it.file }.distinct().size} 个文件")
-                if (outcome.truncated) append("（已到上限 ${SearchInFiles.DEFAULT_LIMIT} 条，请缩小范围）")
-                if (outcome.skippedFiles > 0) append("，跳过 ${outcome.skippedFiles} 个无法读取的文件")
+                append(
+                    labels.format(
+                        "files.found",
+                        outcome.hits.size,
+                        outcome.hits.map { it.file }.distinct().size
+                    )
+                )
+                if (outcome.truncated) append(labels.format("files.limitReached", 0, 0, SearchInFiles.DEFAULT_LIMIT, 0))
+                if (outcome.skippedFiles > 0) append(labels.format("files.skipped", 0, 0, 0, outcome.skippedFiles))
             }
         }
     }

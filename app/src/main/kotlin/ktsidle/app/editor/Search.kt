@@ -1,5 +1,7 @@
 package ktsidle.app.editor
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.util.regex.PatternSyntaxException
 
 /**
@@ -35,16 +37,25 @@ object Search {
     )
 
     /** Half-open ranges (`first until last`), left to right, never overlapping. */
-    fun findAll(text: String, query: String, options: Options = Options()): List<IntRange> =
-        find(text, query, options).ranges
+    fun findAll(
+        text: String,
+        query: String,
+        options: Options = Options(),
+        labels: AppText = UiText.current
+    ): List<IntRange> = find(text, query, options, labels).ranges
 
-    fun find(text: String, query: String, options: Options = Options()): Result {
+    fun find(
+        text: String,
+        query: String,
+        options: Options = Options(),
+        labels: AppText = UiText.current
+    ): Result {
         if (query.isEmpty()) return Result()
         if (!options.regex) return Result(literalMatches(text, query, options))
         val compiled = try {
             compile(query, options)
         } catch (broken: PatternSyntaxException) {
-            return Result(error = errorText(broken))
+            return Result(error = errorText(broken, labels))
         }
         val ranges = compiled.regex.findAll(text)
             .map { it.range }
@@ -66,10 +77,14 @@ object Search {
     }
 
     /** One sentence a person can act on, with the offset where the pattern stopped making sense. */
-    fun errorText(broken: PatternSyntaxException): String {
+    fun errorText(broken: PatternSyntaxException, labels: AppText = UiText.current): String {
         val description = broken.description.orEmpty()
         val index = broken.index
-        return if (index >= 0) "模式错误 @$index：$description" else "模式错误：$description"
+        return if (index >= 0) {
+            labels.format("search.patternErrorAt", index, description)
+        } else {
+            labels.format("search.patternError", description)
+        }
     }
 
     /**

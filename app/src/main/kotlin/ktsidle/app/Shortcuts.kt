@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.Toolkit
@@ -55,29 +58,37 @@ internal fun menuShortcuts(menuBar: JMenuBar): List<ShortcutEntry> =
  * centring the caret's line is a key in every one of IDLE's key sets but never had a menu item
  * there either. The dialog is where both are written down.
  */
-internal fun windowShortcuts(): List<ShortcutEntry> = buildList {
-    add(ShortcutEntry(TABS, keyText(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)), "下一个标签"))
+internal fun windowShortcuts(labels: AppText = UiText.current): List<ShortcutEntry> = buildList {
+    val tabs = labels["shortcut.groupTabs"]
+    val editor = labels["shortcut.groupEditor"]
     add(
         ShortcutEntry(
-            TABS,
+            tabs,
+            keyText(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)),
+            labels["shortcut.nextTab"]
+        )
+    )
+    add(
+        ShortcutEntry(
+            tabs,
             keyText(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK)),
-            "上一个标签"
+            labels["shortcut.previousTab"]
         )
     )
     for (slot in 1..9) {
         add(
             ShortcutEntry(
-                TABS,
+                tabs,
                 keyText(KeyStroke.getKeyStroke(KeyEvent.VK_1 + slot - 1, InputEvent.CTRL_DOWN_MASK)),
-                "第 $slot 个标签"
+                labels.format("shortcut.tabSlot", slot)
             )
         )
     }
     add(
         ShortcutEntry(
-            EDITOR,
+            editor,
             keyText(KeyStroke.getKeyStroke(KeyEvent.VK_L, menuShortcutMask)),
-            "当前行居中"
+            labels["shortcut.centerLine"]
         )
     )
 }
@@ -90,14 +101,10 @@ internal fun windowShortcuts(): List<ShortcutEntry> = buildList {
 private val menuShortcutMask: Int
     get() = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
-private const val TABS = "标签"
-
-/** A group of its own: the key acts on the editor's text, not on the tab strip. */
-private const val EDITOR = "编辑"
-
 /** The reference itself: a read-only table, because fifteen rows do not need a search box. */
-internal fun shortcutTable(entries: List<ShortcutEntry>): JTable {
-    val model = object : DefaultTableModel(arrayOf("分组", "快捷键", "功能"), 0) {
+internal fun shortcutTable(entries: List<ShortcutEntry>, labels: AppText = UiText.current): JTable {
+    val headers = arrayOf(labels["shortcut.tableGroup"], labels["shortcut.tableKeys"], labels["shortcut.tableWhat"])
+    val model = object : DefaultTableModel(headers, 0) {
         override fun isCellEditable(row: Int, column: Int): Boolean = false
     }
     entries.forEach { model.addRow(arrayOf(it.group, it.keys, it.what)) }
@@ -109,15 +116,19 @@ internal fun shortcutTable(entries: List<ShortcutEntry>): JTable {
         columnModel.getColumn(0).preferredWidth = 70
         columnModel.getColumn(1).preferredWidth = 130
         columnModel.getColumn(2).preferredWidth = 240
-        accessibleContext.accessibleName = "快捷键"
+        accessibleContext.accessibleName = labels["shortcut.title"]
     }
 }
 
-internal fun showShortcutReference(owner: Component, entries: List<ShortcutEntry>) {
+internal fun showShortcutReference(
+    owner: Component,
+    entries: List<ShortcutEntry>,
+    labels: AppText = UiText.current
+) {
     JOptionPane.showMessageDialog(
         owner,
-        JScrollPane(shortcutTable(entries)).apply { preferredSize = Dimension(440, 420) },
-        "快捷键",
+        JScrollPane(shortcutTable(entries, labels)).apply { preferredSize = Dimension(440, 420) },
+        labels["shortcut.title"],
         JOptionPane.INFORMATION_MESSAGE
     )
 }

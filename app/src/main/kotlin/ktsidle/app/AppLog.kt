@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.UiText
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -58,13 +59,13 @@ object AppLog {
             PrintStream(FileOutputStream(file, true), true, "UTF-8")
         }.getOrNull()
         if (opened == null) {
-            System.err.println("[kts-idle] 无法创建日志 ${file.path}，本次只写 stderr")
+            System.err.println(UiText.current.format("appLog.cannotCreate", file.path))
             return null
         }
         target = file
         sink = opened
         if (redirectStderr) System.setErr(PrintStream(Tee(System.err, opened), true, "UTF-8"))
-        write("---- KTS IDLE 启动 ----")
+        write(UiText.current["appLog.started"])
         return file
     }
 

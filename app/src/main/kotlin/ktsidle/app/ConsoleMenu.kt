@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import java.awt.event.MouseEvent
 import javax.swing.JCheckBoxMenuItem
@@ -22,22 +24,23 @@ internal class ConsoleMenu(
     private val folded: FoldedRegions,
     private val copyToClipboard: (String) -> Unit,
     private val onJump: (JumpTarget) -> Unit,
-    private val onSave: () -> Unit
+    private val onSave: () -> Unit,
+    private val strings: AppText = UiText.current
 ) {
 
     private val popup = JPopupMenu()
 
     /** The context-menu switch; its label says what is folded, its state says whether. */
-    private val foldItem: JCheckBoxMenuItem = JCheckBoxMenuItem(FOLD_LONG).apply {
+    private val foldItem: JCheckBoxMenuItem = JCheckBoxMenuItem(strings["console.menu.foldLong"]).apply {
         isSelected = folded.folding
         addActionListener { setFolding(!isSelected) }
     }
 
     /** Copy of the selection only, folded middles spliced back. */
-    private val copySelectionItem: JMenuItem = item(COPY_SELECTION) { copySelection() }
+    private val copySelectionItem: JMenuItem = item(strings["console.menu.copySelection"]) { copySelection() }
 
     /** Jump to the `file:line` the selection or the click points at. */
-    private val jumpItem: JMenuItem = item(JUMP_TO) { jumpTargetFromMenu()?.let(onJump) }
+    private val jumpItem: JMenuItem = item(strings["console.menu.jumpTo"]) { jumpTargetFromMenu()?.let(onJump) }
 
     /** Where the last right-click landed, for the 「转到」 item. */
     private var popupOffset = -1
@@ -47,14 +50,14 @@ internal class ConsoleMenu(
         // selected, what is on screen, and everything the script wrote. The folded middle
         // must never go missing from the last one.
         popup.add(copySelectionItem)
-        popup.add(item(COPY_VISIBLE) { copyToClipboard(shownText()) })
-        popup.add(item(COPY_ALL) { copyToClipboard(fullText()) })
+        popup.add(item(strings["console.menu.copyVisible"]) { copyToClipboard(shownText()) })
+        popup.add(item(strings["console.menu.copyAll"]) { copyToClipboard(fullText()) })
         popup.addSeparator()
         popup.add(jumpItem)
-        popup.add(item(SQUEEZE) { squeezeBlankLines() })
+        popup.add(item(strings["console.menu.squeeze"]) { squeezeBlankLines() })
         popup.addSeparator()
         popup.add(foldItem)
-        popup.add(item(SAVE_AS) { onSave() })
+        popup.add(item(strings["console.menu.saveAs"]) { onSave() })
     }
 
     /** Shows the menu at a right-click; `offset` is where the click landed in the document. */
@@ -150,13 +153,4 @@ internal class ConsoleMenu(
         .mapNotNull { popup.getComponent(it) as? JMenuItem }
         .firstOrNull { it.text == label }
 
-    private companion object {
-        const val COPY_SELECTION = "复制选中"
-        const val COPY_ALL = "复制全部（含折叠内容）"
-        const val COPY_VISIBLE = "复制可见部分"
-        const val JUMP_TO = "转到 file:line"
-        const val SQUEEZE = "压缩连续空行"
-        const val SAVE_AS = "另存为…"
-        const val FOLD_LONG = "折叠长输出"
-    }
 }

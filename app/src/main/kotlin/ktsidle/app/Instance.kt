@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.UiText
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
@@ -139,18 +140,18 @@ internal class Instance private constructor(
         fun own(home: File, onCommand: (String) -> Unit = {}): Claim {
             val directory = Scratch.directory(home)
             if (!directory.isDirectory && !directory.mkdirs()) {
-                return Claim.Unavailable("无法创建 ${directory.path}")
+                return Claim.Unavailable(UiText.current.format("instance.cannotCreateDir", directory.path))
             }
             val path = File(directory, LOCK_FILE)
             val note = try {
                 RandomAccessFile(path, "rw")
             } catch (failure: IOException) {
-                return Claim.Unavailable("无法打开 ${path.path}：${failure.message}")
+                return Claim.Unavailable(UiText.current.format("instance.cannotOpenLock", path.path, failure.message))
             }
             return try {
                 open(note, onCommand)?.let { Claim.Held(it) } ?: Claim.Taken
             } catch (failure: IOException) {
-                Claim.Unavailable("无法锁定 ${path.path}：${failure.message}")
+                Claim.Unavailable(UiText.current.format("instance.cannotLock", path.path, failure.message))
             }
         }
 

@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Font
@@ -24,10 +26,14 @@ import javax.swing.event.DocumentListener
  * is multi-line because newlines are meaningful there, and the hint says what an empty box
  * means, because "reads nothing and ends" is not obvious from an empty box.
  */
-internal class RunInputsForm(initialArguments: String, initialStdin: String) : JPanel(BorderLayout(0, 6)) {
+internal class RunInputsForm(
+    initialArguments: String,
+    initialStdin: String,
+    private val labels: AppText = UiText.current
+) : JPanel(BorderLayout(0, 6)) {
 
     private val argumentField = JTextField(initialArguments, 32).apply {
-        accessibleContext.accessibleName = "运行参数"
+        accessibleContext.accessibleName = labels["runinputs.arguments"]
     }
 
     private val argumentCount = JLabel("").apply {
@@ -38,10 +44,10 @@ internal class RunInputsForm(initialArguments: String, initialStdin: String) : J
         lineWrap = true
         wrapStyleWord = true
         font = Font(Font.MONOSPACED, Font.PLAIN, 12)
-        accessibleContext.accessibleName = "标准输入"
+        accessibleContext.accessibleName = labels["runinputs.stdin"]
     }
 
-    private val stdinLabel = JLabel("标准输入：脚本的 System.in，按原样送去；留空则脚本立即读到文件结束").apply {
+    private val stdinLabel = JLabel(labels["runinputs.stdinHint"]).apply {
         font = font.deriveFont(Font.PLAIN, 11f)
         labelFor = stdinArea
     }
@@ -55,7 +61,7 @@ internal class RunInputsForm(initialArguments: String, initialStdin: String) : J
         })
         updateCount()
         val argumentRow = JPanel(BorderLayout(6, 0)).apply {
-            add(JLabel("运行参数").apply { labelFor = argumentField }, BorderLayout.WEST)
+            add(JLabel(labels["runinputs.arguments"]).apply { labelFor = argumentField }, BorderLayout.WEST)
             add(argumentField, BorderLayout.CENTER)
         }
         val arguments = JPanel(BorderLayout(0, 4)).apply {
@@ -79,8 +85,8 @@ internal class RunInputsForm(initialArguments: String, initialStdin: String) : J
     private fun updateCount() {
         val parsed = Arguments.parse(argumentField.text)
         argumentCount.text = when (parsed.size) {
-            0 -> "将发出 0 个参数"
-            else -> "将发出 ${parsed.size} 个参数：" + parsed.joinToString(" | ") { "'$it'" }
+            0 -> labels["runinputs.countZero"]
+            else -> labels.format("runinputs.countPrefix", parsed.size, parsed.joinToString(" | ") { "'$it'" })
         }
     }
 }

@@ -1,5 +1,7 @@
 package ktsidle.core
 
+import ktsidle.core.i18n.CoreText
+
 import java.nio.file.Path
 
 /**
@@ -37,4 +39,4 @@ data class RunContext(val path: Path, val args: List<String>) {
  * The core refuses rather than inventing a path: a made-up `__FILE__` is worse than a
  * refusal, because it silently points relative-path reads at the wrong directory.
  */
-class MissingRunContextException(message: String = "文档尚未保存，无法运行") : IllegalStateException(message)
+class MissingRunContextException(message: String = CoreText["core.runContext.missing"]) : IllegalStateException(message)

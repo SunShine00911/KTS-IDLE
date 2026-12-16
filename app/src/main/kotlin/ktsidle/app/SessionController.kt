@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 import ktsidle.core.ExecutionResult
 import ktsidle.core.KtsSession
 import ktsidle.core.InputLine
@@ -71,7 +74,8 @@ class SessionController(
      * True while a script is blocked on `readLine()` (ADR-0046 §5). The window turns it into
      * a prompt and a place for the answer; this class only knows that somebody is waiting.
      */
-    private val onWaitingForInput: (Boolean) -> Unit = {}
+    private val onWaitingForInput: (Boolean) -> Unit = {},
+    private val labels: AppText = UiText.current
 ) {
 
     private val pending = AtomicInteger(0)
@@ -91,7 +95,7 @@ class SessionController(
                     // context change all reach this one transition, and a future fifth path
                     // gets the banner for free.
                     if (event.state == SessionState.Restarting) {
-                        console.appendNotice(RunBlocks.restart(event.discarded))
+                        console.appendNotice(RunBlocks.restart(event.discarded, text = labels))
                     }
                     onStateChanged(event.state)
                 }
@@ -122,7 +126,7 @@ class SessionController(
         source: String,
         path: String? = null,
         args: List<String> = emptyList(),
-        documentName: String = EditorTab.UNTITLED,
+        documentName: String = labels["tab.untitled"],
         stdin: String = "",
         onResult: (ExecutionResult) -> Unit = {}
     ) = submit(
@@ -146,7 +150,7 @@ class SessionController(
     fun check(
         source: String,
         path: String? = null,
-        documentName: String = EditorTab.UNTITLED,
+        documentName: String = labels["tab.untitled"],
         onResult: (List<ScriptDiagnostic>) -> Unit = {}
     ) = submit(
         work = { _ -> ExecutionResult(stdout = "", stderr = "", errors = session.check(source, path)) },
@@ -168,7 +172,7 @@ class SessionController(
 
     fun reset() = submit({
         session.reset()
-        console.appendNotice("— 会话已重置 —\n")
+        console.appendNotice(labels["session.resetNotice"])
         null
     })
 
@@ -207,14 +211,14 @@ class SessionController(
         // The worker is blocked in `take()`, not in a socket read: killing the child alone
         // would leave it waiting for an answer nobody can give any more.
         currentInput?.end()
-        console.appendNotice("— 已停止并重置会话，变量已清空 —\n")
+        console.appendNotice(labels["session.stoppedNotice"])
         session.stop()
     }
 
     fun restart() {
         generation.incrementAndGet()
         currentInput?.end()
-        console.appendNotice("— 正在重启执行进程，变量已清空 —\n")
+        console.appendNotice(labels["session.restartingNotice"])
         session.restart()
     }
 
@@ -249,7 +253,7 @@ class SessionController(
         // user cares about is "how long did pressing F5 cost me", queue included.
         val startedAt = System.nanoTime()
         if (blockName != null) {
-            console.appendNotice(RunBlocks.header(action, blockName, blockArgs))
+            console.appendNotice(RunBlocks.header(action, blockName, blockArgs, text = labels))
             runsStarted.incrementAndGet()
             if (runsStarted.get() > RunBlocks.MAX_BLOCKS) console.trimRuns(RunBlocks.MAX_BLOCKS)
         }
@@ -273,7 +277,7 @@ class SessionController(
                 } catch (exception: Exception) {
                     if (generation.get() == queuedUnder) {
                         reportFailure(exception)
-                        console.appendNotice(RunBlocks.ended(elapsedSince(startedAt)))
+                        console.appendNotice(RunBlocks.ended(elapsedSince(startedAt), labels))
                     }
                 } finally {
                     // A run that ended without being answered must not leave the window
@@ -286,7 +290,7 @@ class SessionController(
         } catch (exception: RuntimeException) {
             // The executor rejected the task (for example during shutdown).
             reportFailure(exception)
-            console.appendNotice(RunBlocks.ended(elapsedSince(startedAt)))
+            console.appendNotice(RunBlocks.ended(elapsedSince(startedAt), labels))
             finished()
         }
     }
@@ -320,8 +324,8 @@ class SessionController(
         if (generation.get() != queuedUnder) return
         val elapsed = elapsedSince(startedAt)
         console.appendNotice(
-            if (result.errors.isEmpty()) RunBlocks.done(action, elapsed)
-            else RunBlocks.failed(action, result.errors.size, elapsed)
+            if (result.errors.isEmpty()) RunBlocks.done(action, elapsed, labels)
+            else RunBlocks.failed(action, result.errors.size, elapsed, labels)
         )
     }
 
@@ -382,11 +386,11 @@ class SessionController(
     private fun showDiagnostic(diagnostic: ScriptDiagnostic) {
         val structured = console as? StructuredConsoleSink
         if (structured != null) structured.appendDiagnostic(diagnostic)
-        else console.appendDiagnostic(DiagnosticText.plainText(diagnostic))
+        else console.appendDiagnostic(DiagnosticText.plainText(diagnostic, labels))
     }
 
     private fun reportFailure(exception: Exception) {
-        console.appendDiagnostic("执行失败：${exception.message ?: exception::class.simpleName}\n")
+        console.appendDiagnostic(labels.format("session.executionFailed", exception.message ?: exception::class.simpleName))
     }
 
     private fun terminated(text: String) = if (text.endsWith("\n")) text else "$text\n"

@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.awt.Component
 import java.io.File
 import javax.swing.JFileChooser
@@ -9,28 +11,39 @@ import javax.swing.filechooser.FileNameExtensionFilter
 /** File chooser dialogs for `.kts` scripts, kept apart from the panel's state machine. */
 internal object ScriptDialogs {
 
-    fun chooseScriptToOpen(parent: Component, directories: DialogDirectories): File? {
-        val chooser = chooser("打开脚本", directories, current = null)
+    fun chooseScriptToOpen(parent: Component, directories: DialogDirectories, text: AppText = UiText.current): File? {
+        val chooser = chooser(text["script.openTitle"], directories, current = null, text = text)
         val chosen = if (chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
         chosen?.let(directories::remember)
         return chosen
     }
 
-    fun chooseScriptToSave(parent: Component, current: File?, directories: DialogDirectories): File? {
-        val chooser = chooser("另存为", directories, current)
+    fun chooseScriptToSave(
+        parent: Component,
+        current: File?,
+        directories: DialogDirectories,
+        text: AppText = UiText.current
+    ): File? {
+        val chooser = chooser(text["script.saveAsTitle"], directories, current, text = text)
         val chosen = if (chooser.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
         chosen?.let(directories::remember)
         return chosen
     }
 
     /** Where the console's own text goes (ticket v4-04); a text file, not a script. */
-    fun chooseConsoleSave(parent: Component, current: File?, directories: DialogDirectories): File? {
+    fun chooseConsoleSave(
+        parent: Component,
+        current: File?,
+        directories: DialogDirectories,
+        text: AppText = UiText.current
+    ): File? {
         val chooser = chooser(
-            "另存控制台内容",
+            text["script.saveConsoleTitle"],
             directories,
             current,
             suggestedName = "console.txt",
-            filter = FileNameExtensionFilter("文本文件 (*.txt)", "txt")
+            filter = FileNameExtensionFilter(text["script.textFilter"], "txt"),
+            text = text
         )
         val chosen = if (chooser.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
         chosen?.let(directories::remember)
@@ -44,12 +57,17 @@ internal object ScriptDialogs {
      * The fields and their live count live in [RunInputsForm] so the part that can be
      * checked headless stays apart from the modal box (v13-03).
      */
-    fun askRunInputs(parent: Component, initialArguments: String, initialStdin: String): RunInputs? {
-        val form = RunInputsForm(initialArguments, initialStdin)
+    fun askRunInputs(
+        parent: Component,
+        initialArguments: String,
+        initialStdin: String,
+        text: AppText = UiText.current
+    ): RunInputs? {
+        val form = RunInputsForm(initialArguments, initialStdin, text)
         val choice = JOptionPane.showConfirmDialog(
             parent,
             form,
-            "运行参数与标准输入",
+            text["runinputs.title"],
             JOptionPane.OK_CANCEL_OPTION,
             JOptionPane.PLAIN_MESSAGE
         )
@@ -69,10 +87,11 @@ internal object ScriptDialogs {
         directories: DialogDirectories,
         current: File?,
         suggestedName: String = DEFAULT_NAME,
-        filter: FileNameExtensionFilter = KTS_FILTER
+        filter: FileNameExtensionFilter? = null,
+        text: AppText = UiText.current
     ): JFileChooser = JFileChooser().apply {
         dialogTitle = title
-        fileFilter = filter
+        fileFilter = filter ?: FileNameExtensionFilter(text["script.ktsFilter"], ScriptFiles.EXTENSION)
         directories.start(current)?.let { start ->
             currentDirectory = start
             // A save dialog that starts in the right folder still needs a *name* to
@@ -81,8 +100,6 @@ internal object ScriptDialogs {
             selectedFile = File(start, current?.name ?: suggestedName)
         }
     }
-
-    private val KTS_FILTER = FileNameExtensionFilter("Kotlin 脚本 (*.kts)", ScriptFiles.EXTENSION)
 
     /** A save dialog with nothing to suggest still needs a plausible file name. */
     private const val DEFAULT_NAME = "script.kts"

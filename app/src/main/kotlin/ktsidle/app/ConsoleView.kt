@@ -1,4 +1,6 @@
 package ktsidle.app
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 
 import java.awt.BorderLayout
 import java.awt.Color
@@ -39,7 +41,8 @@ import ktsidle.app.ui.Palette
  */
 class ConsoleView(
     private val textSize: TextSize = TextSize(),
-    private val textFace: TextFace = TextFace()
+    private val textFace: TextFace = TextFace(),
+    private val labels: AppText = UiText.current
 ) : JPanel(BorderLayout()), StructuredConsoleSink {
 
     /**
@@ -64,7 +67,7 @@ class ConsoleView(
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
         // ADR-0056: read through AccessibleText; named so tests and screen readers can tell
         // the output apart from the editor and the REPL input.
-        accessibleContext.accessibleName = "控制台输出"
+        accessibleContext.accessibleName = labels["console.outputName"]
     }
 
     private val styles = ConsoleStyles()
@@ -82,12 +85,12 @@ class ConsoleView(
      * (ADR-0046 §6). The surgery lives in [FoldedRegions]; this class decides what a click
      * and the menu mean.
      */
-    private val folded = FoldedRegions(textPane.styledDocument, styles::forLine) {
+    private val folded = FoldedRegions(textPane.styledDocument, styles::forLine, {
         // Folding rewrites the document under the highlights; stale marks would paint the
         // wrong characters yellow until the next search.
         find.clear()
         scrollToBottom()
-    }
+    }, labels)
 
     /**
      * Which verbs a console offers is a policy of its own (ticket v4-04), so the menu lives
@@ -98,7 +101,8 @@ class ConsoleView(
         folded = folded,
         copyToClipboard = ::copyToClipboard,
         onJump = { target -> onJumpRequested?.invoke(target) },
-        onSave = { onSaveRequested?.invoke() }
+        onSave = { onSaveRequested?.invoke() },
+        strings = labels
     )
 
     /** One queued append, and how much of it has been written. */
@@ -120,7 +124,7 @@ class ConsoleView(
 
     init {
         add(
-            JLabel("控制台").apply {
+            JLabel(labels["console.title"]).apply {
                 font = font.deriveFont(Font.PLAIN, 12f)
                 foreground = Palette.MUTED
                 border = BorderFactory.createEmptyBorder(4, 8, 4, 0)
@@ -175,7 +179,7 @@ class ConsoleView(
     override fun appendDiagnostic(text: String) = append(text, styles.diagnostic)
 
     override fun appendDiagnostic(diagnostic: ScriptDiagnostic) {
-        DiagnosticText.render(diagnostic).forEach { line -> append(line) }
+        DiagnosticText.render(diagnostic, labels).forEach { line -> append(line) }
     }
 
     override fun appendInput(text: String) = append(text, styles.input)
@@ -274,7 +278,7 @@ class ConsoleView(
         runOnEdt {
             val document = textPane.styledDocument
             val text = document.getText(0, document.length)
-            val starts = RunBlocks.BLOCK_START.findAll(text)
+            val starts = RunBlocks.blockStart(labels).findAll(text)
                 .map { it.range.first }
                 .toList()
             if (starts.size <= keep) return@runOnEdt

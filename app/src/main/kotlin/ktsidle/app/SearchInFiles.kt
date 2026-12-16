@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 import ktsidle.app.editor.Search
 import ktsidle.core.Log
 import java.io.File
@@ -60,13 +63,14 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         regex: Boolean = false,
         recurse: Boolean = true,
         cancel: () -> Boolean = { false },
-        onBatch: (List<FileHit>) -> Unit = {}
+        onBatch: (List<FileHit>) -> Unit = {},
+        labels: AppText = UiText.current
     ): SearchOutcome {
         if (query.isBlank()) return SearchOutcome()
         val pattern = try {
             patternFor(query, caseSensitive, wholeWord, regex)
         } catch (broken: java.util.regex.PatternSyntaxException) {
-            return SearchOutcome(error = Search.errorText(broken))
+            return SearchOutcome(error = Search.errorText(broken, labels))
         }
 
         return collect(candidates(root, matcherFor(glob), recurse), pattern, cancel, onBatch)

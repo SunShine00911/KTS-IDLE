@@ -1,5 +1,8 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
+
 import ktsidle.app.editor.IndentStyle
 import java.awt.Color
 import java.awt.Font
@@ -24,14 +27,16 @@ import java.awt.print.PrinterJob
  */
 internal object PrintLayout {
 
-    /** What the heading says when the document has no file to be named after. */
-    const val UNTITLED = "未保存的文档"
+    /** What the heading says when the document has no file to be named after (current UI language). */
+    val UNTITLED: String get() = UiText.current["print.untitled"]
 
     /** Heading drawn above the body: the file's name, or what to call a document with none. */
-    fun header(title: String): String = title.trim().ifEmpty { UNTITLED }
+    fun header(title: String, text: AppText = UiText.current): String =
+        title.trim().ifEmpty { text["print.untitled"] }
 
     /** Footing: which page of how many. A single sheet says so too — otherwise nothing does. */
-    fun footer(page: Int, total: Int): String = "第 $page 页 / 共 $total 页"
+    fun footer(page: Int, total: Int, text: AppText = UiText.current): String =
+        text.format("print.footer", page, total)
 
     /**
      * [text] cut into printed lines, each satisfying [fits].
@@ -116,7 +121,8 @@ internal class PrintDocument(
     val text: String,
     val title: String,
     private val font: Font,
-    private val tabWidth: Int = IndentStyle.DEFAULT
+    private val tabWidth: Int = IndentStyle.DEFAULT,
+    private val labels: AppText = UiText.current
 ) : Printable {
 
     override fun print(graphics: Graphics, format: PageFormat, pageIndex: Int): Int {
@@ -172,9 +178,9 @@ internal class PrintDocument(
         val lineHeight = metrics.height.toFloat()
         val left = area.x.toFloat()
         val headerBaseline = area.y.toFloat() + metrics.ascent
-        g.drawString(PrintLayout.header(title), left, headerBaseline)
+        g.drawString(PrintLayout.header(title, labels), left, headerBaseline)
 
-        val footer = PrintLayout.footer(pageIndex + 1, pages.size)
+        val footer = PrintLayout.footer(pageIndex + 1, pages.size, labels)
         val footerBaseline = area.y.toFloat() + area.height.toFloat() - metrics.descent
         g.drawString(footer, (area.x + area.width - metrics.stringWidth(footer)).toFloat(), footerBaseline)
 

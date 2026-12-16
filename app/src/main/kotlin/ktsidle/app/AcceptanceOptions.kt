@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.io.File
 
 /**
@@ -24,16 +26,16 @@ data class AcceptanceOptions(
         private const val SCREENSHOT = "--screenshot="
 
         /** Null when this is not an acceptance run, so `main` can carry on normally. */
-        fun parse(args: List<String>): AcceptanceOptions? {
+        fun parse(args: List<String>, text: AppText = UiText.current): AcceptanceOptions? {
             if (args.firstOrNull() != FLAG) return null
             var script = File(DEMO)
             var dependency = File(DEPENDENCIES)
             var screenshot: File? = null
             for (argument in args.drop(1)) {
                 when {
-                    argument.startsWith(DEP) -> dependency = File(valueOf(argument, DEP))
-                    argument.startsWith(SCREENSHOT) -> screenshot = File(valueOf(argument, SCREENSHOT))
-                    argument.startsWith("--") -> throw IllegalArgumentException("未知参数：$argument")
+                    argument.startsWith(DEP) -> dependency = File(valueOf(argument, DEP, text))
+                    argument.startsWith(SCREENSHOT) -> screenshot = File(valueOf(argument, SCREENSHOT, text))
+                    argument.startsWith("--") -> throw IllegalArgumentException(text.format("acceptance.argError", argument))
                     else -> script = File(argument)
                 }
             }
@@ -41,9 +43,9 @@ data class AcceptanceOptions(
         }
 
         /** `--dep=` with nothing after it is a typo, not "use the current directory". */
-        private fun valueOf(argument: String, prefix: String): String {
+        private fun valueOf(argument: String, prefix: String, text: AppText): String {
             val value = argument.removePrefix(prefix).trim()
-            require(value.isNotEmpty()) { "$prefix 需要路径" }
+            require(value.isNotEmpty()) { text.format("acceptance.needPath", prefix) }
             return value
         }
     }

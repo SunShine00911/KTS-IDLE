@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.i18n.AppText
+import ktsidle.app.i18n.UiText
 import java.awt.Component
 import javax.swing.JTabbedPane
 
@@ -17,7 +19,7 @@ import javax.swing.JTabbedPane
  * the session. Here is only "which documents exist, which one is in front, and what belongs
  * to each".
  */
-internal class TabSet(val pane: JTabbedPane) {
+internal class TabSet(val pane: JTabbedPane, private val labels: AppText = UiText.current) {
 
     /** Everything that belongs to one document but is not the document itself. */
     private class Extras(
@@ -61,7 +63,7 @@ internal class TabSet(val pane: JTabbedPane) {
         order += tab
         pane.addTab(tab.tabTitle(), tab.editor)
         val index = pane.indexOfComponent(tab.editor)
-        val header = TabHeader(tab.tabTitle())
+        val header = TabHeader(tab.tabTitle(), labels)
         header.toolTipText = tab.tooltip()
         header.onClose = onClose
         header.onSelect = onSelect
