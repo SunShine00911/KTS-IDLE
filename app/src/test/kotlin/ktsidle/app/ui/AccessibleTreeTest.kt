@@ -142,7 +142,7 @@ class AccessibleTreeTest {
         assertTrue(failure is AssertionError, "missing node must fail as an assertion, was $failure")
         val message = failure?.message.orEmpty()
         assertTrue(message.contains("只有这个"), message)
-        assertTrue(message.contains("按钮"), message)
+        assertTrue(message.contains(AccessibleRole.PUSH_BUTTON.toString()), message)
         assertEquals(1, tree.all(AccessibleRole.PUSH_BUTTON).size)
     }
 }
