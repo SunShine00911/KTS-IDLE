@@ -10,7 +10,7 @@ plugins {
 
 allprojects {
     group = "ktsidle"
-    version = "0.2.0-alpha.6"
+    version = "0.2.0-beta.1"
 }
 
 // ADR-0009/0049: the baseline is JDK 21 and this repository stays there. Gradle may run on a
@@ -68,6 +68,11 @@ subprojects {
         // A hung case must name itself instead of eating the task budget; a timeout only
         // interrupts when the case has its own thread.
         systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
+        // The suite's assertions were written against the Chinese UI. Pin the test JVM's
+        // locale instead of letting each case inherit whatever the machine happens to use;
+        // language detection itself is tested by constructing Locale values explicitly.
+        systemProperty("user.language", "zh")
+        systemProperty("user.country", "CN")
     }
 }
 
