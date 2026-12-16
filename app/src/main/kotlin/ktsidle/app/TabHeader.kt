@@ -6,6 +6,7 @@ import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.accessibility.AccessibleContext
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -34,8 +35,13 @@ internal class TabHeader(title: String) : JPanel(FlowLayout(FlowLayout.LEFT, 4, 
      * A small mark for "the live session belongs to this document" (ADR-0032). It answers a
      * different question than the dirty `*`: not "does this need saving" but "are the REPL
      * variables on screen this file's".
+     *
+     * Decorative, so it stays out of the accessibility tree (ADR-0056): returning a null
+     * context is the same boundary a null-context JComponent gets, without changing the glyph.
      */
-    val sessionMark = JLabel("▲").apply {
+    val sessionMark: JLabel = object : JLabel("▲") {
+        override fun getAccessibleContext(): AccessibleContext? = null
+    }.apply {
         font = font.deriveFont(Font.PLAIN, 8f)
         foreground = Palette.LINK
         toolTipText = "会话属于这份文档"

@@ -59,6 +59,7 @@ internal class SettingsForm(
 
     internal val fontFamilyCombo = JComboBox<String>(families.toTypedArray()).apply {
         selectedItem = current.fontFamily
+        accessibleContext.accessibleName = "字体"
     }
 
     internal val fontSizeSpinner = JSpinner(
@@ -68,12 +69,18 @@ internal class SettingsForm(
             TextSize.MAX,
             1
         )
-    )
+    ).apply {
+        accessibleContext.accessibleName = "字号"
+        // The spinner's own text field is what gets typed in; without a name the tree has
+        // an anonymous editable field inside a named spin box (ADR-0056).
+        (editor as? JSpinner.DefaultEditor)?.textField?.accessibleContext?.accessibleName = "字号"
+    }
 
     internal val indentWidthCombo = JComboBox<String>(
         widths.map { "$it 个空格" }.toTypedArray()
     ).apply {
         selectedIndex = widths.indexOf(IndentStyle.of(current.indentWidth).width).coerceAtLeast(0)
+        accessibleContext.accessibleName = "缩进宽度"
     }
 
     internal val lineNumbersBox = JCheckBox("显示行号", current.lineNumbers)
@@ -82,11 +89,11 @@ internal class SettingsForm(
 
     init {
         border = BorderFactory.createEmptyBorder(16, 18, 12, 18)
-        add(JLabel("字体"), labelCell(0, 0))
+        add(JLabel("字体").apply { labelFor = fontFamilyCombo }, labelCell(0, 0))
         add(fontFamilyCombo, controlCell(1, 0))
-        add(JLabel("字号"), labelCell(0, 1))
+        add(JLabel("字号").apply { labelFor = fontSizeSpinner }, labelCell(0, 1))
         add(fontSizeSpinner, controlCell(1, 1))
-        add(JLabel("缩进宽度"), labelCell(0, 2))
+        add(JLabel("缩进宽度").apply { labelFor = indentWidthCombo }, labelCell(0, 2))
         add(indentWidthCombo, controlCell(1, 2))
         // The one thing a user can get wrong here: expecting the file to be re-indented.
         // Saying it next to the control costs a line and saves a bug report.

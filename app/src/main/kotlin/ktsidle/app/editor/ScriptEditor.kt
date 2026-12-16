@@ -69,6 +69,9 @@ class ScriptEditor(
         background = Palette.SURFACE_EDITOR
         caretColor = Palette.INK
         border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
+        // ADR-0056: the text is already readable through AccessibleText; the name is what
+        // lets a screen reader and a UI test point at this editor among several widgets.
+        accessibleContext.accessibleName = "脚本编辑器"
     }
 
     private val scrollPane = JScrollPane(textPane)
@@ -90,6 +93,7 @@ class ScriptEditor(
         font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
         isVisible = false
+        accessibleContext.accessibleName = "代码上下文"
     }
     private val highlighter = KotlinHighlighter()
     private val undoManager = UndoManager()

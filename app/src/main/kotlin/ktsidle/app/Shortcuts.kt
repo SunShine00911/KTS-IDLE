@@ -109,6 +109,7 @@ internal fun shortcutTable(entries: List<ShortcutEntry>): JTable {
         columnModel.getColumn(0).preferredWidth = 70
         columnModel.getColumn(1).preferredWidth = 130
         columnModel.getColumn(2).preferredWidth = 240
+        accessibleContext.accessibleName = "快捷键"
     }
 }
 

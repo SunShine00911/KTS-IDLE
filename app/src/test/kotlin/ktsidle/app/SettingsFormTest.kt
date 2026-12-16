@@ -1,10 +1,16 @@
 package ktsidle.app
 
 import ktsidle.app.editor.IndentStyle
+import ktsidle.app.ui.AccessibleTree
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import javax.accessibility.AccessibleRole
+import javax.swing.JLabel
+import javax.swing.SwingUtilities
 
 /**
  * Ticket 06. The dialog itself cannot be built without a display, so what is tested here is
@@ -102,5 +108,29 @@ class SettingsFormTest {
         val on = SettingsForm(EditorSettings())
         assertTrue(on.lineNumbersBox.isSelected)
         assertTrue(on.trimOnSaveBox.isSelected)
+    }
+
+    /** v13-03（ADR-0056）：字段带名，标签分别指向自己的控件，微调框里的编辑框也有名。 */
+    @Test
+    fun `the form's controls are named and its labels point at them`() = onEdt {
+        assertFormAccessibility(SettingsForm(EditorSettings(), faces))
+    }
+
+    private fun onEdt(block: () -> Unit) {
+        if (SwingUtilities.isEventDispatchThread()) block() else SwingUtilities.invokeAndWait(block)
+    }
+
+    private fun assertFormAccessibility(form: SettingsForm) {
+        val tree = AccessibleTree(form)
+        val family = tree.require(AccessibleRole.COMBO_BOX, "字体")
+        val size = tree.require(AccessibleRole.SPIN_BOX, "字号")
+        val indent = tree.require(AccessibleRole.COMBO_BOX, "缩进宽度")
+
+        assertSame(family.component, (tree.require(AccessibleRole.LABEL, "字体").component as JLabel).labelFor)
+        assertSame(size.component, (tree.require(AccessibleRole.LABEL, "字号").component as JLabel).labelFor)
+        assertSame(indent.component, (tree.require(AccessibleRole.LABEL, "缩进宽度").component as JLabel).labelFor)
+        assertNotNull(tree.find(AccessibleRole.TEXT, "字号"), "微调框里的编辑框也该有名字")
+        tree.require(AccessibleRole.CHECK_BOX, "显示行号")
+        tree.require(AccessibleRole.CHECK_BOX, "保存时去除行尾空白")
     }
 }

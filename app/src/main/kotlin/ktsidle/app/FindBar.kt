@@ -28,8 +28,12 @@ import javax.swing.event.DocumentListener
  */
 class FindBar : JPanel(BorderLayout()) {
 
-    private val queryField = JTextField(24)
-    private val replaceField = JTextField(24)
+    private val queryField = JTextField(24).apply {
+        accessibleContext.accessibleName = "查找内容"
+    }
+    private val replaceField = JTextField(24).apply {
+        accessibleContext.accessibleName = "替换内容"
+    }
     private val counter = JLabel("")
     private val caseBox = JCheckBox("区分大小写")
     private val wordBox = JCheckBox("整词")
@@ -53,7 +57,7 @@ class FindBar : JPanel(BorderLayout()) {
         border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
         counter.font = counter.font.deriveFont(Font.PLAIN, 11f)
 
-        findRow.add(JLabel("查找"))
+        findRow.add(JLabel("查找").apply { labelFor = queryField })
         findRow.add(queryField)
         findRow.add(counter)
         findRow.add(caseBox)
@@ -64,7 +68,7 @@ class FindBar : JPanel(BorderLayout()) {
         findRow.add(JButton("全部选中").apply { isFocusable = false; addActionListener { onSelectAll() } })
         findRow.add(JButton("关闭").apply { isFocusable = false; addActionListener { onClose() } })
 
-        replaceRow.add(JLabel("替换为"))
+        replaceRow.add(JLabel("替换为").apply { labelFor = replaceField })
         replaceRow.add(replaceField)
         replaceRow.add(JButton("替换").apply { isFocusable = false; addActionListener { onReplace() } })
         replaceRow.add(JButton("全部替换").apply { isFocusable = false; addActionListener { onReplaceAll() } })

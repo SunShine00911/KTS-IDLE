@@ -39,5 +39,8 @@
 | 转交（Hand-over） | 第二个启动把 `RAISE` 或 `OPEN <path>` 发给持有 home 的实例，自己退出（ADR-0034） | 转发（网络语义过强）、单实例锁（只指锁本身） |
 | 类型位置（Type Position） | 词法器认为「这里在写类型」的那一段：`:`、`as` / `is`、声明头、`typealias` 的等号之后进入，遇到语句性字符退出；判据只看字符，不看名字含义（ADR-0054） | 类型注解（只指冒号后那一段）、表达式 |
 | 声明头（Declaration Head） | 紧随声明关键字或声明名的那对 `<…>`（`fun <T> f`、`class Box<T>`），里面是**声明**类型参数；与使用处的 `<…>` 不是一回事 | 泛型参数、尖括号（过宽） |
+| 无障碍树（Accessibility Tree） | 由 Swing 的 `javax.accessibility.AccessibleContext` 提供的界面语义树：角色、名称、状态、动作与文本。测试侧沿真实组件层级遍历、属性仍读 `AccessibleContext`（ADR-0056） | 可访问快照、dump 树（不另造第二套结构） |
+| 无障碍名（Accessible Name） | 控件的 `accessibleName`：读屏与 UI 测试用来点名控件的短中文名，优先复用可见文案或 Action 名，无可见文字才补 | 标题（过窄）、标签（指 `JLabel` 本身） |
+| 装饰件（Decorative） | 纯视觉、不承载操作或文本语义的控件（行号栏、`▲` 会话标记）：不进无障碍树 | 隐藏控件（指 `isVisible=false`） |
 
 > 本表会在 `grill-with-docs` / `domain-modeling` 过程中随决策增长。

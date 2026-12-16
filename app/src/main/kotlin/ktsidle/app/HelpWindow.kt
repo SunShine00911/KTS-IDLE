@@ -22,6 +22,8 @@ internal fun showHelpWindow(owner: Component, html: String) {
         // Without this the pane renders at its own 12 px default instead of the system font,
         // which on Windows reads as a document from another decade.
         putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
+        // ADR-0056: the pane's text is readable; the name is what a screen reader announces.
+        accessibleContext.accessibleName = "使用说明"
         caretPosition = 0
     }
     val dialog = JDialog(SwingUtilities.getWindowAncestor(owner), "使用说明").apply {

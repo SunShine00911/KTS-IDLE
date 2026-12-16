@@ -7,6 +7,7 @@ import javax.swing.DefaultListModel
 import javax.swing.JList
 import javax.swing.JScrollPane
 import javax.swing.JWindow
+import javax.swing.ListModel
 import javax.swing.ListSelectionModel
 import javax.swing.text.JTextComponent
 import ktsidle.app.ui.Palette
@@ -78,7 +79,7 @@ internal class SwingCompletionView : CompletionView {
     }
 
     private fun createWindow(): JWindow {
-        val rows = JList(model).apply {
+        val rows = completionList(model).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             // Fixed on purpose: the row geometry of the popup is computed from this font, so it
             // does not follow the body face — a wider face would clip the list (v8-03).
@@ -115,3 +116,12 @@ internal class SwingCompletionView : CompletionView {
         const val HEIGHT_PADDING = 4
     }
 }
+
+/**
+ * The candidate list itself, built without a window so its accessible name can be checked
+ * headless (v13-03, ADR-0056). The popup adds selection behaviour and geometry on top.
+ */
+internal fun completionList(model: ListModel<String>): JList<String> =
+    JList(model).apply {
+        accessibleContext.accessibleName = "补全候选"
+    }

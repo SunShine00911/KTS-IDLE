@@ -61,3 +61,4 @@
 - [0053 Tab 在补全弹窗打开时提交选中项，其余时刻仍是缩进](./0053-tab-commits-an-open-completion.md)
 - [0054 高亮只加「结构」，补全不换引擎：探针的三种形态与高亮粒度边界](./0054-highlight-granularity-and-probe-forms.md)
 - [0055 按文件自己的编码打开与写回：拒绝降级为兜底，GB18030 一个值顶住 GBK](./0055-open-and-save-in-the-files-own-encoding.md)
+- [0056 无障碍树就是 Swing 的那棵树：控件补名、装饰件断链、测试走同一棵树](./0056-accessibility-tree.md)

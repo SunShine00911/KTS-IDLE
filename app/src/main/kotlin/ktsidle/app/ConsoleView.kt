@@ -62,6 +62,9 @@ class ConsoleView(
         font = Font(textFace.family, Font.PLAIN, textSize.secondary)
         background = Palette.SURFACE
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
+        // ADR-0056: read through AccessibleText; named so tests and screen readers can tell
+        // the output apart from the editor and the REPL input.
+        accessibleContext.accessibleName = "控制台输出"
     }
 
     private val styles = ConsoleStyles()

@@ -60,7 +60,10 @@ dependencies {
  * 2026-12-01, plus `java.compiler`, `java.xml`, `java.logging` and `jdk.zipfs`, which
  * the script compiler reaches reflectively. The list is not computed during the build:
  * jdeps cannot see reflection, so a human decision is needed either way.
- * `checkBundle` is what keeps it honest — it compiles and runs a script inside the image.
+ * `jdk.accessibility` is here for another reason: the toolkit discovers the Windows Java
+ * Access Bridge through the `javax.accessibility.AccessibilityProvider` service, which
+ * jdeps cannot see either (ADR-0056). `checkBundle` is what keeps the list honest — it
+ * compiles and runs a script inside the image and asserts the module is present.
  *
  * Careful: a line ending in a backslash inside a Kotlin block comment silently swallows
  * the rest of the script, so command lines in comments are never wrapped with one.
@@ -77,6 +80,7 @@ val runtimeModules = listOf(
     "java.security.jgss",
     "java.sql",
     "java.xml",
+    "jdk.accessibility",
     "jdk.compiler",
     "jdk.unsupported",
     "jdk.zipfs"
@@ -198,6 +202,22 @@ val checkBundle = tasks.register<Exec>("checkBundle") {
         commandLine("cmd", "/c", File(root, "bin/kts-idle.bat").absolutePath, "--selftest")
     } else {
         commandLine(File(root, "bin/kts-idle").absolutePath, "--selftest")
+    }
+    doFirst {
+        val java = File(root, if (windows) "runtime/bin/java.exe" else "runtime/bin/java")
+        val process = ProcessBuilder(java.absolutePath, "--list-modules")
+            .directory(root)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val status = process.waitFor()
+        // ADR-0056: the package carries Java Access Bridge so Windows screen readers can
+        // read the accessibility tree; jdeps cannot see this service provider module.
+        if (status != 0 || output.lineSequence().none { it.trim().startsWith("jdk.accessibility@") }) {
+            throw GradleException(
+                "bundled runtime is missing jdk.accessibility (ADR-0056); java --list-modules said:\n$output"
+            )
+        }
     }
 }
 
@@ -477,11 +497,11 @@ fun windowsLauncher(mainClass: String): String = """
     |if /i "%~1"=="--acceptance" goto console
     |if /i "%~1"=="--console" goto console
     |rem javaw keeps a console from flashing; this batch file returns immediately.
-    |start "KTS IDLE" "%JAVA%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
+    |start "KTS IDLE" "%JAVA%" -Dfile.encoding=UTF-8 -Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge -cp "%APP_HOME%\lib\*" $mainClass %*
     |exit /b 0
     |
     |:console
-    |"%JAVA_CONSOLE%" -Dfile.encoding=UTF-8 -cp "%APP_HOME%\lib\*" $mainClass %*
+    |"%JAVA_CONSOLE%" -Dfile.encoding=UTF-8 -Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge -cp "%APP_HOME%\lib\*" $mainClass %*
     |exit /b %ERRORLEVEL%
 """.trimMargin().replace("\n", "\r\n")
 

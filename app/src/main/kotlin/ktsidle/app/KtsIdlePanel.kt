@@ -141,6 +141,9 @@ class KtsIdlePanel(
         // Ctrl+Tab is the tab switch; leaving it to focus traversal would make the same
         // keystroke do something different depending on which component has focus.
         focusTraversalKeysEnabled = false
+        // ADR-0056: page titles name the individual tabs; the strip itself needs a name so
+        // a tree walk can tell which page list it is looking at.
+        accessibleContext.accessibleName = "文档标签"
     }
 
     /** The documents, their headers and their typing aids, kept in step in one place. */
@@ -163,6 +166,7 @@ class KtsIdlePanel(
         isBorderPainted = false
         preferredSize = Dimension(72, 8)
         maximumSize = Dimension(72, 8)
+        accessibleContext.accessibleName = "启动进度"
     }
     /**
      * Cursor position (ticket 11). A separate label from [statusLabel] because the two say

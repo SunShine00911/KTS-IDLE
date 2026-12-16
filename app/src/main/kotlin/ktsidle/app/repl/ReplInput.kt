@@ -77,6 +77,9 @@ class ReplInput(
         wrapStyleWord = false
         rows = 1
         border = BorderFactory.createEmptyBorder(6, 0, 6, 8)
+        // ADR-0056: the text is exposed by AccessibleText; this name is what a reader or a
+        // UI test asks for when it wants the shell's input line.
+        accessibleContext.accessibleName = "REPL 输入"
     }
 
     private val scroller = JScrollPane(field).apply {
@@ -96,6 +99,7 @@ class ReplInput(
         isOpaque = true
         background = Palette.SURFACE
         border = BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.RULE)
+        prompt.labelFor = field
         add(prompt, BorderLayout.WEST)
         add(scroller, BorderLayout.CENTER)
 
