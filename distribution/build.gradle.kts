@@ -242,15 +242,15 @@ val acceptance = tasks.register("acceptance") {
         ?.let { rootProject.file(it).absolutePath }
 
     doLast {
-        // ADR-0029 / ticket 22: this task opens a window and lets `java.awt.Robot` click
-        // through it, so it needs a desktop session. Saying that up front beats a
+        // ADR-0029 / ticket 22: this task still requires a desktop session (the driver calls
+        // panel actions directly; a window is opened and Robot used only for the optional screenshot).
         // HeadlessException stack from the child process, which reads like a code defect.
         // Both checks matter: `isHeadless()` only sees a property set on *this* JVM, and on
         // Windows it defaults to false even in a session with no interactive desktop.
         val headless = System.getProperty("java.awt.headless").toBoolean() ||
             java.awt.GraphicsEnvironment.isHeadless()
         check(!headless) {
-            "acceptance 需要桌面会话：它会真的开窗，并让 Robot 走完查找、运行、Reset。" +
+            "acceptance 需要桌面会话（运行前检查非 headless 环境；步骤直调面板动作，Robot 只用于可选截图）。" +
                 "当前 JVM 处于 headless 模式。请在带桌面的机器上运行，" +
                 "或改用 :distribution:checkBundle（不需要桌面，验证包内运行时与自检）。"
         }

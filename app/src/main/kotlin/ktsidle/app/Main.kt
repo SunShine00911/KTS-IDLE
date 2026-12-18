@@ -27,8 +27,9 @@ private const val CONSOLE_FLAG = "--console"
  * closed on shutdown, so both console modes and the window share one lifecycle.
  *
  * `--selftest` runs headlessly and exits, so the packaged runtime can be verified
- * without a display (ticket 06). `--acceptance` drives the real window through the
- * ticket 07 scenario; both are console modes of the launcher. Neither is subject to the
+ * without a display (ticket 06). `--acceptance` drives the real panel through the
+ * ticket 07 scenario (a window opens only for an optional screenshot); both are console
+ * modes of the launcher.
  * single-instance guard of ADR-0034 *here*: the self-check never touches the home, and the
  * acceptance driver makes a home of its own, so neither can collide with a window that is
  * already open.

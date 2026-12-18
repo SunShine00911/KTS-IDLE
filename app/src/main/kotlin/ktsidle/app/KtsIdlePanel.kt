@@ -2034,7 +2034,7 @@ class KtsIdlePanel(
     // ---- font size (ADR-0043) ----------------------------------------------
 
     /**
-     * One step of zoom, from the wheel or the Format menu. The size lives in [textSize] and
+     * One step of zoom, from the wheel or the View menu. The size lives in [textSize] and
      * every text surface listens to it, so this needs no per-tab loop: a tab that is created
      * after this call is built at the new size.
      */

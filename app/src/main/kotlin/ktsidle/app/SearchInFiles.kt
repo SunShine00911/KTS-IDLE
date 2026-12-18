@@ -117,10 +117,11 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
     }
 
     /**
-     * UTF-8 only, on purpose (ADR-0055): the editor now *asks* before it reads a GB18030 file,
-     * and a directory scan has nobody to ask. A file this cannot read is a file whose columns
-     * we cannot honestly report either, so it is skipped and counted. The exception goes to the
-     * log because a directory that fails on every file is worth diagnosing.
+     * [ScriptFiles.load] probes the BOM first, so UTF-8 (with or without BOM) and UTF-16 with a
+     * BOM decode normally. A file that only decodes as GB18030 throws with that fallback
+     * (ADR-0055), and the scan has nobody to ask, so it is skipped and counted along with files
+     * that do not decode at all. The exception goes to the log because a directory that fails
+     * on every file is worth diagnosing.
      */
     private fun read(file: File): String? = try {
         ScriptFiles.load(file).text

@@ -17,10 +17,13 @@ Single-context repo:
 ```
 /
 ├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-<decision>.md
-│   └── ...
-└── src/
+├── docs/
+│   ├── adr/
+│   └── agents/
+├── app/            # Swing UI and launch entry point
+├── core/           # headless execution core
+├── distribution/   # jlink bundle, acceptance and packaging tasks
+└── .scratch/       # specs and tickets (local tracker)
 ```
 
 ## Use the glossary's vocabulary

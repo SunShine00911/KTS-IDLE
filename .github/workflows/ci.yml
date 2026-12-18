@@ -48,8 +48,9 @@ jobs:
             distribution/build/reports/
           if-no-files-found: ignore
 
-  # ADR-0029: the GUI acceptance needs a real desktop session (it opens a window and lets
-  # `java.awt.Robot` click through it), which hosted runners do not have. It is manual and
+  # ADR-0029: the GUI acceptance needs a real desktop session (the task checks for a
+  # non-headless environment; steps call panel actions directly and Robot is only used for
+  # the optional screenshot), which hosted runners do not have. It is manual and
   # targets a self-hosted Windows machine with an interactive session. Until such a runner
   # is registered this job simply waits, rather than turning every push red for a reason
   # nobody can fix.
