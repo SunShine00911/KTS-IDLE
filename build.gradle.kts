@@ -10,7 +10,7 @@ plugins {
 
 allprojects {
     group = "ktsidle"
-    version = "0.2.0-beta.1"
+    version = "0.2.0-beta.2"
 }
 
 // ADR-0009/0049: the baseline is JDK 21 and this repository stays there. Gradle may run on a
