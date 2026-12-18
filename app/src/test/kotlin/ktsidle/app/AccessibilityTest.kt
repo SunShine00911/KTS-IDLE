@@ -55,7 +55,7 @@ class AccessibilityTest : PanelFixture() {
 
     @Test
     fun `every interactive control in the main window has an accessible name`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val tree = treeOf(panel)
 
         val missing = unnamed(tree.roots, interactiveRoles())
@@ -68,7 +68,7 @@ class AccessibilityTest : PanelFixture() {
 
     @Test
     fun `the tab strip is reachable by page title and close button, without the decorative mark`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel, "one.kts")
         onEdt { panel.newScript() }
         val tree = treeOf(panel)
@@ -91,7 +91,7 @@ class AccessibilityTest : PanelFixture() {
 
     @Test
     fun `text surfaces expose what they hold to the tree`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val source = "fun main() {\n    println(1)\n}\n"
         onEdt {
             panel.setScriptText(source)
@@ -114,7 +114,7 @@ class AccessibilityTest : PanelFixture() {
 
     @Test
     fun `the find bar enters the tree with its visibility and its labels point at the fields`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         val closed = treeOf(panel)
         assertNull(closed.find(AccessibleRole.TEXT, "查找内容"), "隐藏的查找条不该在树里")
@@ -142,7 +142,7 @@ class AccessibilityTest : PanelFixture() {
 
     @Test
     fun `menus and toolbar buttons are found by name`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val tree = treeOf(panel)
         // The menu bar lives on the window, not inside the panel; in tests it is walked as
         // its own root.
@@ -168,7 +168,7 @@ class AccessibilityTest : PanelFixture() {
         val listNode = onEdt { AccessibleTree(list) }.require(AccessibleRole.LIST, "补全候选")
         assertEquals("补全候选", listNode.name)
 
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val table = onEdt { shortcutTable(menuShortcuts(panel.menuBar)) }
         val tableNode = onEdt { AccessibleTree(table) }.require(AccessibleRole.TABLE, "快捷键")
         assertEquals("快捷键", tableNode.name)
@@ -176,7 +176,7 @@ class AccessibilityTest : PanelFixture() {
 
     @Test
     fun `the run button and the console can be driven entirely through the tree`() {
-        val panel = KtsIdlePanel(session(stdout = "HELLO FROM TREE\n"), direct)
+        val panel = KtsIdlePanel(session(stdout = "HELLO FROM TREE\n"), direct, documentIo = DocumentIo(direct))
         onEdt { panel.loadScript(File(dir, "tree.kts").apply { writeText("println(1)") }) }
         val tree = treeOf(panel)
 

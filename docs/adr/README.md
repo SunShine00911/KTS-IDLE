@@ -63,3 +63,4 @@
 - [0055 按文件自己的编码打开与写回：拒绝降级为兜底，GB18030 一个值顶住 GBK](./0055-open-and-save-in-the-files-own-encoding.md)
 - [0056 无障碍树就是 Swing 的那棵树：控件补名、装饰件断链、测试走同一棵树](./0056-accessibility-tree.md)
 - [0057 界面说两种话：按系统语言自动检测，不支持的向 en-US 回退；文案进严格资源表](./0057-language-choice-and-message-catalogs.md)
+- [0058 文件读写离开 EDT：快照在事件线程，IO 在单线程 kts-io，结果回 EDT 提交](./0058-file-io-off-the-edt.md)

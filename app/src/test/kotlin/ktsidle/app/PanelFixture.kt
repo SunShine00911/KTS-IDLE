@@ -6,6 +6,7 @@ import ktsidle.core.ScriptFrame
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import javax.swing.SwingUtilities
 
 /**
@@ -61,7 +62,7 @@ abstract class PanelFixture {
     internal fun panelWithArgs(
         fake: FakeSession = session(),
         settings: Settings = MemorySettings()
-    ) = KtsIdlePanel(fake, direct, RunArguments(settings), StandardInput(settings))
+    ) = KtsIdlePanel(fake, direct, RunArguments(settings), StandardInput(settings), documentIo = DocumentIo(direct))
 
     /**
      * Test seam for the run dialog: answers the argument line, leaves standard input empty.
@@ -82,10 +83,10 @@ abstract class PanelFixture {
         RunArguments(settings),
         standardInput = StandardInput(settings),
         recentFiles = RecentFiles(settings)
-    )
+    , documentIo = DocumentIo(direct))
 
     internal fun panelWithText(text: String, name: String = "edit.kts"): KtsIdlePanel {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val file = File(dir, name).apply { writeText(text) }
         panel.loadScript(file)
         return panel
@@ -119,5 +120,43 @@ abstract class PanelFixture {
             Thread.sleep(10)
         }
         return false
+    }
+}
+
+/**
+ * A deterministic executor for the asynchronous file IO tests (ADR-0058). Tasks wait in a
+ * FIFO queue until the test runs them, so it can assert what the window shows *while* IO is
+ * still in flight and choose exactly when each completion lands on the event thread.
+ */
+internal class ManualExecutor : Executor {
+
+    private val lock = Any()
+    private val queue = ArrayDeque<Runnable>()
+    private var rejecting = false
+
+    override fun execute(command: Runnable) {
+        synchronized(lock) {
+            if (rejecting) throw RejectedExecutionException("manual executor is rejecting")
+            queue.addLast(command)
+        }
+    }
+
+    fun pending(): Int = synchronized(lock) { queue.size }
+
+    fun rejectAll() = synchronized(lock) { rejecting = true }
+
+    fun acceptAgain() = synchronized(lock) { rejecting = false }
+
+    /** Runs the oldest queued task on the calling thread; true when there was one. */
+    fun runNext(): Boolean {
+        val task = synchronized(lock) { queue.removeFirstOrNull() } ?: return false
+        task.run()
+        return true
+    }
+
+    fun runAll(): Int {
+        var ran = 0
+        while (runNext()) ran++
+        return ran
     }
 }

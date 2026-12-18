@@ -27,7 +27,7 @@ class MenuBarTest {
 
     private val direct = Executor { it.run() }
 
-    private fun panel() = KtsIdlePanel(FakeSession(), direct)
+    private fun panel() = KtsIdlePanel(FakeSession(), direct, documentIo = DocumentIo(direct))
 
     private fun menus(bar: JMenuBar): List<JMenu> = (0 until bar.menuCount).map { bar.getMenu(it) }
 

@@ -27,7 +27,7 @@ class PanelConsoleTest : PanelFixture() {
             if (text.trimEnd().endsWith("=")) ExecutionResult("", "", incomplete = true)
             else ExecutionResult("", "", value = "42", valueType = "kotlin.Int")
         })
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         val input = panel.replInputArea()
 
         input.setInput("fun f() =")
@@ -52,7 +52,7 @@ class PanelConsoleTest : PanelFixture() {
     @Test
     fun `a multi-line block is evaluated exactly once`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         val block = "val a = 1\nval b = 2\nprintln(a + b)"
 
         panel.replInputArea().setInput(block)
@@ -65,7 +65,7 @@ class PanelConsoleTest : PanelFixture() {
     @Test
     fun `clicking an earlier shell line loads it without running it`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.submitRepl("1 + 1")
         drainEdt()
         val before = panel.consoleText()
@@ -82,7 +82,11 @@ class PanelConsoleTest : PanelFixture() {
 
     @Test
     fun `a failing run paints its diagnostics onto the editor`() {
-        val panel = KtsIdlePanel(FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(failing()))), direct)
+        val panel = KtsIdlePanel(
+            FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(failing()))),
+            direct,
+            documentIo = DocumentIo(direct)
+        )
         panel.setScriptText("val a = 1\nboom()\n")
         withFile(panel)
 
@@ -95,7 +99,11 @@ class PanelConsoleTest : PanelFixture() {
 
     @Test
     fun `clicking a console frame reveals that line in the editor`() {
-        val panel = KtsIdlePanel(FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(failing()))), direct)
+        val panel = KtsIdlePanel(
+            FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(failing()))),
+            direct,
+            documentIo = DocumentIo(direct)
+        )
         panel.setScriptText("val a = 1\nboom()\n")
         withFile(panel)
         panel.runCurrentScript()
@@ -115,7 +123,11 @@ class PanelConsoleTest : PanelFixture() {
             message = "boom",
             frames = listOf(ScriptFrame("Line_2_main", "boom", "Line_2.main.kts", 7, isUserCode = true))
         ).copy(path = File(dir, "other.kts").absolutePath)
-        val panel = KtsIdlePanel(FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(elsewhere))), direct)
+        val panel = KtsIdlePanel(
+            FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(elsewhere))),
+            direct,
+            documentIo = DocumentIo(direct)
+        )
         panel.setScriptText("val a = 1\n")
         withFile(panel)
         panel.runCurrentScript()
@@ -131,7 +143,7 @@ class PanelConsoleTest : PanelFixture() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
 
         panel.runCurrentScript()
@@ -144,7 +156,7 @@ class PanelConsoleTest : PanelFixture() {
         val file = File(dir, "demo.kts").apply {
             writeText((1..9).joinToString("\n") { "val v$it = $it" } + "\n")
         }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
         onEdt { panel.consoleView().appendOutput("failed in demo.kts:5\n") }
         val console = panel.consoleView()
@@ -173,7 +185,7 @@ class PanelConsoleTest : PanelFixture() {
         }
         val worker = Executors.newSingleThreadExecutor()
         try {
-            val panel = KtsIdlePanel(fake, worker)
+            val panel = KtsIdlePanel(fake, worker, documentIo = DocumentIo(direct))
             withFile(panel)
             panel.runCurrentScript()
 
@@ -206,7 +218,7 @@ class PanelConsoleTest : PanelFixture() {
         }
         val worker = Executors.newSingleThreadExecutor()
         try {
-            val panel = KtsIdlePanel(fake, worker)
+            val panel = KtsIdlePanel(fake, worker, documentIo = DocumentIo(direct))
             withFile(panel)
             panel.runCurrentScript()
 
@@ -232,7 +244,7 @@ class PanelConsoleTest : PanelFixture() {
         }
         val worker = Executors.newSingleThreadExecutor()
         try {
-            val panel = KtsIdlePanel(fake, worker)
+            val panel = KtsIdlePanel(fake, worker, documentIo = DocumentIo(direct))
             withFile(panel)
             panel.runCurrentScript()
 
@@ -259,7 +271,7 @@ class PanelConsoleTest : PanelFixture() {
     @Test
     fun `a run that prints 500 lines shows a folded view of it`() {
         val fake = session(stdout = (1..500).joinToString("") { "line$it\n" })
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         withFile(panel)
 
         onEdt { panel.runCurrentScript() }
@@ -277,7 +289,7 @@ class PanelConsoleTest : PanelFixture() {
     @Test
     fun `expanding the hint brings every line back`() {
         val fake = session(stdout = (1..500).joinToString("") { "line$it\n" })
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         withFile(panel)
         onEdt { panel.runCurrentScript() }
         drainEdt()

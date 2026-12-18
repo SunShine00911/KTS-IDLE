@@ -17,7 +17,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `help opens the kotlin documentation`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         var opened: java.net.URI? = null
         panel.openBrowser = { opened = it }
 
@@ -32,7 +32,7 @@ class PanelMenuTest : PanelFixture() {
      */
     @Test
     fun `a failed browser launch explains itself instead of going quiet`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val notices = mutableListOf<String>()
         panel.reportNotice = { notices += it }
         panel.openBrowser = { throw UnsupportedOperationException("当前系统没有可用的浏览器") }
@@ -46,7 +46,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `the help menu exists and lists the kotlin docs entry`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         val helpMenu = (0 until panel.menuBar.menuCount)
             .map { panel.menuBar.getMenu(it) }
@@ -60,7 +60,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `help is an offline document that carries the live shortcut list`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         var html: String? = null
         panel.displayHelp = { html = it }
 
@@ -74,7 +74,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `about goes through the dialog the panel was given`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         var shown = 0
         panel.displayAbout = { shown++ }
 
@@ -87,7 +87,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `shift-f1 looks up the word under the caret`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val greeting = 1")
         panel.editorView().placeCaret(8)
         var opened: java.net.URI? = null
@@ -102,7 +102,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `shift-f1 on whitespace says so instead of opening anything`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val a = 1")
         // Column 8 sits on a space with a non-word character on both sides; the caret adjacent
         // to an identifier still counts as being on it (that is the point of the anchor rule).
@@ -118,7 +118,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `a bare number is not looked up`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val a = 42")
         panel.editorView().placeCaret(9)
         var opened = false
@@ -131,7 +131,7 @@ class PanelMenuTest : PanelFixture() {
 
     @Test
     fun `a missing browser prints the address instead of failing silently`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val greeting = 1")
         panel.editorView().placeCaret(8)
         panel.openBrowser = { throw UnsupportedOperationException("没有浏览器") }
@@ -161,7 +161,7 @@ class PanelMenuTest : PanelFixture() {
     /** ADR-0032: the buffer is in memory, so there is nothing to save before printing it. */
     @Test
     fun `an untitled document prints too and says it has no file`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("println(2)")
         val printed = mutableListOf<PrintDocument>()
         panel.printer = { FakePrinter(into = printed) }

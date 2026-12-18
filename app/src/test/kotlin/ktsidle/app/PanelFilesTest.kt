@@ -22,7 +22,7 @@ class PanelFilesTest : PanelFixture() {
     fun `opens an existing script and saves the edits back`() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         panel.loadScript(file)
 
@@ -41,7 +41,7 @@ class PanelFilesTest : PanelFixture() {
     fun `unsaved marker clears when the text matches the file again`() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
 
         panel.setScriptText("println(2)")
@@ -53,7 +53,7 @@ class PanelFilesTest : PanelFixture() {
 
     @Test
     fun `save as appends the kts extension`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val x = 1")
 
         val target = File(dir, "scratch")
@@ -160,7 +160,7 @@ class PanelFilesTest : PanelFixture() {
         val file = File(dir, "run-changed.kts").apply { writeText("val v = 1") }
         val elsewhere = File(dir, "run-elsewhere.kts")
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
         panel.setScriptText("val v = 1 // mine")
         file.writeText("val v = 9 // theirs")
@@ -337,7 +337,7 @@ class PanelFilesTest : PanelFixture() {
     @Test
     fun `saving the console writes its text behind the overwrite guard`() {
         val target = File(dir, "console.txt").apply { writeText("old") }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.chooseConsoleTarget = { target }
         onEdt { panel.consoleView().appendOutput("hello from the console\n") }
         var asked = 0
@@ -493,7 +493,7 @@ class PanelFilesTest : PanelFixture() {
     fun `cancelling the encoding question leaves the gbk file unopened`() {
         val file = File(dir, "gbk.kts")
         file.writeBytes("// 中文注释".toByteArray(charset("GBK")))
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         var asked = 0
         panel.encodingPrompt = { _, _ ->
             asked++
@@ -515,7 +515,7 @@ class PanelFilesTest : PanelFixture() {
     fun `a gbk file opens as gb18030 and is saved back byte for byte`() {
         val bytes = "// 中文注释\nval 名字 = 1".toByteArray(charset("GBK"))
         val file = File(dir, "gbk-open.kts").apply { writeBytes(bytes) }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         var offered: ScriptEncoding? = null
         panel.encodingPrompt = { _, fallback ->
             offered = fallback
@@ -539,7 +539,7 @@ class PanelFilesTest : PanelFixture() {
         // the probe cannot be right by construction and the menu is the way out (ADR-0055).
         val bytes = byteArrayOf(0xC2.toByte(), 0x80.toByte())
         val file = File(dir, "coincidence.kts").apply { writeBytes(bytes) }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
         assertEquals(ScriptEncoding.UTF8, panel.currentTab().encoding)
 
@@ -554,7 +554,7 @@ class PanelFilesTest : PanelFixture() {
     @Test
     fun `converting a gb18030 document rewrites it as utf-8 in place`() {
         val file = File(dir, "old.kts").apply { writeBytes("val 名字 = 1".toByteArray(charset("GBK"))) }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.encodingPrompt = { _, _ -> true }
         panel.loadScript(file)
 
@@ -568,7 +568,7 @@ class PanelFilesTest : PanelFixture() {
     @Test
     fun `reopening over unsaved edits asks before dropping them`() {
         val file = File(dir, "gbk-dirty.kts").apply { writeBytes("val a = 1".toByteArray(charset("GBK"))) }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.encodingPrompt = { _, _ -> true }
         panel.loadScript(file)
         panel.setScriptText("val a = 2 // mine")
@@ -591,7 +591,7 @@ class PanelFilesTest : PanelFixture() {
      */
     @Test
     fun `the encoding entries follow the tab that is on screen`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val fileMenu = panel.menuBar.getMenu(0)
         val reopen = (0 until fileMenu.menuComponentCount)
             .mapNotNull { fileMenu.getMenuComponent(it) as? JMenu }
@@ -643,7 +643,7 @@ class PanelFilesTest : PanelFixture() {
     @Test
     fun `opening a file with mixed line endings says so in the status bar`() {
         val file = File(dir, "mixed.kts").apply { writeText("val a = 1\nval b = 2\r\n") }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.loadScript(file) }
 
@@ -654,7 +654,7 @@ class PanelFilesTest : PanelFixture() {
     @Test
     fun `a file with one convention opens without a line-ending warning`() {
         val file = File(dir, "lf.kts").apply { writeText("val a = 1\n") }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.loadScript(file) }
 

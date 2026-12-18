@@ -23,7 +23,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `starts with an empty untitled script`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         assertEquals("", panel.scriptText())
         assertEquals("未命名 — KTS IDLE", panel.documentTitle())
@@ -33,7 +33,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `an untitled document runs through the scratch file instead of asking for a name`() {
         val fake = session(stdout = "ok\n")
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         val scratch = File(dir, "temp.kts")
         panel.scratchProvider = { source ->
             scratch.writeText(source)
@@ -59,7 +59,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `when the scratch file cannot be written the save prompt comes back`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         val notices = mutableListOf<String>()
         panel.reportNotice = { notices += it }
         panel.scratchProvider = { throw java.io.IOException("目录只读") }
@@ -77,7 +77,7 @@ class PanelDocumentsTest : PanelFixture() {
     fun `new script clears the current file but keeps the console history`() {
         val file = File(dir, "demo.kts")
         file.writeText("println(1)")
-        val panel = KtsIdlePanel(session(stdout = "ok\n"), direct)
+        val panel = KtsIdlePanel(session(stdout = "ok\n"), direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
         panel.runCurrentScript()
         drainEdt()
@@ -91,7 +91,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `a new tab starts empty and leaves the first one alone`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
         panel.setScriptText("val a = 1")
 
@@ -107,7 +107,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `new tab on the blank one just says so`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         panel.newScript()
 
@@ -117,7 +117,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `a nameless document with work must be named before a second one opens`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val kept = 1")
         panel.chooseSaveTarget = { null }
 
@@ -130,7 +130,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `naming it first is what buys the second tab`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val kept = 1")
         panel.chooseSaveTarget = { File(dir, "kept.kts") }
 
@@ -146,7 +146,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `closing an untitled tab deletes the scratch file it borrowed`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val scratch = File(dir, "borrowed.kts")
         panel.scratchProvider = { source -> scratch.apply { writeText(source) } }
         panel.setScriptText("val gone = 1")
@@ -163,7 +163,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `a scratch file stays while a run still needs it`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         val scratch = File(dir, "in-flight.kts")
         panel.scratchProvider = { source -> scratch.apply { writeText(source) } }
         panel.setScriptText("val busy = 1")
@@ -186,7 +186,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `quitting while a script runs asks first and a cancel keeps the window`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         panel.scratchProvider = { source -> File(dir, "quitting.kts").apply { writeText(source) } }
         panel.setScriptText("val busy = 1")
         panel.runCurrentScript()
@@ -202,7 +202,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `confirming the quit falls through to the dirty tabs`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         panel.scratchProvider = { source -> File(dir, "quitting.kts").apply { writeText(source) } }
         panel.setScriptText("val busy = 1")
         panel.runCurrentScript()
@@ -219,7 +219,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `quitting with nothing running does not ask about a run`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val idle = 1")
         var askedRun = 0
         panel.quitRunningPrompt = { askedRun++; true }
@@ -233,7 +233,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `a script waiting for input is described as waiting`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         panel.scratchProvider = { source -> File(dir, "waiting.kts").apply { writeText(source) } }
         panel.setScriptText("val busy = 1")
         panel.runCurrentScript()
@@ -250,7 +250,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `each tab keeps its own undo history`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
 
         panel.editorView().type("alpha")
@@ -270,7 +270,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `every tab carries a close button next to its title`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
         panel.newScript()
 
@@ -282,7 +282,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `the close button closes the tab it sits on, not the one in front`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
         panel.setScriptText("first")
         panel.newScript()
@@ -300,7 +300,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `the close button still asks about unsaved edits`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
         panel.newScript()
         onEdt { panel.selectTab(1) }
@@ -314,7 +314,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `clicking a tab header brings that tab forward`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
         panel.newScript()
         onEdt { panel.selectTab(1) }
@@ -333,7 +333,7 @@ class PanelDocumentsTest : PanelFixture() {
     fun `a renamed tab updates the header without touching the text`() {
         val file = File(dir, "header.kts")
         file.writeText("val a = 1")
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
 
         panel.setScriptText("val a = 2")
@@ -346,7 +346,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `closing a dirty tab asks first and cancel keeps everything`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("dirty")
         panel.confirmClosePrompt = { CloseChoice.CANCEL }
 
@@ -357,7 +357,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `discarding closes the tab and only the last close creates a fresh one`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("dirty")
         panel.confirmClosePrompt = { CloseChoice.DISCARD }
 
@@ -371,7 +371,7 @@ class PanelDocumentsTest : PanelFixture() {
     fun `closing a tab releases its shared size and face listeners`() {
         val size = TextSize()
         val face = TextFace()
-        val panel = KtsIdlePanel(session(), direct, textSize = size, textFace = face)
+        val panel = KtsIdlePanel(session(), direct, textSize = size, textFace = face, documentIo = DocumentIo(direct))
         // The first file reuses the placeholder tab; the second one opens a new tab.
         val first = File(dir, "first.kts").apply { writeText("val a = 1") }
         val second = File(dir, "second.kts").apply { writeText("val b = 2") }
@@ -389,7 +389,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `a cancelled save dialog keeps the tab open and still dirty`() {
         // Ticket 09: "保存 → 在文件选择器里取消" must not close a tab that was never saved.
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("dirty")
         panel.confirmClosePrompt = { CloseChoice.SAVE }
         panel.chooseSaveTarget = { null }
@@ -401,7 +401,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `saving on close writes the file and clears the marker`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val kept = 1")
         val target = File(dir, "kept.kts")
         panel.confirmClosePrompt = { CloseChoice.SAVE }
@@ -418,7 +418,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `opening three files keeps all three tabs`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val files = (1..3).map { index ->
             File(dir, "doc$index.kts").apply { writeText("val v$index = $index") }
         }
@@ -433,7 +433,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `opening the same file twice selects the tab instead of duplicating it`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val file = File(dir, "once.kts").apply { writeText("val once = 1") }
 
         panel.loadScript(file)
@@ -453,7 +453,7 @@ class PanelDocumentsTest : PanelFixture() {
     @Test
     fun `opening the same file in another case reuses its tab`() {
         assumeTrue(isWindows, "the case-insensitive file system is the subject of this test")
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val file = File(dir, "Case.kts").apply { writeText("val cased = 1") }
 
         panel.loadScript(file)
@@ -464,7 +464,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `closing the window asks about every dirty tab and stops on cancel`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val asked = mutableListOf<String>()
         withFile(panel)
         panel.setScriptText("first")
@@ -495,7 +495,7 @@ class PanelDocumentsTest : PanelFixture() {
         val panel = KtsIdlePanel(
             FakeSession(scriptResult = ExecutionResult("", "", errors = listOf(elsewhere))),
             direct
-        )
+        , documentIo = DocumentIo(direct))
 
         panel.loadScript(other)
         panel.loadScript(owner)
@@ -511,7 +511,7 @@ class PanelDocumentsTest : PanelFixture() {
 
     @Test
     fun `tab titles truncate long names and mark unsaved edits`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val long = File(dir, "a-very-long-script-name-for-the-tab-bar.kts").apply { writeText("1") }
 
         panel.loadScript(long)

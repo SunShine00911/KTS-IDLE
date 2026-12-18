@@ -158,7 +158,7 @@ class PanelFindTest : PanelFixture() {
 
     @Test
     fun `f3 walks the console matches and wraps`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.consoleHasFocus = { true }
         onEdt { panel.consoleView().appendOutput("hit 1\nhit 2\n") }
         panel.showFind(replacing = false)
@@ -174,7 +174,7 @@ class PanelFindTest : PanelFixture() {
 
     @Test
     fun `ctrl-h in the console does not offer a replace row`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.consoleHasFocus = { true }
 
         panel.showFind(replacing = true)
@@ -185,7 +185,7 @@ class PanelFindTest : PanelFixture() {
 
     @Test
     fun `shift-f3 walks the console matches backwards`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.consoleHasFocus = { true }
         onEdt { panel.consoleView().appendOutput("hit 1\nhit 2\n") }
         panel.showFind(replacing = false)
@@ -201,7 +201,7 @@ class PanelFindTest : PanelFixture() {
 
     @Test
     fun `ctrl-f3 uses what is selected in the console`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.consoleHasFocus = { true }
         onEdt {
             panel.consoleView().appendOutput("alpha beta beta\n")
@@ -231,7 +231,7 @@ class PanelFindTest : PanelFixture() {
 
     @Test
     fun `folded output is not searched until the fold is opened`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.consoleHasFocus = { true }
         // The head is one line and the tail keeps the newest 49, so the hidden middle of a
         // 60-line run is lines 2..11 — the needle has to sit there, not in the tail.
@@ -325,7 +325,7 @@ class PanelFindTest : PanelFixture() {
         val file = File(dir, "seed.kts").apply { writeText("val greeting = 1") }
         val panel = KtsIdlePanel(
             session(), direct, searchPreferences = SearchPreferences(MemorySettings())
-        )
+        , documentIo = DocumentIo(direct))
         onEdt { panel.loadScript(file) }
         var seen: FindInFilesWindow.FindInFilesRequest? = null
         panel.displayFindInFiles = { seen = it }
@@ -346,7 +346,7 @@ class PanelFindTest : PanelFixture() {
         SearchPreferences(store).recurse = true
         val panel = KtsIdlePanel(
             session(), direct, searchPreferences = SearchPreferences(store)
-        )
+        , documentIo = DocumentIo(direct))
         var seen: FindInFilesWindow.FindInFilesRequest? = null
         panel.displayFindInFiles = { seen = it }
 
@@ -363,7 +363,7 @@ class PanelFindTest : PanelFixture() {
         val file = File(dir, "seed.kts").apply { writeText("val a = 1") }
         val panel = KtsIdlePanel(
             session(), direct, searchPreferences = SearchPreferences(store)
-        )
+        , documentIo = DocumentIo(direct))
         onEdt { panel.loadScript(file) }
         var seen: FindInFilesWindow.FindInFilesRequest? = null
         panel.displayFindInFiles = { seen = it }
@@ -376,7 +376,7 @@ class PanelFindTest : PanelFixture() {
     @Test
     fun `a hit opens the file it names and puts the caret on the line`() {
         val target = File(dir, "hit.kts").apply { writeText("one\ntwo") }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.openHit(FileHit(target, 2, 2, "two")) }
 

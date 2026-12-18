@@ -22,7 +22,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `the session label names the file the session belongs to`() {
         val file = File(dir, "owner.kts").apply { writeText("val a = 1") }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
 
         panel.runCurrentScript()
@@ -36,7 +36,7 @@ class PanelSessionTest : PanelFixture() {
     fun `switching tabs does not relabel the session`() {
         val first = File(dir, "first.kts").apply { writeText("val a = 1") }
         val second = File(dir, "second.kts").apply { writeText("val b = 2") }
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(first)
         panel.runCurrentScript()
         drainEdt()
@@ -49,7 +49,7 @@ class PanelSessionTest : PanelFixture() {
 
     @Test
     fun `the session label carries the arguments of the last run`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(File(dir, "args.kts").apply { writeText("val a = 1") })
         panel.promptArguments { "--input a.txt" }
 
@@ -62,7 +62,7 @@ class PanelSessionTest : PanelFixture() {
 
     @Test
     fun `resetting the session clears the owner and the mark`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.loadScript(File(dir, "gone.kts").apply { writeText("val a = 1") })
         panel.runCurrentScript()
         drainEdt()
@@ -78,7 +78,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `starting the execution process says what is happening and shows a moving bar`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
 
         fake.currentState = ktsidle.core.SessionState.Starting
         fake.emit(ktsidle.core.SessionEvent.StateChanged(ktsidle.core.SessionState.Starting))
@@ -99,7 +99,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `running sends the editor text to the session and shows its output`() {
         val fake = session(stdout = "ok\n")
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.setScriptText("println(\"ok\")")
         withFile(panel)
 
@@ -113,7 +113,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `repl submits to the same session the editor ran with`() {
         val fake = session(stdout = "ok\n")
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val greeting = \"hi\"")
         withFile(panel)
         panel.runCurrentScript()
@@ -131,7 +131,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `reset clears the shared session but keeps the console history`() {
         val fake = session(stdout = "ok\n")
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         withFile(panel)
         panel.runCurrentScript()
         drainEdt()
@@ -148,7 +148,7 @@ class PanelSessionTest : PanelFixture() {
     fun `repl submissions are refused, not swallowed, while the core is busy`() {
         val queued = ArrayDeque<Runnable>()
         val fake = session()
-        val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         panel.setScriptText("1")
         withFile(panel)
         queued.clear() // the warm-up queued by loadScript is not what this test is about
@@ -172,7 +172,7 @@ class PanelSessionTest : PanelFixture() {
         // editor buffer instead would execute something nobody else can see.
         val file = File(dir, "dirty.kts").apply { writeText("val old = 0") }
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.loadScript(file)
         panel.setScriptText("val fresh = 1")
 
@@ -185,7 +185,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `send to repl submits the caret line`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val a = 1\nprintln(a)\n")
 
         panel.sendSelectionToRepl()
@@ -200,7 +200,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `stop stays clickable while a run is in flight`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         withFile(panel)
 
         panel.runCurrentScript()
@@ -215,7 +215,7 @@ class PanelSessionTest : PanelFixture() {
     fun `stop stays clickable while a queued run waits for a fresh process`() {
         val queued = ArrayDeque<Runnable>()
         val fake = session()
-        val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(fake, Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         val script = File(dir, "endless.kts").apply { writeText("while (true) {}") }
         onEdt { panel.loadScript(script) }
 
@@ -231,7 +231,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `a bare restart has nothing to cancel`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.restartAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "restart")) }
         fake.emit(SessionEvent.StateChanged(SessionState.Restarting))
@@ -242,7 +242,7 @@ class PanelSessionTest : PanelFixture() {
 
     @Test
     fun `stop is disabled when nothing runs`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         drainEdt()
 
@@ -252,7 +252,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `stopping tells the user the variables were discarded`() {
         val fake = session(stdout = "ok\n")
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.setScriptText("1")
         withFile(panel)
         panel.runCurrentScript()
@@ -267,7 +267,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `restart is a separate entry point from reset`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.restartAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "restart")) }
 
@@ -285,7 +285,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `checking saves the document first and compiles what is on disk`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         withFile(panel, "checked.kts")
         panel.setScriptText("val checked = 1")
 
@@ -301,7 +301,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `a check with no writable scratch file compiles nothing`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         panel.setScriptText("val never = 1")
         panel.reportNotice = {}
         panel.scratchProvider = { throw java.io.IOException("目录只读") }
@@ -316,7 +316,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `a check during a check is disabled while stop stays live`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         withFile(panel)
 
         panel.checkCurrentScript()
@@ -329,7 +329,7 @@ class PanelSessionTest : PanelFixture() {
 
     @Test
     fun `check is reachable from the run menu and bound to ctrl f9`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         val accelerator = panel.checkAction.getValue(javax.swing.Action.ACCELERATOR_KEY)
         assertTrue(accelerator.toString().contains("F9"), "expected Ctrl+F9, got $accelerator")
@@ -348,7 +348,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `status bar follows the session state`() {
         val fake = session()
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
 
         fake.emit(SessionEvent.StateChanged(SessionState.Restarting))
         drainEdt()
@@ -372,7 +372,7 @@ class PanelSessionTest : PanelFixture() {
     fun `an untouched window reports ready, not a warm-up that never began`() {
         val fake = session()
         fake.currentState = SessionState.NotStarted
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
 
         assertEquals("就绪", panel.statusText())
         assertFalse(panel.busyIndicatorVisible(), "nothing is being spawned, so nothing may spin")
@@ -633,7 +633,7 @@ class PanelSessionTest : PanelFixture() {
     @Test
     fun `run with arguments is disabled while a run is in flight`() {
         val queued = ArrayDeque<Runnable>()
-        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) })
+        val panel = KtsIdlePanel(session(), Executor { queued.addLast(it) }, documentIo = DocumentIo(direct))
         withFile(panel)
         queued.clear()
 

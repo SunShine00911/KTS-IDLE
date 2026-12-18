@@ -80,6 +80,20 @@ class EditorTab(
     var scratchPath: File? = null
 
     /**
+     * Monotonic request number for asynchronous file IO on this tab (ADR-0058). Only the
+     * completion carrying the latest number may commit UI state; older completions are
+     * dropped. Not persistent state: a closed tab takes its counter with it.
+     */
+    var ioRequest: Long = 0
+
+    /**
+     * Bumped by the panel on every document edit. A reload or reopen captures it at request
+     * time and discards its result when it changed meanwhile — reading is asynchronous, and
+     * applying an older read over newer typing would throw edits away (ADR-0058).
+     */
+    var editRevision: Long = 0
+
+    /**
      * Whether a stack frame or diagnostic in [path] came from this tab's last run. Only the
      * scratch path qualifies; a saved document answers through [isBoundTo] already.
      */

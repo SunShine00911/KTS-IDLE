@@ -47,12 +47,15 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
         contentPane.add(panel)
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
         panel.onTitleChanged = { title = it }
+        // A save can be deferred while a quit waits for it (ADR-0058); the panel says when
+        // the close may proceed, both for an immediate quit and for a deferred one.
+        panel.onCloseReady = { dispose() }
 
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
                 // A run in flight, then any unsaved tab; any cancel keeps the window open
                 // and everything in it untouched (ADR-0025, ticket v4-02).
-                if (panel.confirmQuit()) dispose()
+                panel.confirmQuit()
             }
         })
 

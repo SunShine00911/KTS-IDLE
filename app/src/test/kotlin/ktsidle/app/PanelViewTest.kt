@@ -23,7 +23,7 @@ class PanelViewTest : PanelFixture() {
     /** S8 asks for `Ln 12, Col 5`, both 1-based. */
     @Test
     fun `the status bar follows the caret`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.currentTab().editor.placeCaret(1, 1) }
         assertEquals("Ln 1, Col 1", panel.positionText())
@@ -36,7 +36,7 @@ class PanelViewTest : PanelFixture() {
     /** Each tab owns its caret, so the number has to belong to the tab in front. */
     @Test
     fun `switching tabs shows the position of the tab that came forward`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         // A file-backed first tab: since ADR-0033 a second document needs the first to have
         // a name, and this test is about carets, not about naming.
         withFile(panel)
@@ -61,7 +61,7 @@ class PanelViewTest : PanelFixture() {
      */
     @Test
     fun `a new tab opens at the size the window was left at`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
 
         onEdt { panel.zoomBy(2) }
@@ -74,7 +74,7 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `zooming one tab resizes every other tab`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         withFile(panel)
         onEdt { panel.newScript() }
 
@@ -87,7 +87,7 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `the console follows the zoom and stays one point under the text`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         assertEquals(13, panel.consoleFontSize(), "the console used to be a fixed 13 pt")
 
         onEdt { panel.zoomBy(2) }
@@ -98,7 +98,7 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `zooming says the size and reset puts it back`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.zoomBy(1) }
         assertEquals("字号 15 pt", panel.statusText())
@@ -111,7 +111,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `a stored size is applied to the tab and the console it opens with`() {
         val stored = TextSize(MemorySettings(mapOf(TextSize.KEY to "18")))
-        val panel = KtsIdlePanel(session(), direct, textSize = stored)
+        val panel = KtsIdlePanel(session(), direct, textSize = stored, documentIo = DocumentIo(direct))
 
         assertEquals(18, panel.editorView().fontSize)
         assertEquals(17, panel.consoleFontSize())
@@ -126,7 +126,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `changing the face reaches the editor, the console and the shell`() {
         val face = TextFace(available = { setOf(java.awt.Font.MONOSPACED, "Serif") })
-        val panel = KtsIdlePanel(session(), direct, textFace = face)
+        val panel = KtsIdlePanel(session(), direct, textFace = face, documentIo = DocumentIo(direct))
 
         onEdt { panel.applySettings(EditorSettings(fontFamily = "Serif")) }
 
@@ -142,7 +142,7 @@ class PanelViewTest : PanelFixture() {
             MemorySettings(mapOf(TextFace.KEY to "Serif")),
             available = { setOf(java.awt.Font.MONOSPACED, "Serif") }
         )
-        val panel = KtsIdlePanel(session(), direct, textFace = stored)
+        val panel = KtsIdlePanel(session(), direct, textFace = stored, documentIo = DocumentIo(direct))
 
         assertEquals("Serif", panel.editorView().fontFamily())
         assertEquals("Serif", panel.consoleFontFamily())
@@ -157,7 +157,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `Ctrl+Space then Enter inserts the chosen completion`() {
         val fake = session().apply { completionNames = listOf("greeting") }
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("gre") }
         onEdt { panel.editorView().placeCaret(3) }
 
@@ -182,7 +182,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `Ctrl+Space offers the lexer's keywords and no stdlib functions`() {
         val keywordsOnly = session().apply { completionNames = emptyList() }
-        val panel = KtsIdlePanel(keywordsOnly, direct)
+        val panel = KtsIdlePanel(keywordsOnly, direct, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("pri") }
         onEdt { panel.editorView().placeCaret(3) }
 
@@ -192,7 +192,7 @@ class PanelViewTest : PanelFixture() {
         assertEquals(listOf("private"), panel.completionShown(), "keywords come from the lexer")
 
         val stdlibOnly = session().apply { completionNames = emptyList() }
-        val other = KtsIdlePanel(stdlibOnly, direct)
+        val other = KtsIdlePanel(stdlibOnly, direct, documentIo = DocumentIo(direct))
         onEdt { other.setScriptText("mutableL") }
         onEdt { other.editorView().placeCaret(8) }
 
@@ -205,7 +205,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `Esc closes completions without editing the line`() {
         val fake = session().apply { completionNames = listOf("greeting") }
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("gre") }
         onEdt { panel.editorView().placeCaret(3) }
         onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
@@ -225,7 +225,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `Tab commits an open completion and indents again once it closes`() {
         val fake = session().apply { completionNames = listOf("greeting") }
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("gre") }
         onEdt { panel.editorView().placeCaret(3) }
         onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
@@ -245,7 +245,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `Ctrl+backslash shows and a closing parenthesis hides the call tip`() {
         val fake = session().apply { callTipAnswer = "fun greet(name: String)" }
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("greet(") }
         onEdt { panel.editorView().placeCaret(6) }
 
@@ -270,7 +270,7 @@ class PanelViewTest : PanelFixture() {
             completionNames = listOf("greeting")
             callTipAnswer = "fun greet(name: String)"
         }
-        val panel = KtsIdlePanel(fake, direct)
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("greet(") }
         onEdt { panel.editorView().placeCaret(6) }
         onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
@@ -287,7 +287,7 @@ class PanelViewTest : PanelFixture() {
     fun `a completion that returns after the caret moved is not shown`() {
         val fake = session().apply { completionNames = listOf("greeting") }
         val queued = mutableListOf<Runnable>()
-        val panel = KtsIdlePanel(fake, Executor { queued += it })
+        val panel = KtsIdlePanel(fake, Executor { queued += it }, documentIo = DocumentIo(direct))
         onEdt { panel.setScriptText("gre") }
         onEdt { panel.editorView().placeCaret(3) }
         onEdt { panel.completionAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "complete")) }
@@ -368,12 +368,12 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `line numbers are on before anyone asks`() {
-        assertTrue(KtsIdlePanel(session(), direct).lineNumbersVisible())
+        assertTrue(KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct)).lineNumbersVisible())
     }
 
     @Test
     fun `turning line numbers off applies to every tab, not just the front one`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         val file = File(dir, "first.kts").apply { writeText("val a = 1") }
         onEdt { panel.loadScript(file) }
         panel.newScript()
@@ -391,10 +391,10 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `the choice survives a restart`() {
         val store = MemorySettings()
-        val first = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        val first = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store), documentIo = DocumentIo(direct))
         first.setLineNumbers(false)
 
-        val second = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        val second = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store), documentIo = DocumentIo(direct))
 
         assertFalse(second.lineNumbersVisible(), "a new window ignored the stored preference")
     }
@@ -403,7 +403,7 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `zoom height without a window is a no-op, not a crash`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         panel.toggleZoomHeight()
 
@@ -414,13 +414,13 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `the context strip is on before anyone asks`() {
-        assertTrue(KtsIdlePanel(session(), direct).codeContextVisible())
+        assertTrue(KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct)).codeContextVisible())
     }
 
     @Test
     fun `turning the context strip off applies to every tab and survives a restart`() {
         val store = MemorySettings()
-        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store), documentIo = DocumentIo(direct))
         val file = File(dir, "first.kts").apply { writeText("val a = 1") }
         onEdt { panel.loadScript(file) }
         panel.newScript()
@@ -430,14 +430,15 @@ class PanelViewTest : PanelFixture() {
         assertFalse(panel.codeContextVisible())
         panel.selectTab(0)
         assertFalse(panel.codeContextVisible(), "the background tab kept its strip")
-        assertFalse(KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store)).codeContextVisible())
+        val fresh = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store), documentIo = DocumentIo(direct))
+        assertFalse(fresh.codeContextVisible())
     }
 
     // ---- the settings dialog ----------------------------------------------
 
     @Test
     fun `the dialog opens on the values in force`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         onEdt { panel.zoomBy(3) }
         var seen: EditorSettings? = null
         panel.editSettings = { current ->
@@ -455,7 +456,7 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `a font size picked in the dialog reaches every text surface`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.editSettings = { current -> current.copy(fontSize = 20) }
 
         onEdt { panel.openSettings() }
@@ -487,7 +488,7 @@ class PanelViewTest : PanelFixture() {
 
     @Test
     fun `an indent width set now is the one a new tab opens with`() {
-        val panel = KtsIdlePanel(session(), direct)
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
         panel.editSettings = { current -> current.copy(indentWidth = 8) }
 
         onEdt { panel.openSettings() }
@@ -503,7 +504,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `cancelling the dialog writes nothing`() {
         val store = MemorySettings()
-        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store), documentIo = DocumentIo(direct))
         panel.editSettings = { null }
 
         onEdt { panel.openSettings() }
@@ -516,7 +517,7 @@ class PanelViewTest : PanelFixture() {
     @Test
     fun `the dialog and the format menu share one trim setting`() {
         val store = MemorySettings()
-        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store))
+        val panel = KtsIdlePanel(session(), direct, editorPreferences = EditorPreferences(store), documentIo = DocumentIo(direct))
         panel.editSettings = { current -> current.copy(trimOnSave = false) }
 
         onEdt { panel.openSettings() }

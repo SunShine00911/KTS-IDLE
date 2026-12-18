@@ -22,7 +22,7 @@ class LanguageSettingsTest : PanelFixture() {
             direct,
             labels = en,
             languagePreference = LanguagePreference(store)
-        )
+        , documentIo = DocumentIo(direct))
         panel.editSettings = { current -> current.copy(language = LanguageChoice.EN_US) }
 
         onEdt { panel.openSettings() }
@@ -40,7 +40,7 @@ class LanguageSettingsTest : PanelFixture() {
             direct,
             labels = en,
             languagePreference = LanguagePreference(store)
-        )
+        , documentIo = DocumentIo(direct))
         panel.editSettings = { it.copy(indentWidth = 2) }
 
         onEdt { panel.openSettings() }
@@ -57,7 +57,7 @@ class LanguageSettingsTest : PanelFixture() {
             direct,
             labels = AppText(AppLanguage.EN_US),
             languagePreference = LanguagePreference(store)
-        )
+        , documentIo = DocumentIo(direct))
         store.put(LanguagePreference.KEY_LANGUAGE, LanguageChoice.ZH_CN.stored)
         var seen: LanguageChoice? = null
         panel.editSettings = { current ->

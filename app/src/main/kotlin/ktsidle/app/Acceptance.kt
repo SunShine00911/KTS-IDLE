@@ -161,7 +161,9 @@ object Acceptance {
 
         fun awaitConsole(label: String): String? {
             val deadline = System.currentTimeMillis() + TIMEOUT_MS
-            while (panel.isBusy) {
+            // File IO runs off the event thread (ADR-0058): a run may still be waiting for a
+            // save or scratch write before the controller becomes busy at all.
+            while (panel.isBusy || panel.ioPending()) {
                 if (System.currentTimeMillis() > deadline) {
                     problem("$label timed out after ${TIMEOUT_MS / 1000}s")
                     return null
@@ -170,6 +172,19 @@ object Acceptance {
             }
             onEdt {} // let console writes already queued on the event thread land
             return onEdt { panel.consoleText() }
+        }
+
+        /** Waits until every background file step has landed and its completion ran on EDT. */
+        fun awaitIo(label: String) {
+            val deadline = System.currentTimeMillis() + TIMEOUT_MS
+            while (panel.ioPending()) {
+                if (System.currentTimeMillis() > deadline) {
+                    problem("$label timed out waiting for file IO after ${TIMEOUT_MS / 1000}s")
+                    return
+                }
+                Thread.sleep(10)
+            }
+            onEdt {} // completions already queued on the event thread run here
         }
 
         /**
@@ -186,6 +201,7 @@ object Acceptance {
          */
         val scratch = Files.createTempFile("ktsidle-acceptance", ".kts").toFile()
         onEdt { panel.loadScript(scratch) }
+        awaitIo("open scratch file")
 
         fun useScratch(source: String) {
             // Select the scratch tab before touching the buffer: `setScriptText` and
@@ -193,11 +209,13 @@ object Acceptance {
             // of the shipped examples — an earlier version of this harness saved straight
             // over `examples/dependencies.kts`.
             onEdt { panel.loadScript(scratch) }
+            awaitIo("select scratch file")
             if (onEdt { panel.scriptText() } != source) {
                 onEdt { panel.setScriptText(source) }
             }
             if (onEdt { panel.documentTitle().startsWith("* ") }) {
                 onEdt { panel.saveScript() }
+                awaitIo("save scratch source")
             }
         }
 
@@ -224,6 +242,7 @@ object Acceptance {
         // 全新检出是 CRLF，同一个提交在这里绿、在 CI 上红——差的正是这一个等号。
         val expected = ScriptFiles.read(options.script)
         onEdt { panel.loadScript(options.script) }
+        awaitIo("open ${options.script.name}")
         if (onEdt { panel.scriptText() } == expected) {
             out("acceptance: opened ${options.script.name}")
         } else {
@@ -257,6 +276,7 @@ object Acceptance {
 
         // 5. 依赖示例：解析到本地 Maven 缓存
         onEdt { panel.loadScript(options.dependencyScript) }
+        awaitIo("open ${options.dependencyScript.name}")
         runAction("acceptance-dependencies")
         awaitConsole("run ${options.dependencyScript.name}")?.let {
             expect("ran the dependency example", it, DEPENDENCY_OUTPUT)
@@ -279,6 +299,7 @@ object Acceptance {
         onEdt { panel.resetSession() }
         awaitConsole("reset before the second dependency run")
         onEdt { panel.loadScript(options.dependencyScript) }
+        awaitIo("open ${options.dependencyScript.name} again")
         runAction("acceptance-dependencies-again")
         awaitConsole("run ${options.dependencyScript.name} again")?.let {
             expect("the example still runs after reset", it, DEPENDENCY_OUTPUT)
@@ -474,6 +495,7 @@ object Acceptance {
 
         onEdt { panel.setScriptText("val spaced = 1   \n") }
         onEdt { panel.saveScript() }
+        awaitIo("save trailing-whitespace document")
         val saved = onEdt { panel.scriptText() }
         if (saved == "val spaced = 1\n" && scratch.readText() == saved) {
             out("acceptance: saving stripped trailing whitespace from document and file")

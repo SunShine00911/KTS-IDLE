@@ -46,5 +46,7 @@
 | 系统语言（System Language） | `Locale.getDefault()` 报出的用户系统区域；检测只看主语言子标签，`zh*` → `zh-CN`、`en*` → `en-US`，其余回退 `en-US` | 界面语言（指最终选择的结果） |
 | 回退语言（Fallback Language） | 系统语言不在支持列表时采用的语言，本项目为 `en-US`（`AppLanguage.FALLBACK`） | 默认语言（易和「默认跟随系统」混） |
 | 文案表（Text Catalog） | 一种语言的全部界面/核心文案，存在 UTF-8 `.properties` 资源里，键缺失即抛错（`TextCatalog`）；界面侧门面是 `AppText`，核心侧是进程级的 `CoreText`（ADR-0057） | 翻译文件（过泛）、资源包（指 jar） |
+| 正文 IO（Content IO） | 读写脚本正文与 scratch 文件的磁盘操作：`ScriptFiles.load`、`ScriptFiles.writeAtomically`、`Scratch.write`、`Scratch.discard`。在独立单线程 `kts-io` 执行器上跑，结果回 EDT 提交（ADR-0058） | 文件 IO（含元数据，过宽）、保存（只指动作） |
+| 元数据 IO（Metadata IO） | 只读文件属性或存在性的操作：`ScriptFiles.stamp`、`target.exists()`、`RecentFiles.prune`。本轮仍留在 EDT（ADR-0058 决定 6） | 文件 IO（过宽）、正文 IO |
 
 > 本表会在 `grill-with-docs` / `domain-modeling` 过程中随决策增长。
