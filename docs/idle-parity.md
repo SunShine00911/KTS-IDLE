@@ -139,14 +139,14 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | 中断执行后会话可继续（子进程收到 `KeyboardInterrupt`，变量还在） | `pyshell.interrupt_subprocess` + `run` 的 `SIGINT` 处理 | Stop = 杀进程重建，变量全丢（ADR-0023，GLOSSARY 已写明文案必须说清） | 不做硬承诺：JVM 没有向指定线程异步投递异常的原语（`Thread.stop` 已移除，`interrupt()` 只置标志位）。协作式取消要脚本配合，不是等价物 |
 | 撤销按字符类/词合并 | `undo.py` | 齐（ADR-0040） | 对齐 |
 | 智能退格 / 删词（Ctrl+Backspace、Ctrl+Delete） | `editor.smart_backspace_event`、`del_word_left/right` | 齐（退格退一个缩进档；删词用系统默认） | 对齐 |
-| 打开时按文件真实编码解码（询问/记忆编码） | `iomenu` + `[EditorWindow] encoding` | 按文件自己的编码读写：UTF-8 / UTF-8 BOM / GB18030（顶住 GBK）/ 带 BOM 的 UTF-16；UTF-8 解不开才问一次，状态栏常显编码，文件 → 以编码重新打开 / 转存为 UTF-8（ADR-0055） | 对齐（v12 绿，2026-12-13；`ScriptFilesTest` 编码 9 条、`PanelFilesTest` 6 条、`MenuBarTest` 1 条）。记忆编码这半不做——IDLE 的 `[EditorWindow] encoding` 也是全局一项，我们跟标签走；Big5/Shift-JIS/UTF-32 同样不做（ADR-0055 决定 4） |
+| 打开时按文件真实编码解码（询问/记忆编码） | `iomenu` + `[EditorWindow] encoding` | 按文件自己的编码读写：UTF-8 / UTF-8 BOM / GB18030（顶住 GBK）/ 带 BOM 的 UTF-16；UTF-8 解不开才问一次，状态栏独立标签常显当前标签编码，文件 → 以编码重新打开（含 UTF-8 BOM）/ 转存为 UTF-8（ADR-0055、ADR-0059） | 对齐（v12 绿，2026-12-13；`ScriptFilesTest` 编码 9 条、`PanelFilesTest` 6 条、`MenuBarTest` 1 条）。记忆编码这半不做——IDLE 的 `[EditorWindow] encoding` 也是全局一项，我们跟标签走；Big5/Shift-JIS/UTF-32 同样不做（ADR-0055 决定 4） |
 | 运行前自动保存（`autosave`） | `runscript.py`：`if autosave and filename: save()` | 运行时取内存缓冲，不存在「跑的是旧文件」 | 对齐（问题已不存在，不是没做；`PanelSessionTest` 1：运行先把脏文档写到盘再跑） |
 | 外部修改检测 | `filelist`/`editor` 的 mtime 检查 | 齐（mtime+size，切标签与获焦时，ADR-0038） | 对齐 |
 | 单实例 / 文件交接 | 无（IDLE 允许多窗口各自独立） | 单实例 + `RAISE`/`OPEN` 交接（ADR-0034） | 已超：IDLE 的重复启动会开出第二个 IDLE，两边互相覆盖同一个文件 |
 | 用户可写扩展（往编辑器挂新命令） | `extend.txt`、`config-extensions.def`、`zzdummy.py` | 无 | 延后（远期）：扩展机制是一次架构设计，不是一个工单；且要先有稳定的编辑器命令面 |
 | 高亮主题 / 键位集 | `config-highlight.def`、`config-keys.def` | 硬编码 | 延后：见「选项」两行 |
 | 每文件缩进宽度与 tab 宽度 | `[Indent]` | 全局可配（2/4/8），每文件不单独设 | 不做（每文件）：IDLE 的 `[Indent]` 也是全局；把宽度变成文档属性要一份 `.kts` 之外的 sidecar，ADR-0045 已排除 |
-| 状态栏 Ln/Col（随光标、与行号列开关无关） | `editor.py:391-404`：两个右侧 label，`<KeyRelease>` / `<ButtonRelease>` 触发 `<<set-line-and-column>>`；`statusbar.py` 只是 label 容器 | `positionLabel` + `refreshCaret`（切标签重读当前标签；ADR-0025 修过「关标签后仍显示旧位置」）。格式是一个 label 的 `Ln 1, Col 1`，IDLE 是 `Ln: 1` / `Col: 1` 两个靠右 label | 对齐（S8 绿：`PanelViewTest` 2——光标移动后数字跟着走（`Ln 2, Col 5`）、切回旧标签显示它自己的位置；`--acceptance` 第 12 步实跑 `Ln 3, Col 5`） |
+| 状态栏 Ln/Col（随光标、与行号列开关无关） | `editor.py:391-404`：两个右侧 label，`<KeyRelease>` / `<ButtonRelease>` 触发 `<<set-line-and-column>>`；`statusbar.py` 只是 label 容器 | `positionLabel` + `refreshCaret`（切标签重读当前标签；ADR-0025 修过「关标签后仍显示旧位置」）。位置格式走 `panel.position`：中文 `行 1, 列 1`，英文 `Ln 1, Col 1`；与常显编码的独立 `encodingLabel` 并列（ADR-0059），IDLE 是 `Ln: 1` / `Col: 1` 两个靠右 label | 对齐（S8 绿：`PanelViewTest` 2——光标移动后数字跟着走（中文 `行 2, 列 5`）、切回旧标签显示它自己的位置；`--acceptance` 第 12 步实跑 `行 3, 列 5`） |
 
 ### 2.1 只在键盘上的命令
 

@@ -308,4 +308,36 @@ class ScriptFilesTest {
         assertEquals("val a = 1\r\n", file.readText())
         assertEquals("val a = 1\n", ScriptFiles.read(file))
     }
+
+    @Test
+    fun `reopening a bom file as plain utf-8 strips the mark instead of leaving U+FEFF`() {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            "val a = 1".toByteArray(Charsets.UTF_8)
+        val file = File(dir, "bom-reopen.kts").apply { writeBytes(bytes) }
+
+        val loaded = ScriptFiles.load(file, ScriptEncoding.UTF8)
+
+        assertEquals("val a = 1", loaded.text, "the BOM is a mark, not a character in the buffer")
+        assertEquals(ScriptEncoding.UTF8, loaded.encoding)
+
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+        assertArrayEquals("val a = 1".toByteArray(Charsets.UTF_8), file.readBytes())
+    }
+
+    @Test
+    fun `utf-8 bom is offered in the reopen menu and keeps the mark on save`() {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            "val a = 1".toByteArray(Charsets.UTF_8)
+        val file = File(dir, "bom-menu.kts").apply { writeBytes(bytes) }
+
+        assertTrue(ScriptEncoding.UTF8_BOM in ScriptEncoding.rereadable)
+
+        val loaded = ScriptFiles.load(file, ScriptEncoding.UTF8_BOM)
+
+        assertEquals("val a = 1", loaded.text)
+        assertEquals(ScriptEncoding.UTF8_BOM, loaded.encoding)
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
 }

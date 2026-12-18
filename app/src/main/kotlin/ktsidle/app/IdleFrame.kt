@@ -33,9 +33,13 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
 
     val panel = KtsIdlePanel(
         session,
+        runArguments = RunArguments(settings),
+        standardInput = StandardInput(settings),
+        recentFiles = RecentFiles(settings),
         textSize = TextSize(settings),
         textFace = TextFace(settings),
         editorPreferences = EditorPreferences(settings),
+        searchPreferences = SearchPreferences(settings),
         dialogDirectories = DialogDirectories(settings),
         labels = AppText(language),
         languagePreference = LanguagePreference(settings)

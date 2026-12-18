@@ -24,8 +24,8 @@ class DiagnosticTextTest {
         val lines = DiagnosticText.render(boom)
 
         assertEquals("IllegalStateException: kaboom", lines[0].text)
-        assertEquals("  at Line_0_main.boom (Line_0.main.kts:1)", lines[1].text)
-        assertEquals("  at Line_0_main.<init> (Line_0.main.kts:3)", lines[2].text)
+        assertEquals("  位于 Line_0_main.boom（Line_0.main.kts:1）", lines[1].text)
+        assertEquals("  位于 Line_0_main.<init>（Line_0.main.kts:3）", lines[2].text)
         assertTrue(lines.drop(1).all { it.isFrame })
     }
 
@@ -60,7 +60,7 @@ class DiagnosticTextTest {
             )
         )
 
-        assertEquals("  [库] at org.apache.commons.lang3.StringUtils.reverse (StringUtils.java:12)", lines[1].text)
+        assertEquals("  [库] 位于 org.apache.commons.lang3.StringUtils.reverse (StringUtils.java:12)", lines[1].text)
         assertTrue(lines[1].isLibrary)
         assertTrue(lines[1].segments.all { it.target == null })
     }

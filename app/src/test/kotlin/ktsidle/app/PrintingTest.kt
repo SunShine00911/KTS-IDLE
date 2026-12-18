@@ -178,6 +178,25 @@ class PrintingTest {
         assertTrue(inked > 200, "the page came out blank ($inked inked pixels)")
     }
 
+    @Test
+    fun `pagination is computed once for every page of a job`() {
+        val document = PrintDocument(
+            text = (1..200).joinToString("\n") { "println(\"line $it\")" },
+            title = "many.kts",
+            font = Font(Font.MONOSPACED, Font.PLAIN, 12)
+        )
+        val image = BufferedImage(468, 648, BufferedImage.TYPE_INT_ARGB)
+        val g = image.createGraphics()
+        try {
+            assertEquals(Printable.PAGE_EXISTS, document.print(g, format, 0))
+            assertEquals(1, document.layoutBuilds())
+            assertEquals(Printable.PAGE_EXISTS, document.print(g, format, 1))
+            assertEquals(1, document.layoutBuilds(), "each page re-wrapped the whole document")
+        } finally {
+            g.dispose()
+        }
+    }
+
     private companion object {
         const val WHITE = 0xFFFFFFFF.toInt()
     }

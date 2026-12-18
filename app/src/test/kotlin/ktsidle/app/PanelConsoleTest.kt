@@ -6,6 +6,7 @@ import ktsidle.core.ScriptFrame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -165,6 +166,23 @@ class PanelConsoleTest : PanelFixture() {
         onEdt { console.menu().click("转到 file:line") }
 
         assertEquals(5, panel.editorView().caretLine(), "the console text names the file, not its path")
+    }
+
+    @Test
+    fun `a bare file name jump folds case on windows`() {
+        assumeTrue(isWindows, "case-insensitive paths are a Windows rule")
+        val file = File(dir, "demo.kts").apply {
+            writeText((1..9).joinToString("\n") { "val v$it = $it" } + "\n")
+        }
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        panel.loadScript(file)
+        onEdt { panel.consoleView().appendOutput("failed in DEMO.kts:5\n") }
+        val console = panel.consoleView()
+
+        onEdt { console.menu().refreshAt(onEdt { console.text() }.indexOf("DEMO.kts")) }
+        onEdt { console.menu().click("转到 file:line") }
+
+        assertEquals(5, panel.editorView().caretLine(), "the bare name differs only by case")
     }
 
     // ---- a script waiting for input ---------------------------------------

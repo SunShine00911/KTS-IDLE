@@ -71,13 +71,16 @@ object DiagnosticText {
             )
         }
         if (location == null || number == null) {
-            return DiagnosticLine(listOf(Segment("  at $name")), isFrame = true)
+            return DiagnosticLine(
+                listOf(Segment(text.format("diagnostic.frameNoLocation", name))),
+                isFrame = true
+            )
         }
         return DiagnosticLine(
             listOf(
-                Segment("  at $name ("),
+                Segment(text.format("diagnostic.framePrefix", name)),
                 Segment(location, JumpTarget(path, number, null)),
-                Segment(")")
+                Segment(text["diagnostic.frameSuffix"])
             ),
             isFrame = true
         )

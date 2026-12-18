@@ -372,7 +372,7 @@ object Acceptance {
             expect("the console named the exception type", console, "IllegalStateException: kaboom")
             when {
                 "kotlin.script." in console -> problem("compiler frames leaked into the console")
-                "  at " in console -> out("acceptance: the console listed a filtered stack frame")
+                "  位于 " in console -> out("acceptance: the console listed a filtered stack frame")
                 else -> problem("the console listed no stack frame")
             }
 
@@ -557,10 +557,10 @@ object Acceptance {
         useScratch("val acceptanceOne = 1\nval acceptanceTwo = 2\nval acceptanceThree = 3\n")
         onEdt { panel.editorView().placeCaret(3, 5) }
         val position = onEdt { panel.positionText() }
-        if (position == "Ln 3, Col 5") {
-            out("acceptance: the status bar tracked the caret (Ln 3, Col 5)")
+        if (position == "行 3, 列 5") {
+            out("acceptance: the status bar tracked the caret (行 3, 列 5)")
         } else {
-            problem("the status bar says '$position' instead of 'Ln 3, Col 5'")
+            problem("the status bar says '$position' instead of '行 3, 列 5'")
         }
 
         val fontSizeBefore = onEdt { panel.editorView().fontSize }

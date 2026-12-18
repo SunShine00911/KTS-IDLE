@@ -215,7 +215,7 @@ class MenuBarTest {
 
         assertNotNull(reopen, "no encoding submenu: ${items(file).map { it.text }}")
         assertEquals(
-            listOf("以 UTF-8 重新打开", "以 GB18030 重新打开", "以 UTF-16LE 重新打开", "以 UTF-16BE 重新打开"),
+            listOf("以 UTF-8 重新打开", "以 UTF-8 BOM 重新打开", "以 GB18030 重新打开", "以 UTF-16LE 重新打开", "以 UTF-16BE 重新打开"),
             items(reopen!!).map { it.text }
         )
 

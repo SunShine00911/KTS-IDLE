@@ -363,6 +363,32 @@ class PanelSessionTest : PanelFixture() {
         assertEquals("就绪", panel.statusText())
     }
 
+    @Test
+    fun `the encoding label stays on screen when the session status changes and follows tabs`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
+        val gbk = File(dir, "gbk-label.kts").apply {
+            writeBytes("val 名字 = 1".toByteArray(charset("GBK")))
+        }
+        val plain = File(dir, "plain-label.kts").apply { writeText("val a = 1\n") }
+        panel.encodingPrompt = { _, _ -> true }
+
+        onEdt { panel.loadScript(gbk) }
+        assertTrue("GB18030" in panel.encodingText(), panel.encodingText())
+
+        fake.emit(SessionEvent.StateChanged(SessionState.Ready))
+        drainEdt()
+
+        assertEquals("就绪", panel.statusText())
+        assertTrue("GB18030" in panel.encodingText(), "a session message erased the encoding label")
+
+        onEdt { panel.loadScript(plain) }
+        assertTrue("UTF-8" in panel.encodingText(), panel.encodingText())
+
+        onEdt { panel.selectTab(0) }
+        assertTrue("GB18030" in panel.encodingText(), "switching tabs must show that tab's encoding")
+    }
+
     /**
      * ADR-0039. The status bar used to say "正在启动执行进程…" from the moment the window
      * opened, because the core's initial state was `Starting`; with nothing to spawn there

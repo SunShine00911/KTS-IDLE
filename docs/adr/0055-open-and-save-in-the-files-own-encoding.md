@@ -114,3 +114,7 @@ JDK 21 的 `java.nio.charset` 实测（不是推断）：
 实现时偏离了上面 Consequences 的一处布局，记在这里免得下次对不上：**字节那一半落在新对象 `ScriptCodec`，不是 `ScriptFiles`。** 第一版按上文把探测与编码都写进 `ScriptFiles`，函数数到 17，撞上 detekt 的对象上限（15）；按「路径 vs 字节」拆开后 `ScriptFiles` 剩 8 个函数、`ScriptCodec` 管 bytes ↔ text，`UndecodableException` / `UnencodableException` 因描述的是字节而升成顶层类型。这是 ADR-0051 那条「按协作对象拆」的第二次应用（第一次是 v11 的 `ViewportScroll`）。
 
 其余按上文落地：枚举五个值、探测顺序、`write` / `writeAtomically` 带 `encoding`、`EditorTab.encoding`、状态栏常显、两个菜单项、测试 `ScriptFilesTest` 9 条 + `PanelFilesTest` 6 条 + `MenuBarTest` 1 条。
+
+## 2026-12-19 修订（ADR-0059）
+
+决定 3 的「以编码重新打开」子菜单由四项改为五项：补上 `UTF-8 BOM`，选它时记住 BOM 并在保存时写回。显式选纯 `UTF-8` 重开带 BOM 的文件时，解码器同样剥离文件头的 UTF-8 BOM（缓冲区不留 U+FEFF，之后保存按无 BOM UTF-8 写）；探测顺序与「按标签编码重载」不变。状态栏常显编码改为独立 `encodingLabel`，不再与会被 `showState` 覆盖的状态消息共用 label。其余决定不变。

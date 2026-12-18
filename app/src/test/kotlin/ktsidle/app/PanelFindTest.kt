@@ -381,6 +381,6 @@ class PanelFindTest : PanelFixture() {
         onEdt { panel.openHit(FileHit(target, 2, 2, "two")) }
 
         assertEquals("one\ntwo", panel.scriptText())
-        assertTrue(panel.positionText().startsWith("Ln 2"), panel.positionText())
+        assertTrue(panel.positionText().startsWith("行 2"), panel.positionText())
     }
 }

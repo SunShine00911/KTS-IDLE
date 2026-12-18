@@ -173,10 +173,24 @@ object ScriptCodec {
         null
     }
 
-    /** The bytes without the mark the encoding announced, so the buffer never holds U+FEFF. */
-    private fun stripBom(bytes: ByteArray, encoding: ScriptEncoding?): ByteArray =
-        if (encoding == null || !bytes.beginsWith(encoding.bom)) bytes
-        else bytes.copyOfRange(encoding.bom.size, bytes.size)
+    /**
+     * The bytes without the mark the encoding announced, so the buffer never holds U+FEFF.
+     *
+     * Plain UTF-8 also strips a UTF-8 BOM: the bytes carry a mark, and leaving U+FEFF as the
+     * first character would put an invisible character in the buffer. The tab's encoding
+     * still records what the user chose — reopening a BOM file as plain UTF-8 saves it
+     * without the mark — while the matching UTF-8 BOM entry remembers it.
+     */
+    private fun stripBom(bytes: ByteArray, encoding: ScriptEncoding?): ByteArray {
+        val mark = when {
+            encoding == null -> null
+            encoding.hasBom && bytes.beginsWith(encoding.bom) -> encoding.bom
+            encoding == ScriptEncoding.UTF8 && bytes.beginsWith(ScriptEncoding.UTF8_BOM.bom) ->
+                ScriptEncoding.UTF8_BOM.bom
+            else -> null
+        } ?: return bytes
+        return bytes.copyOfRange(mark.size, bytes.size)
+    }
 
     /**
      * Whether the file used more than one line-ending convention: a CRLF and an LF that is not

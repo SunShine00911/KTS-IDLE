@@ -113,8 +113,8 @@ class ConsoleViewTest {
 
         val text = console.text()
         assertTrue(text.startsWith("IllegalStateException: kaboom\n"), text)
-        assertTrue(text.contains("  at Line_0_main.boom (Line_0.main.kts:1)\n"), text)
-        assertTrue(text.contains("  [库] at org.apache.commons.lang3.StringUtils.reverse (StringUtils.java:12)\n"), text)
+        assertTrue(text.contains("  位于 Line_0_main.boom（Line_0.main.kts:1）\n"), text)
+        assertTrue(text.contains("  [库] 位于 org.apache.commons.lang3.StringUtils.reverse (StringUtils.java:12)\n"), text)
     }
 
     @Test

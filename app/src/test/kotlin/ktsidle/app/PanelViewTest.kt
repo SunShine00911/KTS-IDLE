@@ -20,17 +20,17 @@ class PanelViewTest : PanelFixture() {
 
     // ---- the status bar follows the caret ---------------------------------
 
-    /** S8 asks for `Ln 12, Col 5`, both 1-based. */
+    /** S8 asks for the 1-based line and column; the Chinese catalog reads `行 12, 列 5`. */
     @Test
     fun `the status bar follows the caret`() {
         val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
 
         onEdt { panel.currentTab().editor.placeCaret(1, 1) }
-        assertEquals("Ln 1, Col 1", panel.positionText())
+        assertEquals("行 1, 列 1", panel.positionText())
 
         onEdt { panel.setScriptText("val a = 1\nval bb = 2\n") }
         onEdt { panel.currentTab().editor.placeCaret(2, 5) }
-        assertEquals("Ln 2, Col 5", panel.positionText())
+        assertEquals("行 2, 列 5", panel.positionText())
     }
 
     /** Each tab owns its caret, so the number has to belong to the tab in front. */
@@ -46,11 +46,11 @@ class PanelViewTest : PanelFixture() {
         onEdt { panel.newScript() }
         onEdt { panel.setScriptText("val fresh = 1\n") }
         onEdt { panel.currentTab().editor.placeCaret(1, 3) }
-        assertEquals("Ln 1, Col 3", panel.positionText())
+        assertEquals("行 1, 列 3", panel.positionText())
 
         onEdt { panel.selectTab(0) }
 
-        assertEquals("Ln 2, Col 4", panel.positionText(), "the first tab kept its own caret")
+        assertEquals("行 2, 列 4", panel.positionText(), "the first tab kept its own caret")
     }
 
     // ---- zoom -------------------------------------------------------------

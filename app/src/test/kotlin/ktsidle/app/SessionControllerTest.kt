@@ -185,7 +185,7 @@ class SessionControllerTest {
             .runScript("boom()")
 
         assertEquals(listOf(diagnostic), console.diagnostics)
-        assertTrue(console.output.contains("  at Line_0_main.boom (Line_0.main.kts:1)"), console.output)
+        assertTrue(console.output.contains("  位于 Line_0_main.boom（Line_0.main.kts:1）"), console.output)
     }
 
     @Test
@@ -200,7 +200,7 @@ class SessionControllerTest {
             .runScript("boom()")
 
         assertEquals(
-            "IllegalStateException: kaboom\n  at Line_0_main.boom (Line_0.main.kts:1)\n",
+            "IllegalStateException: kaboom\n  位于 Line_0_main.boom（Line_0.main.kts:1）\n",
             console.output
         )
     }

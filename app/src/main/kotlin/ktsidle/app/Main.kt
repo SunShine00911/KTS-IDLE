@@ -176,7 +176,7 @@ private fun refuse(home: File, args: List<String>, text: AppText): Int {
     JOptionPane.showMessageDialog(
         null,
         text.format("main.alreadyRunning", presence, outcome),
-        "KTS Idle",
+        text["main.alreadyRunningTitle"],
         JOptionPane.INFORMATION_MESSAGE
     )
     return EXIT_ALREADY_RUNNING

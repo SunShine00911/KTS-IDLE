@@ -31,7 +31,9 @@ internal class FindInFilesWindow(
 
     init {
         contentPane.add(panel)
-        defaultCloseOperation = DISPOSE_ON_CLOSE
+        // Hide rather than dispose: the panel and its one lazy search worker stay reusable
+        // for the next Alt+F3. Real disposal (owner closing) still runs panel.close().
+        defaultCloseOperation = javax.swing.WindowConstants.HIDE_ON_CLOSE
         rootPane.defaultButton = panel.searchButton
         closeOnEscape()
         minimumSize = Dimension(560, 380)
@@ -52,11 +54,19 @@ internal class FindInFilesWindow(
         val recurse: Boolean = false
     )
 
+    /** Reopens this one window on fresh seeds instead of creating a second dialog. */
+    internal fun reopen(seed: FindInFilesRequest) {
+        panel.reseed(seed)
+        isVisible = true
+        toFront()
+        panel.focusQuery()
+    }
+
     /** Esc closes; the listener lives on the root pane so it works from any field. */
     private fun closeOnEscape() {
         rootPane.bindWindowKey(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.close") {
             panel.abort()
-            dispose()
+            isVisible = false
         }
     }
 

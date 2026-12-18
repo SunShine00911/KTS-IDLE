@@ -143,16 +143,62 @@ internal class PrintDocument(
         }
     }
 
+    /** Inputs that decide wrapping and pagination; a new job with new paper/font recomputes. */
+    private data class LayoutKey(
+        val font: Font,
+        val width: Double,
+        val height: Double,
+        val x: Double,
+        val y: Double,
+        val metricHeight: Int,
+        val ascent: Int,
+        val descent: Int,
+        val leading: Int,
+        val maxAdvance: Int,
+        val probeWidth: Int
+    )
+
+    private val layoutLock = Any()
+    private var cachedLayout: Pair<LayoutKey, List<List<String>>>? = null
+    private var layoutBuilds = 0
+
     /**
      * Every page's lines for this paper and these font metrics. Separate from [print] so the
      * pagination — the part that can be wrong — is checkable without a printer: a test renders
      * into a `BufferedImage`, hands over its metrics and a known [PageFormat], and counts pages.
+     *
+     * The result is cached for the job's repeated `print(..., pageIndex)` calls: a printer
+     * asks for each page in turn, and re-wrapping the whole document for every sheet made a
+     * long document quadratic in the number of pages.
      */
     internal fun pagesOf(metrics: FontMetrics, format: PageFormat): List<List<String>> {
-        val width = areaOf(format).width
-        val wrapped = PrintLayout.wrap(text, tabWidth) { line -> metrics.stringWidth(line) <= width }
-        return PrintLayout.pages(wrapped, linesPerPage(metrics, format))
+        val area = areaOf(format)
+        val key = LayoutKey(
+            font = font,
+            width = area.width,
+            height = area.height,
+            x = area.x,
+            y = area.y,
+            metricHeight = metrics.height,
+            ascent = metrics.ascent,
+            descent = metrics.descent,
+            leading = metrics.leading,
+            maxAdvance = metrics.maxAdvance,
+            probeWidth = metrics.stringWidth("Mg ")
+        )
+        synchronized(layoutLock) {
+            cachedLayout?.let { (cachedKey, pages) -> if (cachedKey == key) return pages }
+            val width = area.width
+            val wrapped = PrintLayout.wrap(text, tabWidth) { line -> metrics.stringWidth(line) <= width }
+            val pages = PrintLayout.pages(wrapped, linesPerPage(metrics, format))
+            cachedLayout = key to pages
+            layoutBuilds += 1
+            return pages
+        }
     }
+
+    /** Test seam: how many times the whole document was wrapped and paginated. */
+    internal fun layoutBuilds(): Int = synchronized(layoutLock) { layoutBuilds }
 
     private fun linesPerPage(metrics: FontMetrics, format: PageFormat): Int {
         val body = areaOf(format).height - metrics.height * RESERVED_LINES

@@ -29,7 +29,7 @@ enum class ScriptEncoding(val label: String, val charset: Charset, val bom: Byte
             entries.firstOrNull { it.hasBom && bytes.beginsWith(it.bom) }
 
         /** The encodings the reopen menu offers: one entry per way a file can be marked. */
-        val rereadable: List<ScriptEncoding> = listOf(UTF8, GB18030, UTF16LE, UTF16BE)
+        val rereadable: List<ScriptEncoding> = listOf(UTF8, UTF8_BOM, GB18030, UTF16LE, UTF16BE)
     }
 }
 

@@ -147,6 +147,16 @@ class LanguageTest {
         assertTrue("Line 3" in rendered, rendered)
         assertFalse("行" in rendered, rendered)
 
+        val framed = DiagnosticText.plainText(
+            ScriptDiagnostic(
+                message = "boom",
+                frames = listOf(ktsidle.core.ScriptFrame("Line_0_main", "boom", "Line_0.main.kts", 1, isUserCode = true))
+            ),
+            en
+        )
+        assertTrue("  at Line_0_main.boom (Line_0.main.kts:1)" in framed, framed)
+        assertFalse("位于" in framed, framed)
+
         val help = HelpText.html(listOf(ShortcutEntry("Tabs", "Ctrl+Tab", "Next tab")), "1.0", en)
         assertTrue("Three steps to run something" in help, help)
         assertFalse("三步跑起来" in help, help)

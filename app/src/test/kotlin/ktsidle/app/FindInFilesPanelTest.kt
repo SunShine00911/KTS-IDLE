@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.app.ui.AccessibleTree
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
@@ -26,6 +27,30 @@ class FindInFilesPanelTest {
         SwingUtilities.invokeAndWait { outcome = block() }
         @Suppress("UNCHECKED_CAST")
         return outcome as T
+    }
+
+    @Test
+    fun `re-seeding a reused window updates the fields without starting a worker`() {
+        val first = FindInFilesWindow.FindInFilesRequest(dir, "*.kts", "needle")
+        val panel = onEdt {
+            FindInFilesPanel(first, SearchPreferences(MemorySettings()), {})
+        }
+        try {
+            assertFalse(panel.hasSearchWorker(), "opening the dialog must not start a thread")
+
+            val other = File(dir, "sub").apply { mkdirs() }
+            val second = FindInFilesWindow.FindInFilesRequest(
+                other, "*.txt", "other", caseSensitive = true, recurse = true
+            )
+            onEdt { panel.reseed(second) }
+
+            assertEquals(other.absolutePath, panel.directory())
+            assertEquals("*.txt", panel.glob())
+            assertEquals("other", panel.query())
+            assertFalse(panel.hasSearchWorker(), "re-seeding must not start a thread either")
+        } finally {
+            onEdt { panel.close() }
+        }
     }
 
     @Test

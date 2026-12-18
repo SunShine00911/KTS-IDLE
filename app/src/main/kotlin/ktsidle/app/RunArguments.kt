@@ -97,7 +97,7 @@ class PerDocumentText(
  * user wrote; [Arguments.parse] runs once, when the user confirms.
  */
 class RunArguments(
-    settings: Settings = PrefsSettings,
+    settings: Settings = MemorySettings(),
     limit: Int = 10
 ) {
     private val store = PerDocumentText("run/args/", "run/args/order", settings, limit)
@@ -117,7 +117,7 @@ class RunArguments(
  * meaningful here, unlike the argument line, and the dialog shows what the user typed.
  */
 class StandardInput(
-    settings: Settings = PrefsSettings,
+    settings: Settings = MemorySettings(),
     limit: Int = 10
 ) {
     private val store = PerDocumentText("run/stdin/", "run/stdin/order", settings, limit)

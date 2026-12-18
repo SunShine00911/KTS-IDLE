@@ -11,6 +11,7 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.io.File
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BorderFactory
@@ -69,9 +70,15 @@ internal class FindInFilesPanel(
     }
     private val hits = mutableListOf<FileHit>()
     private val cancelled = AtomicBoolean(false)
-    private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "kts-find-in-files").apply { isDaemon = true }
-    }
+    private val workerLock = Any()
+
+    /**
+     * Created on the first search, not with the window: opening the dialog to look at it must
+     * not start a thread, and the one search thread is reused by later searches (a reused
+     * window keeps its panel until the window is disposed).
+     */
+    private var worker: ExecutorService? = null
+    private var searchGeneration = 0
 
     private var searching = false
 
@@ -139,7 +146,41 @@ internal class FindInFilesPanel(
     /** Dialog disposed: stop the worker and release its thread. */
     fun close() {
         cancelled.set(true)
-        worker.shutdownNow()
+        synchronized(workerLock) {
+            worker?.shutdownNow()
+            worker = null
+        }
+    }
+
+    private fun worker(): ExecutorService = worker ?: synchronized(workerLock) {
+        worker ?: Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "kts-find-in-files").apply { isDaemon = true }
+        }.also { worker = it }
+    }
+
+    /** Test seam: whether a search has started the one worker thread yet. */
+    internal fun hasSearchWorker(): Boolean = synchronized(workerLock) { worker != null }
+
+    /**
+     * Re-seeds this reused window for a fresh Alt+F3. Any search in flight belongs to the old
+     * generation and its batches/completion are dropped; its worker is left to finish or be
+     * cancelled through the generation check.
+     */
+    internal fun reseed(seed: FindInFilesWindow.FindInFilesRequest) {
+        cancelled.set(true)
+        searchGeneration += 1
+        searching = false
+        searchButton.text = labels["files.search"]
+        hits.clear()
+        model.clear()
+        statusLabel.text = " "
+        directoryField.text = seed.directory.absolutePath
+        globField.text = seed.glob
+        queryField.text = seed.query
+        caseBox.isSelected = seed.caseSensitive
+        wordBox.isSelected = seed.wholeWord
+        regexBox.isSelected = seed.regex
+        recurseBox.isSelected = seed.recurse
     }
 
     private fun browseButton() = JButton(labels["files.browse"]).apply {
@@ -179,6 +220,7 @@ internal class FindInFilesPanel(
 
         hits.clear()
         model.clear()
+        val generation = ++searchGeneration
         cancelled.set(false)
         searching = true
         searchButton.text = labels["files.cancel"]
@@ -189,14 +231,18 @@ internal class FindInFilesPanel(
         val wholeWord = wordBox.isSelected
         val regex = regexBox.isSelected
         val recurse = recurseBox.isSelected
-        worker.execute {
+        worker().execute {
             val outcome = SearchInFiles().run(
                 root, glob, query, caseSensitive, wholeWord, regex, recurse,
-                cancel = { cancelled.get() },
-                onBatch = { batch -> SwingUtilities.invokeLater { if (searching) append(batch, root) } },
+                cancel = { generation != searchGeneration || cancelled.get() },
+                onBatch = { batch ->
+                    SwingUtilities.invokeLater {
+                        if (generation == searchGeneration && searching) append(batch, root)
+                    }
+                },
                 labels = labels
             )
-            SwingUtilities.invokeLater { finish(outcome) }
+            SwingUtilities.invokeLater { if (generation == searchGeneration) finish(outcome) }
         }
     }
 

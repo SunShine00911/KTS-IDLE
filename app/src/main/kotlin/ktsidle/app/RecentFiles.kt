@@ -15,7 +15,7 @@ import java.io.File
  * it would throw exactly when the user needs to be told it is gone.
  */
 class RecentFiles(
-    private val settings: Settings = PrefsSettings,
+    private val settings: Settings = MemorySettings(),
     private val limit: Int = DEFAULT_LIMIT
 ) {
 

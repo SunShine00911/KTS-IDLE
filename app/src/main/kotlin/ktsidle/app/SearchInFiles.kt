@@ -241,7 +241,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
  * boxes in that dialog (case, whole word, regex) belong to the find bar and are not stored;
  * this one has no find-bar twin, so the dialog keeps it itself.
  */
-class SearchPreferences(private val settings: Settings = PrefsSettings) {
+class SearchPreferences(private val settings: Settings = MemorySettings()) {
 
     var directory: File?
         get() = settings.get(KEY_DIRECTORY)?.let(::File)?.takeIf { it.isDirectory }

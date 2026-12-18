@@ -707,4 +707,28 @@ class PanelFilesTest : PanelFixture() {
             "a deleted script must not keep a place: ${reopened.recentItems().map { it.text }}"
         )
     }
+
+    @Test
+    fun `reopening a bom file as utf-8 leaves no invisible character in the buffer`() {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            "val a = 1".toByteArray(Charsets.UTF_8)
+        val file = File(dir, "bom-panel.kts").apply { writeBytes(bytes) }
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        onEdt { panel.loadScript(file) }
+        assertEquals(ScriptEncoding.UTF8_BOM, panel.currentTab().encoding)
+
+        onEdt { panel.reopenAs(ScriptEncoding.UTF8) }
+
+        assertEquals("val a = 1", panel.scriptText())
+        assertFalse(panel.scriptText().contains('\uFEFF'))
+        assertEquals(ScriptEncoding.UTF8, panel.currentTab().encoding)
+        assertTrue("UTF-8" in panel.encodingText(), panel.encodingText())
+        assertArrayEquals(bytes, file.readBytes(), "reopening is a read, not a write")
+
+        onEdt { panel.reopenAs(ScriptEncoding.UTF8_BOM) }
+
+        assertEquals("val a = 1", panel.scriptText())
+        assertEquals(ScriptEncoding.UTF8_BOM, panel.currentTab().encoding)
+    }
+
 }

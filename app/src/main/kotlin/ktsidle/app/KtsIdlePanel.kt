@@ -13,6 +13,7 @@ import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
 import ktsidle.core.Log
+import ktsidle.core.PathIdentity
 import ktsidle.core.SessionState
 import java.awt.BorderLayout
 import java.awt.Color
@@ -94,9 +95,9 @@ private data class PendingWrite(
 class KtsIdlePanel(
     private val session: KtsSession,
     executor: Executor = defaultRunExecutor(),
-    private val runArguments: RunArguments = RunArguments(),
-    private val standardInput: StandardInput = StandardInput(),
-    private val recentFiles: RecentFiles = RecentFiles(),
+    private val runArguments: RunArguments = RunArguments(MemorySettings()),
+    private val standardInput: StandardInput = StandardInput(MemorySettings()),
+    private val recentFiles: RecentFiles = RecentFiles(MemorySettings()),
     /**
      * Shared by every text surface in this window (ADR-0043). The default is an in-memory
      * instance so tests and `--acceptance` never write the real registry; `IdleFrame` passes
@@ -115,7 +116,7 @@ class KtsIdlePanel(
      */
     private val editorPreferences: EditorPreferences = EditorPreferences(MemorySettings()),
     /** Where Find in Files starts next time (ticket 01); per-user, like the run arguments. */
-    private val searchPreferences: SearchPreferences = SearchPreferences(),
+    private val searchPreferences: SearchPreferences = SearchPreferences(MemorySettings()),
     /**
      * Where Open and Save As start (ticket v4-06). In-memory by default so tests never write
      * the user's registry; `IdleFrame` passes the stored one.
@@ -203,7 +204,14 @@ class KtsIdlePanel(
      * unrelated things: one is "what the session is doing", the other is "where you are in
      * the document". Overloading the same label meant a run's status erased the position.
      */
-    private val positionLabel = chromeLabel("Ln 1, Col 1")
+    private val positionLabel = chromeLabel(labels.format("panel.position", 1, 1))
+
+    /**
+     * The encoding the document in front will be saved with (ADR-0055). Own label rather
+     * than a transient status sentence: every session state change rewrites [statusLabel],
+     * and the one fact the user needs before saving must not be erased by "Running…".
+     */
+    private val encodingLabel = chromeLabel("")
     private val statusBar = JPanel(BorderLayout()).apply {
         background = Palette.SURFACE_STRIP
         border = BorderFactory.createMatteBorder(1, 0, 0, 0, Palette.RULE)
@@ -214,6 +222,7 @@ class KtsIdlePanel(
             JPanel(FlowLayout(FlowLayout.RIGHT, 6, 0)).apply {
                 isOpaque = false
                 add(busyBar)
+                add(encodingLabel)
                 add(positionLabel)
             },
             BorderLayout.EAST
@@ -323,6 +332,7 @@ class KtsIdlePanel(
     init {
         tabs.addChangeListener {
             refreshTabTitles()
+            refreshEncodingStatus()
             notifyTitle()
             // Each tab has its own caret, so the position shown must be the new tab's.
             refreshCaret()
@@ -351,6 +361,7 @@ class KtsIdlePanel(
         console.onSaveRequested = ::saveConsoleAs
 
         addTab()
+        refreshEncodingStatus()
         installWindowShortcuts()
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
@@ -466,7 +477,7 @@ class KtsIdlePanel(
     // ---- status bar position and Help (ticket 11) ---------------------------
 
     private fun showCaret(line: Int, column: Int) {
-        positionLabel.text = "Ln $line, Col $column"
+        positionLabel.text = labels.format("panel.position", line, column)
     }
 
     /** Re-reads the caret of whichever tab is now in front. */
@@ -477,6 +488,15 @@ class KtsIdlePanel(
 
     /** Test seam: what the status bar currently says about the cursor. */
     internal fun positionText(): String = positionLabel.text
+
+    /** Test seam: the always-visible encoding label, independent of the session status. */
+    internal fun encodingText(): String = encodingLabel.text
+
+    /** Keeps the dedicated encoding label on the tab in front, so status messages cannot erase it. */
+    private fun refreshEncodingStatus() {
+        val tab = tabSet.of(tabs.selectedComponent) ?: tabSet.all().firstOrNull()
+        encodingLabel.text = if (tab == null) "" else labels.format("panel.encodingStatus", tab.encoding.label)
+    }
 
     /**
      * How a browser is opened. Replacing it is how the tests prove both paths: the one where
@@ -528,7 +548,8 @@ class KtsIdlePanel(
      */
     internal fun openHelp() = displayHelp(HelpText.html(shortcutEntries(), About.version(labels), labels))
 
-    internal var displayHelp: (String) -> Unit = { html -> showHelpWindow(this, html, labels) }
+    private val helpWindow by lazy { HelpWindow(this, labels) }
+    internal var displayHelp: (String) -> Unit = { html -> helpWindow.show(html) }
 
     /** Ticket 03: Shift+F1 looks up the word under the caret (IDLE's context help). */
     val contextHelpAction: Action = action(
@@ -693,7 +714,10 @@ class KtsIdlePanel(
 
     private fun syncTabTitle(tab: EditorTab) = tabSet.syncTitle(tab)
 
-    private fun refreshTabTitles() = tabSet.syncTitles()
+    private fun refreshTabTitles() {
+        tabSet.syncTitles()
+        refreshEncodingStatus()
+    }
 
     // ---- document state -----------------------------------------------------
 
@@ -786,6 +810,7 @@ class KtsIdlePanel(
         val existing = tabSet.all().firstOrNull { it.isBoundTo(file) }
         if (existing != null) {
             select(existing)
+            refreshEncodingStatus()
             statusLabel.text = openedStatus(file, loaded)
             existing.editor.focus()
             return
@@ -1584,7 +1609,7 @@ class KtsIdlePanel(
         JOptionPane.showConfirmDialog(
             this,
             labels.format("dialog.reloadDiscard", tab.displayName),
-            "KTS IDLE",
+            labels["dialog.reloadDiscardTitle"],
             JOptionPane.YES_NO_OPTION,
             JOptionPane.WARNING_MESSAGE
         ) == JOptionPane.YES_OPTION
@@ -1681,18 +1706,18 @@ class KtsIdlePanel(
 
     /** Failure and notice dialogs, so a headless test never opens a window. */
     internal var reportError: (String) -> Unit = { message ->
-        JOptionPane.showMessageDialog(this, message, "KTS IDLE", JOptionPane.ERROR_MESSAGE)
+        JOptionPane.showMessageDialog(this, message, labels["dialog.errorTitle"], JOptionPane.ERROR_MESSAGE)
     }
 
     internal var reportNotice: (String) -> Unit = { message ->
-        JOptionPane.showMessageDialog(this, message, "KTS IDLE", JOptionPane.INFORMATION_MESSAGE)
+        JOptionPane.showMessageDialog(this, message, labels["dialog.noticeTitle"], JOptionPane.INFORMATION_MESSAGE)
     }
 
     private fun askCloseChoice(tab: EditorTab): CloseChoice {
         val choice = askChoice(
             this,
             labels.format("dialog.unsavedClose", tab.displayName),
-            "KTS IDLE",
+            labels["dialog.unsavedCloseTitle"],
             arrayOf(labels["dialog.save"], labels["dialog.dontSave"], labels["dialog.cancel"]),
             initial = labels["dialog.save"],
             optionType = JOptionPane.YES_NO_CANCEL_OPTION,
@@ -1806,7 +1831,8 @@ class KtsIdlePanel(
         // must still land in the document that produced them.
         val bare = File(path).parent == null
         val owner = tabSet.all().firstOrNull {
-            it.isBoundTo(path) || it.ranFrom(path) || (bare && it.file?.name == path)
+            it.isBoundTo(path) || it.ranFrom(path) ||
+                (bare && it.file?.name?.let { name -> PathIdentity.same(name, path) } == true)
         } ?: return
         select(owner)
         owner.editor.reveal(target.line, target.column)
@@ -1983,14 +2009,22 @@ class KtsIdlePanel(
         )
     }
 
+    /** The one Find in Files window this panel reuses instead of spawning a new one per Alt+F3. */
+    private var findInFilesWindow: FindInFilesWindow? = null
+
     /** Test seam: a modeless dialog would still need a display; tests assert what it was given. */
     internal var displayFindInFiles: (FindInFilesWindow.FindInFilesRequest) -> Unit = { request ->
-        FindInFilesWindow(
-            SwingUtilities.getWindowAncestor(this),
-            request,
-            searchPreferences,
-            ::openHit
-        ).isVisible = true
+        val open = findInFilesWindow?.takeIf { it.isDisplayable }
+        if (open != null) {
+            open.reopen(request)
+        } else {
+            findInFilesWindow = FindInFilesWindow(
+                SwingUtilities.getWindowAncestor(this),
+                request,
+                searchPreferences,
+                ::openHit
+            ).also { it.isVisible = true }
+        }
     }
 
     /**
