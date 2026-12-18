@@ -118,8 +118,8 @@ Windows 上控制台输出的换行是 CRLF。把控制台内容复制去喂在�
 ```bash
 ./gradlew build                 # 全部模块：编译、测试、detekt、编译器警告检查
 ./gradlew :app:run              # 启动桌面应用
-./gradlew :core:fastTest        # 快档：跳过会起真进程的用例（约 37s）
-./gradlew :app:fastTest         # 界面层快档（约 15s）
+./gradlew :core:fastTest        # 快档：跳过真进程与联网下载的用例（约 31s）
+./gradlew :app:fastTest         # 界面层快档（约 17s）
 ./gradlew test                  # 全量（约 3 分钟，含真进程用例）
 
 # 启动包（jlink 需要本机 JDK 21，路径写在 local.properties 的 ktsidle.jlinkJdk）

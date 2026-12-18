@@ -56,6 +56,19 @@ class TextSizeTest {
     }
 
     @Test
+    fun `an unsubscribed listener stops hearing changes`() {
+        val size = TextSize()
+        var heard = 0
+        val stop = size.onChange { heard++ }
+
+        stop()
+        size.adjust(2)
+
+        assertEquals(0, heard)
+        assertEquals(0, size.listenerCount())
+    }
+
+    @Test
     fun `a clamped no-op does not notify`() {
         val size = TextSize(initial = TextSize.MAX)
         var notified = 0

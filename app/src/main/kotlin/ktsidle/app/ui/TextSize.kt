@@ -53,10 +53,14 @@ class TextSize(
 
     fun reset(): Int = set(DEFAULT)
 
-    /** Called with the new size after every real change. */
-    fun onChange(listener: (Int) -> Unit) {
+    /** Called with the new size after every real change; returns the unsubscribe handle. */
+    fun onChange(listener: (Int) -> Unit): () -> Unit {
         listeners += listener
+        return { listeners.remove(listener) }
     }
+
+    /** Test seam: a closed text surface must not stay in the shared list. */
+    internal fun listenerCount(): Int = listeners.size
 
     companion object {
         const val KEY = "text.size"

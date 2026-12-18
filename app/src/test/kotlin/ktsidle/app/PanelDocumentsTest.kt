@@ -1,5 +1,7 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextFace
+import ktsidle.app.ui.TextSize
 import ktsidle.core.ExecutionResult
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
@@ -363,6 +365,25 @@ class PanelDocumentsTest : PanelFixture() {
         assertEquals(1, panel.tabCount(), "the window never ends up with zero documents")
         assertEquals("", panel.scriptText())
         assertEquals("未命名 — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
+    fun `closing a tab releases its shared size and face listeners`() {
+        val size = TextSize()
+        val face = TextFace()
+        val panel = KtsIdlePanel(session(), direct, textSize = size, textFace = face)
+        // The first file reuses the placeholder tab; the second one opens a new tab.
+        val first = File(dir, "first.kts").apply { writeText("val a = 1") }
+        val second = File(dir, "second.kts").apply { writeText("val b = 2") }
+        panel.loadScript(first)
+        panel.loadScript(second)
+        val sizeBefore = size.listenerCount()
+        val faceBefore = face.listenerCount()
+
+        assertTrue(panel.closeTab(panel.currentTab()))
+
+        assertEquals(sizeBefore - 1, size.listenerCount(), "the closed tab's editor stayed subscribed")
+        assertEquals(faceBefore - 1, face.listenerCount(), "the closed tab's editor stayed subscribed")
     }
 
     @Test

@@ -148,11 +148,50 @@ class PanelFilesTest : PanelFixture() {
         panel.overwritePrompt = { _, _ -> OverwriteChoice.SAVE_AS }
         panel.chooseSaveTarget = { elsewhere }
 
-        assertFalse(panel.saveScript(), "the original save path was abandoned")
+        assertTrue(panel.saveScript(), "the document was saved to the path the user chose")
 
         assertEquals("val v = 9 // theirs", file.readText())
         assertEquals("val v = 1 // mine\n", elsewhere.readText())
         assertEquals("copy-target.kts — KTS IDLE", panel.documentTitle())
+    }
+
+    @Test
+    fun `run after choosing save as on an externally changed file runs the new path`() {
+        val file = File(dir, "run-changed.kts").apply { writeText("val v = 1") }
+        val elsewhere = File(dir, "run-elsewhere.kts")
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct)
+        panel.loadScript(file)
+        panel.setScriptText("val v = 1 // mine")
+        file.writeText("val v = 9 // theirs")
+        panel.overwritePrompt = { _, _ -> OverwriteChoice.SAVE_AS }
+        panel.chooseSaveTarget = { elsewhere }
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertEquals("val v = 1 // mine\n", elsewhere.readText())
+        assertEquals(listOf("val v = 1 // mine\n"), fake.scripts, "F5 must run after the Save As completes")
+        assertEquals(elsewhere.absolutePath, fake.lastPath, "the run follows the rebinding")
+    }
+
+    @Test
+    fun `closing after choosing save as on an externally changed file closes the tab`() {
+        val file = File(dir, "close-changed.kts").apply { writeText("val v = 1") }
+        val elsewhere = File(dir, "close-elsewhere.kts")
+        val panel = panelWithStore()
+        panel.loadScript(file)
+        panel.setScriptText("val v = 1 // mine")
+        file.writeText("val v = 9 // theirs")
+        panel.overwritePrompt = { _, _ -> OverwriteChoice.SAVE_AS }
+        panel.chooseSaveTarget = { elsewhere }
+        panel.confirmClosePrompt = { CloseChoice.SAVE }
+
+        assertTrue(panel.closeCurrentTab(), "a completed Save As must let the tab close")
+
+        assertEquals("val v = 9 // theirs", file.readText())
+        assertEquals("val v = 1 // mine\n", elsewhere.readText())
+        assertEquals("未命名 — KTS IDLE", panel.documentTitle(), "closing the only tab leaves a fresh one")
     }
 
     @Test

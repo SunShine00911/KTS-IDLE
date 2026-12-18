@@ -91,6 +91,7 @@ internal class FoldedRegions(
      * so a prefix/suffix diff leaves one removal and a handful of inserts.
      */
     private fun sync(region: Region) {
+        val before = region.length
         val shown = if (folding) region.buffer.visible() else region.buffer.visible().let {
             region.buffer.expand()
             region.buffer.visible()
@@ -127,6 +128,17 @@ internal class FoldedRegions(
             document.insertString(region.start + region.renderedLength, pendingNow, attributes(region.pendingStyle))
             region.pendingShown = pendingNow
         }
+        // Other regions hold absolute offsets too. A fold, expansion or squeeze changed this
+        // region's length, so everything after it moves by the same amount; otherwise the next
+        // sync would splice at a stale offset (and can throw BadLocationException).
+        shiftFollowing(region, region.length - before)
+    }
+
+    private fun shiftFollowing(region: Region, delta: Int) {
+        if (delta == 0) return
+        val index = regions.indexOf(region)
+        if (index < 0) return
+        for (next in index + 1 until regions.size) regions[next].start += delta
     }
 
     /**

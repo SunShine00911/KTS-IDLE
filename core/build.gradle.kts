@@ -27,7 +27,8 @@ dependencies {
 /**
  * ADR-0035: `test` still runs *everything* — a default task that silently skips the cases
  * covering the process boundary would be a worse trade than a slow build. What is new is
- * [fastTest], the same suite minus `@Tag("process")` cases, for the inner loop.
+ * [fastTest], the same suite minus `@Tag("process")` and `@Tag("network")` cases, for the
+ * inner loop.
  *
  * The split exists because of one measured number: 36 cases in one class each paid a ~4.3 s
  * cold start of a real child JVM — 310 s of this module's 444 s, and half of that was nothing
@@ -52,12 +53,12 @@ tasks.test {
 
 val fastTest = tasks.register<Test>("fastTest") {
     group = "verification"
-    description = "The suite without the cases that own a real execution process (ADR-0035)."
+    description = "The suite without the process-tagged and network-tagged cases (ADR-0035)."
     // A Test task registered by hand gets none of `test`'s wiring automatically; taking the
     // classes and classpath from the source set is what keeps a duplicated list from drifting.
     testClassesDirs = testSourceSet.output.classesDirs
     classpath = testSourceSet.runtimeClasspath
-    useJUnitPlatform { excludeTags("process") }
+    useJUnitPlatform { excludeTags("process", "network") }
     timeout.set(Duration.ofMinutes(5))
     systemProperty("junit.jupiter.execution.timeout.default", "3m")
 }

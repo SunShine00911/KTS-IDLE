@@ -155,6 +155,25 @@ class SearchTest {
         assertEquals(listOf(0 until 3, 4 until 7), result.ranges)
     }
 
+    /**
+     * A pathological pattern must not freeze the event thread: the matcher's character
+     * source checks a deadline and reports the budget instead of running to completion.
+     */
+    @Test
+    fun `catastrophic backtracking is cut off by the time budget`() {
+        val text = "a".repeat(24) + "!"
+
+        val started = System.nanoTime()
+        // The backreference defeats the engine's literal/anchor shortcuts, so this pattern
+        // really backtracks exponentially without a budget.
+        val result = Search.find(text, "(a+)+\\1$", Options(regex = true), budgetMs = 5)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertEquals(emptyList<IntRange>(), result.ranges)
+        assertTrue(result.error != null, "a runaway pattern must report a timeout")
+        assertTrue(elapsedMs < 2_000, "the search took $elapsedMs ms despite a 5 ms budget")
+    }
+
     @Test
     fun `whole word wraps a pattern without changing what it matches`() {
         val options = Options(regex = true, wholeWord = true)

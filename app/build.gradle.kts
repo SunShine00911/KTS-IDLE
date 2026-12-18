@@ -36,9 +36,9 @@ tasks.jar {
 
 /**
  * ADR-0035, the same split as `:core` with a smaller payload: `test` runs everything, and
- * [fastTest] drops [AcceptanceTest], which drives a whole scenario through real execution
- * processes (57 s of this module's 72 s). Everything else is panel logic answered in a few
- * seconds.
+ * [fastTest] drops the `@Tag("process")` cases — [AcceptanceTest] and [SelfTestProcessTest],
+ * which drive real execution processes — plus anything tagged `network`. Everything left is
+ * panel logic answered in a few seconds.
  */
 val testSourceSet = sourceSets["test"]
 
@@ -55,10 +55,10 @@ tasks.test {
 
 val fastTest = tasks.register<Test>("fastTest") {
     group = "verification"
-    description = "The suite without the cases that own a real execution process (ADR-0035)."
+    description = "The suite without the CPU-heavy process cases and remote-Maven cases (ADR-0035)."
     testClassesDirs = testSourceSet.output.classesDirs
     classpath = testSourceSet.runtimeClasspath
-    useJUnitPlatform { excludeTags("process") }
+    useJUnitPlatform { excludeTags("process", "network") }
     timeout.set(Duration.ofMinutes(6))
     systemProperty("junit.jupiter.execution.timeout.default", "5m")
 }

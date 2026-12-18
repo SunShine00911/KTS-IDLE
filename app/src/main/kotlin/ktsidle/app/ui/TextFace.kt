@@ -51,10 +51,14 @@ class TextFace(
         return next
     }
 
-    /** Called with the new family after every real change. */
-    fun onChange(listener: (String) -> Unit) {
+    /** Called with the new family after every real change; returns the unsubscribe handle. */
+    fun onChange(listener: (String) -> Unit): () -> Unit {
         listeners += listener
+        return { listeners.remove(listener) }
     }
+
+    /** Test seam: a closed text surface must not stay in the shared list. */
+    internal fun listenerCount(): Int = listeners.size
 
     private fun usable(name: String): String {
         val trimmed = name.trim()

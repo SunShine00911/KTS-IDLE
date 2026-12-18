@@ -64,6 +64,19 @@ class TextFaceTest {
     }
 
     @Test
+    fun `an unsubscribed listener stops hearing changes`() {
+        val face = TextFace(available = ::available)
+        var heard = 0
+        val stop = face.onChange { heard++ }
+
+        stop()
+        face.set("Serif")
+
+        assertEquals(0, heard)
+        assertEquals(0, face.listenerCount())
+    }
+
+    @Test
     fun `a no-op set does not notify`() {
         val face = TextFace(available = ::available)
         var notified = 0

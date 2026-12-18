@@ -61,6 +61,12 @@ internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
 /** What to do when the file changed on disk while this tab held edits (ticket 10). */
 internal enum class OverwriteChoice { OVERWRITE, DISCARD, SAVE_AS }
 
+/**
+ * Outcome of one save request. [SAVED_ELSEWHERE] is a completed save through Save As — the
+ * tab is clean and rebound, so callers must not treat it as a cancellation.
+ */
+internal enum class WriteResult { WRITTEN, SAVED_ELSEWHERE, CANCELLED }
+
 /** What to do when an idle tab's file changed on disk. */
 internal enum class ExternalChangeChoice { RELOAD, KEEP }
 
@@ -565,7 +571,7 @@ class KtsIdlePanel(
                 CloseChoice.SAVE -> {
                     select(tab)
                     // A cancelled save dialog means "do not close", not "close anyway".
-                    if (!saveDocument(tab)) return false
+                    if (saveDocument(tab) == WriteResult.CANCELLED) return false
                 }
                 CloseChoice.DISCARD -> Unit
             }
@@ -612,7 +618,7 @@ class KtsIdlePanel(
                 CloseChoice.DISCARD -> Unit
                 CloseChoice.SAVE -> {
                     select(tab)
-                    if (!saveDocument(tab)) return false
+                    if (saveDocument(tab) == WriteResult.CANCELLED) return false
                 }
             }
         }
@@ -674,7 +680,7 @@ class KtsIdlePanel(
             }
             // It holds work, so it is a document the user wants to keep; it gets the name it
             // was going to need anyway, and New then starts from an actually blank page.
-            if (!saveDocumentAs(untitled)) {
+            if (saveDocumentAs(untitled) == WriteResult.CANCELLED) {
                 statusLabel.text = labels["panel.untitledOnlyOne"]
                 return
             }
@@ -776,19 +782,19 @@ class KtsIdlePanel(
     }
 
     /** Saves the current tab, asking for a name when there is none yet. */
-    fun saveScript(): Boolean = saveDocument(currentTab())
+    fun saveScript(): Boolean = saveDocument(currentTab()) != WriteResult.CANCELLED
 
     fun saveScriptTo(file: File) {
         writeTo(currentTab(), ScriptFiles.withKtsExtension(file))
     }
 
-    private fun saveDocument(tab: EditorTab): Boolean {
+    private fun saveDocument(tab: EditorTab): WriteResult {
         val file = tab.file ?: return saveDocumentAs(tab)
         return writeTo(tab, file)
     }
 
-    private fun saveDocumentAs(tab: EditorTab): Boolean {
-        val chosen = chooseSaveTarget(tab.file) ?: return false
+    private fun saveDocumentAs(tab: EditorTab): WriteResult {
+        val chosen = chooseSaveTarget(tab.file) ?: return WriteResult.CANCELLED
         return writeTo(tab, ScriptFiles.withKtsExtension(chosen))
     }
 
@@ -797,11 +803,14 @@ class KtsIdlePanel(
      * save must use: a file that was read as GB18030 goes back as GB18030 (ADR-0055). Only
      * 「转存为 UTF-8」 passes something else.
      */
-    private fun writeTo(tab: EditorTab, target: File, encoding: ScriptEncoding = tab.encoding): Boolean {
-        if (!confirmOverwrite(tab, target)) return false
+    private fun writeTo(tab: EditorTab, target: File, encoding: ScriptEncoding = tab.encoding): WriteResult {
+        when (val checked = confirmOverwrite(tab, target)) {
+            WriteResult.WRITTEN -> Unit
+            else -> return checked
+        }
         // A new path is a new file's worth of risk: the chooser in save mode does not ask,
         // so a Save As onto yesterday's copy would replace it without a word (ticket v4-01).
-        if (!confirmReplace(tab, target, labels["panel.saveDialogVerb"])) return false
+        if (!confirmReplace(tab, target, labels["panel.saveDialogVerb"])) return WriteResult.CANCELLED
         // Asked before the write binds the tab to `target`: a first save or a Save As moves
         // the document to a new path, and its argument line has to move with it (ADR-0030).
         val rebinding = !tab.isBoundTo(target)
@@ -833,12 +842,12 @@ class KtsIdlePanel(
             }
             // A save is not a context switch (ADR-0026): this only reaches for an idle session.
             controller.prepare(target.absolutePath)
-            true
+            WriteResult.WRITTEN
         } catch (failure: Exception) {
             // A failed save must be visible: silently keeping the dirty marker is how people
             // lose a morning of work.
             reportWriteFailure(labels["panel.saveVerb"], labels["panel.saveVerb"], target, failure)
-            false
+            WriteResult.CANCELLED
         }
     }
 
@@ -846,18 +855,18 @@ class KtsIdlePanel(
      * Before overwriting, checks whether someone else wrote the file since this tab read it.
      * Only for the tab's own file: saving to a fresh path cannot destroy another version.
      */
-    private fun confirmOverwrite(tab: EditorTab, target: File): Boolean {
-        if (!tab.isBoundTo(target)) return true
-        val known = tab.lastKnown ?: return true
+    private fun confirmOverwrite(tab: EditorTab, target: File): WriteResult {
+        if (!tab.isBoundTo(target)) return WriteResult.WRITTEN
+        val known = tab.lastKnown ?: return WriteResult.WRITTEN
         val now = ScriptFiles.stamp(target)
-        if (now == known) return true
+        if (now == known) return WriteResult.WRITTEN
         return when (overwritePrompt(tab, now == null)) {
-            OverwriteChoice.OVERWRITE -> true
-            OverwriteChoice.DISCARD -> false
+            OverwriteChoice.OVERWRITE -> WriteResult.WRITTEN
+            OverwriteChoice.DISCARD -> WriteResult.CANCELLED
             OverwriteChoice.SAVE_AS -> {
                 // The save happened through the other path; this call must not write again.
-                saveDocumentAs(tab)
-                false
+                val saved = saveDocumentAs(tab)
+                if (saved == WriteResult.CANCELLED) WriteResult.CANCELLED else WriteResult.SAVED_ELSEWHERE
             }
         }
     }
@@ -1042,7 +1051,7 @@ class KtsIdlePanel(
             statusLabel.text = labels["panel.alreadyUtf8"]
             return
         }
-        if (writeTo(tab, file, ScriptEncoding.UTF8)) {
+        if (writeTo(tab, file, ScriptEncoding.UTF8) == WriteResult.WRITTEN) {
             statusLabel.text = labels.format("panel.convertedUtf8", file.name)
         }
     }
@@ -1192,7 +1201,12 @@ class KtsIdlePanel(
     private fun documentForRun(actionLabel: String = labels["panel.runName"]): File? {
         val tab = currentTab()
         if (tab.file == null) return documentForUntitled(tab, actionLabel)
-        return if (tab.isDirty && !saveDocument(tab)) null else tab.file
+        if (!tab.isDirty) return tab.file
+        return when (saveDocument(tab)) {
+            WriteResult.CANCELLED -> null
+            // A Save As after an external change rebinds the tab; run the file it chose.
+            WriteResult.WRITTEN, WriteResult.SAVED_ELSEWHERE -> tab.file
+        }
     }
 
     /**
@@ -1200,7 +1214,7 @@ class KtsIdlePanel(
      * successful scratch run does not count as a save — the tab stays dirty and untitled.
      */
     private fun documentForUntitled(tab: EditorTab, actionLabel: String): File? =
-        runScratch(tab) ?: if (saveDocumentAs(tab)) {
+        runScratch(tab) ?: if (saveDocumentAs(tab) != WriteResult.CANCELLED) {
             tab.file
         } else {
             statusLabel.text = labels.format("panel.saveBeforeRun", actionLabel)

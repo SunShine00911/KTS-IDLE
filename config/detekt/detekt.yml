@@ -62,7 +62,11 @@ complexity:
   # test file that used to be listed here no longer exists: ADR-0051 split it into seven
   # themed suites, and each of them clears the threshold on its own.
   LargeClass:
-    excludes: ['**/KtsIdlePanel.kt', '**/Acceptance.kt']
+    # ScriptEditor is the single text surface: it already carries the TooManyFunctions
+    # exemption because every editing action is one function, and the listener cleanup that
+    # closes its shared size/face registrations pushed its code count just past 600. Splitting
+    # a few lines off would scatter private widget wiring rather than separate a concept.
+    excludes: ['**/KtsIdlePanel.kt', '**/Acceptance.kt', '**/editor/ScriptEditor.kt']
 
   # A hand-written lexer is a state machine: `tokenize` and `scanNumber` branch on one
   # character at a time and carry an index plus a mode. Cutting them into smaller functions

@@ -86,7 +86,8 @@ class EditorTab(
     fun ranFrom(path: String): Boolean =
         file == null && runPath?.let { PathIdentity.same(it.path, path) } == true
 
-    val isDirty: Boolean get() = editor.text() != savedText
+    val isDirty: Boolean
+        get() = editor.textLength() != savedText.length || editor.text() != savedText
 
     val displayName: String get() = file?.name ?: text["tab.untitled"]
 

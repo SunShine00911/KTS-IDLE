@@ -104,6 +104,12 @@ class ScriptEditor(
     private val highlightTimer = Timer(HIGHLIGHT_DELAY_MS) { highlight() }
 
     /**
+     * Unsubscribes for the shared size/face listeners. Kept so a closed tab's editor is not
+     * retained (and still resized) by the window's shared values after its tab is gone.
+     */
+    private val unsubscribers = mutableListOf<() -> Unit>()
+
+    /**
      * The run of single characters the user is currently typing (ticket 36). Swing records one
      * edit per keystroke, so without this `Ctrl+Z` walks back a character at a time; merging
      * consecutive characters of the same class makes one press undo one word.
@@ -273,8 +279,8 @@ class ScriptEditor(
         bindKeys()
         // A zoom anywhere — this editor's wheel, the console's wheel, the Format menu — lands
         // here too, otherwise the tabs would drift apart one Ctrl+wheel at a time.
-        textSize.onChange { applyTextFont() }
-        textFace.onChange { applyTextFont() }
+        unsubscribers += textSize.onChange { applyTextFont() }
+        unsubscribers += textFace.onChange { applyTextFont() }
         // The revealed line is a hint, not a state: the moment the user goes back to editing
         // or moves the mouse over the text, it has served its purpose.
         textPane.addMouseMotionListener(object : MouseAdapter() {
@@ -296,6 +302,9 @@ class ScriptEditor(
     }
 
     fun text(): String = textPane.text
+
+    /** Document length without materialising the whole text; the dirty check's fast path. */
+    fun textLength(): Int = textPane.document.length
 
     /**
      * Shows [line] (1-based) and selects it (ticket 04). With a [column] the selection starts
@@ -357,6 +366,13 @@ class ScriptEditor(
     }
 
     fun focus() = textPane.requestFocusInWindow()
+
+    /** Releases the shared listener registrations when the tab owning this editor is closed. */
+    fun dispose() {
+        unsubscribers.forEach { it() }
+        unsubscribers.clear()
+        highlightTimer.stop()
+    }
 
     fun hasFocusInEditor(): Boolean = textPane.hasFocus()
 

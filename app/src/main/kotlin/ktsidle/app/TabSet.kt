@@ -88,6 +88,7 @@ internal class TabSet(val pane: JTabbedPane, private val labels: AppText = UiTex
             held.completion?.close()
             held.callTip?.close()
         }
+        tab.editor.dispose()
         order.remove(tab)
     }
 

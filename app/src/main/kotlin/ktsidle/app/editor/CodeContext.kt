@@ -28,13 +28,12 @@ internal object CodeContext {
         maxLines: Int = MAX_LINES,
         labels: AppText = UiText.current
     ): List<Header> {
-        val lines = text.split('\n')
+        if (caretLine <= 1) return emptyList()
+        // Only the lines above the caret take part in the context; splitting the whole
+        // document on every caret move made a long file pay for its tail each keystroke.
+        val lines = linesUpTo(text, caretLine)
         val caretIndex = (caretLine - 1).coerceIn(0, lines.size - 1)
-        val stack = if (caretLine <= 1) {
-            emptyList()
-        } else {
-            enclosingBlocks(text.substring(0, startOfLine(lines, caretIndex)), lines)
-        }
+        val stack = enclosingBlocks(text.substring(0, startOfLine(lines, caretIndex)), lines)
 
         // Keep the innermost levels: they are what the user has lost track of. The outermost
         // ones are summarized rather than dropped, because "there is more above" is information.
@@ -104,6 +103,21 @@ internal object CodeContext {
     private val DECLARATION = Regex(
         "^(fun|class|object|interface|typealias|val|var|if|for|while|when|try|catch|finally|else|do|init|companion|constructor|get|set)\\b"
     )
+
+    /** Lines 0..[caretLine] of [text], matching `split('\n')` on that prefix. */
+    private fun linesUpTo(text: String, caretLine: Int): List<String> {
+        val lines = ArrayList<String>(caretLine)
+        var from = 0
+        while (lines.size < caretLine - 1) {
+            val newline = text.indexOf('\n', from)
+            if (newline < 0) break
+            lines += text.substring(from, newline)
+            from = newline + 1
+        }
+        val newline = text.indexOf('\n', from)
+        lines += if (newline < 0) text.substring(from) else text.substring(from, newline)
+        return lines
+    }
 
     private fun startOfLine(lines: List<String>, index: Int): Int {
         var offset = 0

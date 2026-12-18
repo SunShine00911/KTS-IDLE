@@ -534,6 +534,57 @@ class ConsoleViewTest {
         assertTrue(onEdt { console.menu().foldSwitchLabel() }.contains("折叠"), onEdt { console.menu().foldSwitchLabel() })
     }
 
+    /**
+     * Two regions means the first one is rewritten while a later one still has offsets in
+     * the document. Its start has to move with the text, or every later sync splices at the
+     * wrong offset and copy/save can duplicate one run and drop another.
+     */
+    @Test
+    fun `turning folding off across two regions keeps every line in place`() {
+        val console = ConsoleView()
+        val first = (1..200).joinToString("") { "a$it\n" }
+        val second = (1..200).joinToString("") { "b$it\n" }
+        val between = "between\n"
+        val expected = first + between + second
+        fun folded(prefix: String) =
+            prefix + "1\n" + ConsoleBuffer.hintText(150) + (152..200).joinToString("") { "$prefix$it\n" }
+        val expectedShown = folded("a") + between + folded("b")
+
+        onEdt {
+            console.appendOutput(first)
+            console.appendNotice(between)
+            console.appendOutput(second)
+        }
+        assertEquals(expectedShown.lines(), settle(console).lines())
+        assertEquals(expected.lines(), onEdt { console.fullText() }.lines())
+
+        onEdt { console.setFoldingForTest(false) }
+        assertEquals(expected.lines(), onEdt { console.text() }.lines())
+        assertEquals(expected.lines(), onEdt { console.fullText() }.lines())
+
+        onEdt { console.setFoldingForTest(true) }
+        assertEquals(expectedShown.lines(), onEdt { console.text() }.lines())
+        assertEquals(expected.lines(), onEdt { console.fullText() }.lines())
+    }
+
+    /** Squeeze edits the model, so it shortens the first region and moves the second too. */
+    @Test
+    fun `squeezing blank lines shrinks two regions without shifting the second`() {
+        val console = ConsoleView()
+        onEdt {
+            console.appendOutput("a1\n\n\n\na2\n")
+            console.appendNotice("between\n")
+            console.appendOutput("b1\n\n\n\nb2\n")
+        }
+        settle(console)
+
+        onEdt { console.menu().click("压缩连续空行") }
+
+        val expected = "a1\n\na2\nbetween\nb1\n\nb2\n"
+        assertEquals(expected.lines(), onEdt { console.text() }.lines())
+        assertEquals(expected.lines(), onEdt { console.fullText() }.lines())
+    }
+
     @Test
     fun `a notice ends the region so its hint counts what the run printed`() {
         val console = ConsoleView()

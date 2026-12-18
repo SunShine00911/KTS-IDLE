@@ -8,22 +8,10 @@ import org.junit.jupiter.api.Test
 
 /**
  * The bundle's self-check is the only thing that proves a trimmed runtime can still
- * compile scripts, so the happy path runs against the real execution core.
+ * compile scripts. The real-process run lives in [SelfTestProcessTest] behind
+ * `@Tag("process")`; this half injects a fake session and stays in the fast suite.
  */
 class SelfTestTest {
-
-    @Test
-    fun `self test compiles and runs a script through the real core`() {
-        val lines = mutableListOf<String>()
-
-        val exitCode = SelfTest.run(out = { lines += it })
-
-        assertEquals(0, exitCode, lines.joinToString("\n"))
-        val text = lines.joinToString("\n")
-        assertTrue(text.contains("KTS-IDLE"), text)
-        assertTrue(text.contains("42"), text)
-        assertTrue(text.contains("SELFTEST OK"), text)
-    }
 
     @Test
     fun `a broken core fails the self test instead of reporting success`() {

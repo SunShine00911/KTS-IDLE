@@ -2,6 +2,7 @@ package ktsidle.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.File
 
@@ -41,6 +42,7 @@ class KtsSessionTest {
         assertTrue(result.errors.any { "type mismatch" in it.message.lowercase() }, "expected a type mismatch diagnostic")
     }
 
+    @Tag("network")
     @Test
     fun `DependsOn resolves from the default mirror without a Repository declaration`() {
         // ADR-0014: the host injects the Aliyun mirror so scripts only need @file:DependsOn.
@@ -56,6 +58,7 @@ class KtsSessionTest {
         assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
     }
 
+    @Tag("network")
     @Test
     fun `diagnostic line numbers map back to user source after repository injection`() {
         // One line is injected before user source; a compile error on user line 1 must
@@ -66,6 +69,7 @@ class KtsSessionTest {
         assertEquals(1, diagnostic.line, "compile error should point at user line 1")
     }
 
+    @Tag("network")
     @Test
     fun `script declared Repository is respected without injection`() {
         // ADR-0014: when the script declares its own repository, the host must not
@@ -128,6 +132,7 @@ class KtsSessionTest {
         assertEquals("3", session.evaluate("counter + 2").value)
     }
 
+    @Tag("network")
     @Test
     fun `reset clears variables but leaves dependencies usable again`() {
         session.runScript(

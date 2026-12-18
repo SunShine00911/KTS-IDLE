@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -19,6 +20,7 @@ class DependencyResolutionTest {
 
     private fun KtsSession.runScript(source: String) = executeScript(source, scriptPath)
 
+    @Tag("network")
     @Test
     fun `valid coordinate lets the script use library types`() {
         val result = DefaultKtsSession().runScript(
@@ -33,6 +35,7 @@ class DependencyResolutionTest {
         assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
     }
 
+    @Tag("network")
     @Test
     fun `second execution reuses the cached artifact instead of downloading again`() {
         val coordinate = "org.apache.commons:commons-lang3:3.14.0"
@@ -60,6 +63,7 @@ class DependencyResolutionTest {
         )
     }
 
+    @Tag("network")
     @Test
     fun `reset keeps cached artifacts on disk`() {
         val coordinate = "org.apache.commons:commons-lang3:3.14.0"

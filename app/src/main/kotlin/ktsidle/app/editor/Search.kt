@@ -48,7 +48,8 @@ object Search {
         text: String,
         query: String,
         options: Options = Options(),
-        labels: AppText = UiText.current
+        labels: AppText = UiText.current,
+        budgetMs: Long = DEFAULT_BUDGET_MS
     ): Result {
         if (query.isEmpty()) return Result()
         if (!options.regex) return Result(literalMatches(text, query, options))
@@ -57,12 +58,60 @@ object Search {
         } catch (broken: PatternSyntaxException) {
             return Result(error = errorText(broken, labels))
         }
-        val ranges = compiled.regex.findAll(text)
-            .map { it.range }
-            .filterNot { it.isEmpty() } // `a*` matches the gap between characters; a gap has nothing to show
-            .toList()
+        val ranges = try {
+            regexRanges(compiled.regex, DeadlineText(text, System.nanoTime() + budgetMs * 1_000_000))
+        } catch (_: SearchTimeout) {
+            return Result(error = labels["search.timeout"])
+        }
         return Result(ranges, compiled = compiled)
     }
+
+    /** Walks the matcher over [input], collecting non-empty half-open ranges. */
+    private fun regexRanges(regex: Regex, input: CharSequence): List<IntRange> {
+        val matcher = regex.toPattern().matcher(input)
+        val found = ArrayList<IntRange>()
+        while (matcher.find()) {
+            val start = matcher.start()
+            val end = matcher.end()
+            // `a*` matches the gap between characters; a gap has nothing to show.
+            if (start != end) found += start until end
+        }
+        return found
+    }
+
+    /**
+     * Gives the matcher a character source that aborts once [deadlineNanos] passes. Java's
+     * regex engine calls `charAt` throughout backtracking, so a pattern with runaway
+     * backtracking (a backreference like `(a+)+\1$`) becomes a bounded wait on the event
+     * thread instead of a freeze. The check is sampled so ordinary regex matching does not
+     * pay a clock read per character.
+     */
+    private class DeadlineText(
+        private val text: String,
+        private val deadlineNanos: Long
+    ) : CharSequence {
+        private var reads = 0
+
+        override val length: Int get() = text.length
+
+        override fun get(index: Int): Char {
+            if ((++reads and CHECK_MASK) == 0 && System.nanoTime() > deadlineNanos) throw SearchTimeout()
+            return text[index]
+        }
+
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+            text.subSequence(startIndex, endIndex)
+
+        override fun toString(): String = text
+
+        private companion object {
+            const val CHECK_MASK = 0x3FF
+        }
+    }
+
+    private class SearchTimeout : RuntimeException(null, null, false, false)
+
+    const val DEFAULT_BUDGET_MS = 750L
 
     /**
      * Compiles [query] as a pattern, wrapping it for `整词` the way IDLE's `getcookedpat` does.
