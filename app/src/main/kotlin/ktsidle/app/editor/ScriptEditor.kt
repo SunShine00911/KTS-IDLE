@@ -359,6 +359,7 @@ class ScriptEditor(
     fun setText(source: String) {
         textPane.text = source
         undoManager.discardAllEdits()
+        typingRun = null
         textPane.caretPosition = 0
         clearErrorMarks()
         clearTemporaryMark()
@@ -563,6 +564,9 @@ class ScriptEditor(
      */
     fun ensureTrailingNewline(): Boolean {
         if (text().endsWith("\n")) return false
+        // The insertion is a programmatic change, so it must not be absorbed into a typing
+        // run from before the save and become undoable as one step with the user's typing.
+        typingRun = null
         try {
             textPane.document.insertString(textPane.document.length, "\n", null)
         } catch (outside: BadLocationException) {
@@ -587,6 +591,9 @@ class ScriptEditor(
 
     /** Replaces the document without recording edits at all. */
     private fun replaceSilently(newText: String) {
+        // A whole-text replacement is a boundary: whatever typing run came before must not
+        // absorb characters typed afterwards against the old offsets.
+        typingRun = null
         val document = textPane.document
         val caret = textPane.caretPosition.coerceAtMost(newText.length)
         withoutRecording {

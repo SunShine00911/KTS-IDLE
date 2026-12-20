@@ -143,4 +143,33 @@ class ChunkedStreamTest {
 
         assertEquals("", text.toString())
     }
+
+    @Test
+    fun `flush from another thread never corrupts bytes a writer is buffering`() {
+        val stream = stream(maxBytes = 10 * 1024 * 1024, chunkBytes = 64)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val writer = Thread {
+            try {
+                repeat(2_000) { stream.write("line$it\n".toByteArray()) }
+                stream.finish()
+            } catch (failure: Throwable) {
+                errors += failure
+            }
+        }
+        val flusher = Thread {
+            try {
+                repeat(20_000) { stream.flush() }
+            } catch (failure: Throwable) {
+                errors += failure
+            }
+        }
+        writer.start()
+        flusher.start()
+        writer.join()
+        flusher.join()
+
+        assertTrue(errors.isEmpty(), "concurrent write and flush threw: $errors")
+        val lines = text.toString().lines().filter { it.isNotEmpty() }
+        assertEquals((0 until 2_000).map { "line$it" }, lines)
+    }
 }

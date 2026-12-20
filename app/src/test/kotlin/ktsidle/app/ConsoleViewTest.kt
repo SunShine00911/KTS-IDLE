@@ -632,4 +632,22 @@ class ConsoleViewTest {
         )
         assertTrue(elapsed < 20_000, "writing 100k lines took $elapsed ms")
     }
+
+    @Test
+    fun `a diagnostic waits behind the remaining pieces of a large output`() {
+        val console = ConsoleView()
+        val big = "x".repeat(32 * 1024 + 10)
+
+        onEdt { console.appendOutput(big) }
+        onEdt { console.appendDiagnostic(ScriptDiagnostic("boom")) }
+        var snapshot = ""
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            onEdt { snapshot = console.text() }
+            if (snapshot.contains("boom")) break
+            Thread.sleep(5)
+        }
+
+        assertTrue(snapshot.startsWith(big), "the diagnostic must not split the output it followed: $snapshot")
+    }
 }

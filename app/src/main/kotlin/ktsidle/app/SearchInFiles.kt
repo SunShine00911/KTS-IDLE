@@ -102,14 +102,10 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
                 scanned++
                 val batch = hitsIn(file, text, pattern)
                 val room = limit - hits.size
-                if (batch.size > room) {
-                    hits += batch.take(room)
-                    return outcome(hits, skipped, scanned, truncated = true, cancelled = false)
-                }
-                if (batch.isNotEmpty()) {
-                    onBatch(batch)
-                    hits += batch
-                }
+                val taken = if (batch.size > room) batch.take(room) else batch
+                if (taken.isNotEmpty()) onBatch(taken)
+                hits += taken
+                if (batch.size > room) return outcome(hits, skipped, scanned, truncated = true, cancelled = false)
             }
         }
 

@@ -2,6 +2,7 @@ package ktsidle.app.editor
 
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
+import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 
 /**
@@ -182,18 +183,16 @@ object Search {
         if (options.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
 
     private fun literalMatches(text: String, query: String, options: Options): List<IntRange> {
-        val haystack = if (options.caseSensitive) text else text.lowercase()
-        val needle = if (options.caseSensitive) query else query.lowercase()
+        // Matched in place rather than over lowercased copies: case folding can change the
+        // length of a string (`İ` lowercases to `i` + combining dot), and offsets taken from
+        // the folded copy then point one character off in the original.
+        val flags = if (options.caseSensitive) 0 else Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+        val matcher = Pattern.compile(Pattern.quote(query), flags).matcher(text)
         val found = mutableListOf<IntRange>()
-        var from = 0
-        while (true) {
-            val at = haystack.indexOf(needle, from)
-            if (at < 0) break
-            val end = at + needle.length
-            if (!options.wholeWord || isWholeWord(text, at, end)) found += at until end
-            // Non-overlapping: "aa" in "aaaa" is two matches, not three, or replace-all would
-            // rewrite a region twice.
-            from = at + needle.length
+        while (matcher.find()) {
+            val start = matcher.start()
+            val end = matcher.end()
+            if (!options.wholeWord || isWholeWord(text, start, end)) found += start until end
         }
         return found
     }

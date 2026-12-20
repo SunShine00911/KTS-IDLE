@@ -187,10 +187,18 @@ internal class Instance private constructor(
             )
         }
 
+        /** Binds the listening port; a bind failure closes [note] so no descriptor leaks. */
+        private fun listen(note: RandomAccessFile): ServerSocket = try {
+            ServerSocket(0, BACKLOG, InetAddress.getLoopbackAddress())
+        } catch (failure: IOException) {
+            note.close()
+            throw failure
+        }
+
         private fun open(note: RandomAccessFile, onCommand: (String) -> Unit): Instance? {
             // The port is bound first so that a failed lock has exactly one cleanup path:
             // there is no moment where this process holds a lock it then has to unwind.
-            val server = ServerSocket(0, BACKLOG, InetAddress.getLoopbackAddress())
+            val server = listen(note)
             val lock = try {
                 note.channel.tryLock(LOCK_OFFSET, LOCK_SIZE, false)
             } catch (_: OverlappingFileLockException) {

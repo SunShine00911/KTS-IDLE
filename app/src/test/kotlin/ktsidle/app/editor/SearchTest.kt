@@ -198,4 +198,12 @@ class SearchTest {
         assertEquals("x\\q", Search.expand("x\\q", match), "a backslash before anything else stays literal")
         assertEquals("plain", Search.expand("plain", match))
     }
+
+    @Test
+    fun `case folding that changes length does not shift later matches`() {
+        val text = "\u0130 abc"
+
+        assertEquals(listOf(2 until 5), Search.findAll(text, "abc"))
+        assertEquals(listOf(2 until 5), Search.findAll(text, "abc", Options(wholeWord = true)))
+    }
 }

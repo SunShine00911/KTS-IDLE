@@ -104,8 +104,10 @@ class FindBar(private val labels: AppText = UiText.current) : JPanel(BorderLayou
         queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.ALT_DOWN_MASK), "find-all") {
             onSelectAll()
         }
-        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "find-history-back") { walkHistory(-1) }
-        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "find-history-forward") { walkHistory(1) }
+        // history[0] is the most recent entry and -1 is "what I am typing now": up walks
+        // towards newer entries, down back towards the draft.
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "find-history-back") { walkHistory(1) }
+        queryField.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "find-history-forward") { walkHistory(-1) }
 
         // Esc anywhere in the bar puts the user back in the text.
         //

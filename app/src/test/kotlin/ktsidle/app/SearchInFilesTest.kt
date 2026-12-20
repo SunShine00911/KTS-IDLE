@@ -271,4 +271,19 @@ class SearchInFilesTest {
 
         assertEquals(1, search("(").hits.size)
     }
+
+    @Test
+    fun `hits stopped at the limit are all delivered to the batch consumer`() {
+        write("many.kts", (1..12).joinToString("") { "needle $it\n" })
+        val delivered = mutableListOf<FileHit>()
+
+        val outcome = SearchInFiles(limit = 5).run(
+            dir, "*.kts", "needle", caseSensitive = true, wholeWord = false,
+            onBatch = { delivered += it }
+        )
+
+        assertEquals(5, outcome.hits.size)
+        assertTrue(outcome.truncated)
+        assertEquals(outcome.hits, delivered, "the truncated final batch must reach the list too")
+    }
 }

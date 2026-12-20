@@ -507,4 +507,105 @@ class PanelAsyncIoTest : PanelFixture() {
 
         assertFalse(scratch.exists())
     }
+
+    @Test
+    fun `a hit on a file that is not open reveals its line once the read creates the tab`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val target = File(dir, "hit.kts").apply { writeText("one\ntwo") }
+
+        onEdt { panel.openHit(FileHit(target, 2, 2, "two")) }
+        assertEquals(1, io.pending(), "opening the hit's file is a background read")
+        onEdt { io.runNext() }
+
+        assertTrue(onEdt { panel.currentTab().isBoundTo(target) })
+        assertEquals("one\ntwo", onEdt { panel.scriptText() })
+        assertTrue(onEdt { panel.positionText() }.startsWith("行 2"), onEdt { panel.positionText() })
+    }
+
+    @Test
+    fun `a close waiting on a superseded save finishes when the newer save lands`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val file = File(dir, "chain.kts").apply { writeText("old\n") }
+        loadNow(panel, io, file)
+        val tab = onEdt { panel.currentTab() }
+        onEdt { panel.setScriptText("first") }
+        panel.confirmClosePrompt = { CloseChoice.SAVE }
+
+        var closedNow = true
+        onEdt { closedNow = panel.closeTab(tab) }
+        assertFalse(closedNow)
+        assertEquals(1, io.pending())
+
+        onEdt { panel.setScriptText("second") }
+        onEdt { panel.saveScript() }
+        assertEquals(2, io.pending())
+
+        onEdt { io.runNext() }
+        assertTrue(onEdt { panel.currentTab() === tab }, "the stale write is not the end of the close action")
+
+        onEdt { io.runNext() }
+
+        assertFalse(onEdt { panel.currentTab() === tab }, "the close continuation follows the latest save")
+        assertEquals("second\n", file.readText())
+    }
+
+    @Test
+    fun `reload reads with the encoding captured when it was requested`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val file = File(dir, "encoding-snapshot.kts").apply { writeText("val a = 1\n") }
+        loadNow(panel, io, file)
+        file.writeText("val b = 2\n")
+        panel.externalChangePrompt = { ExternalChangeChoice.RELOAD }
+
+        onEdt { panel.checkExternalChanges() }
+        onEdt { panel.currentTab().encoding = ScriptEncoding.GB18030 }
+        onEdt { io.runNext() }
+
+        assertEquals(ScriptEncoding.UTF8, onEdt { panel.currentTab().encoding })
+        assertEquals("val b = 2\n", onEdt { panel.scriptText() })
+    }
+
+    @Test
+    fun `a closed scratch run does not delete the file a newer untitled run is using`() {
+        val io = ManualExecutor()
+        val fake = session(stdout = "ran\n")
+        val panel = panel(io, fake)
+        val scratch = File(dir, "shared-scratch.kts")
+        panel.scratchProvider = { source -> scratch.writeText(source); scratch }
+        panel.confirmClosePrompt = { CloseChoice.DISCARD }
+
+        onEdt { panel.setScriptText("first") }
+        onEdt { panel.runCurrentScript() }
+        assertEquals(1, io.pending())
+        onEdt { panel.closeCurrentTab() }
+
+        onEdt { panel.setScriptText("second") }
+        onEdt { panel.runCurrentScript() }
+        assertEquals(2, io.pending())
+
+        onEdt { io.runNext() }
+        onEdt { io.runNext() }
+
+        assertTrue(scratch.exists(), "the newer run's scratch file must survive the stale cleanup")
+        assertEquals("second", scratch.readText())
+        assertEquals(listOf("second"), fake.scripts)
+    }
+
+    @Test
+    fun `opening a file reuses a blank untitled tab even when another named tab exists`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        val first = File(dir, "named.kts").apply { writeText("val a = 1\n") }
+        val second = File(dir, "second.kts").apply { writeText("val b = 2\n") }
+        onEdt { panel.loadScript(first) }
+        onEdt { panel.newScript() }
+        assertEquals(2, onEdt { panel.tabCount() })
+
+        onEdt { panel.loadScript(second) }
+
+        assertEquals(2, onEdt { panel.tabCount() }, "the blank placeholder must be filled, not left beside a third tab")
+        assertTrue(onEdt { panel.currentTab().isBoundTo(second) })
+    }
 }

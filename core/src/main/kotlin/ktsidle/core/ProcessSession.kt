@@ -23,6 +23,7 @@ import java.util.concurrent.locks.ReentrantLock
 import ktsidle.core.protocol.ChildFrame
 import ktsidle.core.protocol.EvalRequest
 import ktsidle.core.protocol.EvalResponse
+import ktsidle.core.protocol.FrameTooLargeException
 import ktsidle.core.protocol.Frames
 import ktsidle.core.protocol.Hello
 import ktsidle.core.protocol.MAX_FRAME_BYTES
@@ -367,7 +368,11 @@ class ProcessSession(
             // single response outgrew the protocol's ceiling (ADR-0042).
             val survived = target.isAlive
             if (survived) target.kill()
-            val notice = CoreText.format("core.process.frameTooLargeNotice", MAX_FRAME_BYTES / (1024 * 1024))
+            val notice = if (failure is FrameTooLargeException) {
+                CoreText.format("core.process.frameTooLargeNotice", MAX_FRAME_BYTES / (1024 * 1024))
+            } else {
+                CoreText.format("core.process.protocolErrorNotice", failure.message.orEmpty())
+            }
             onChildExit(target, target.exitCode(), notice)
             throw SessionCrashedException(notice, failure)
         }
@@ -609,6 +614,9 @@ class ProcessSession(
             drainChildError(started)
 
             val connection = server.accept()
+            // The handshake is still start-up: a child that connects but never answers the
+            // hello must time out instead of holding requestLock forever.
+            connection.soTimeout = startupTimeoutMs.toInt()
             connection.tcpNoDelay = true
             val sink = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
             val source = DataInputStream(BufferedInputStream(connection.getInputStream()))
@@ -623,10 +631,9 @@ class ProcessSession(
             check(childVersion == PROTOCOL_VERSION) {
                 CoreText.format("core.process.protocolMismatch", PROTOCOL_VERSION, childVersion)
             }
-            // The handshake and the warm-up are still start-up: they keep the start-up budget,
-            // not the request budget. A cold compiler answer takes ~3.8 s, and a host that
-            // accepts but never answers must not hang the caller forever.
-            connection.soTimeout = startupTimeoutMs.toInt()
+            // The warm-up is still start-up: it keeps the start-up budget, not the request
+            // budget. A cold compiler answer takes ~3.8 s, and a host that accepts but never
+            // answers must not hang the caller forever.
             return Child(started, connection, source, sink)
         } catch (failure: Exception) {
             // The launcher that needs this most hides stderr (`start javaw`), so the reason a
@@ -728,7 +735,7 @@ private class ReplyReader(private val log: (String) -> Unit) {
                 )
                 is ChildFrame.Output ->
                     expected = accept(frame.chunk, requestId, expected, streams.output, collected)
-                is ChildFrame.Read -> answer(output, frame.request, streams.input)
+                is ChildFrame.Read -> answer(output, frame.request, requestId, streams.input)
             }
         }
     }
@@ -738,8 +745,14 @@ private class ReplyReader(private val log: (String) -> Unit) {
      * warm-up — the honest answer is end-of-stream, which is exactly what v0.1 did for an
      * empty stdin (ADR-0046 §5).
      */
-    private fun answer(output: DataOutputStream, request: ReadRequest, source: InputSource?) {
-        val line = source?.read(request.prompt) ?: InputLine.EOF
+    private fun answer(output: DataOutputStream, request: ReadRequest, currentRequest: Long, source: InputSource?) {
+        // A stale read request belongs to a run that already ended; answering it from this
+        // run's input would steal the line the new script is waiting for.
+        val line = if (request.requestId != currentRequest) {
+            InputLine.EOF
+        } else {
+            source?.read(request.prompt) ?: InputLine.EOF
+        }
         synchronized(output) { Frames.writeReadResponse(output, ReadResponse(request.requestId, line.text, line.eof)) }
     }
 

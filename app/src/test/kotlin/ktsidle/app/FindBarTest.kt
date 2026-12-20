@@ -79,4 +79,31 @@ class FindBarTest {
 
         assertEquals(false, bar.options().wrap)
     }
+
+    @Test
+    fun `up walks to the newest query and down returns to the draft`() {
+        val bar = FindBar()
+        val field = bar.queryFieldView()
+        fun press(code: Int) {
+            val key = field.inputMap.get(KeyStroke.getKeyStroke(code, 0))
+            val action = requireNotNull(field.actionMap.get(key)) { "key $code is not bound on the query field" }
+            action.actionPerformed(ActionEvent(bar, ActionEvent.ACTION_PERFORMED, "test"))
+        }
+        SwingUtilities.invokeAndWait {
+            bar.setQuery("first")
+            press(KeyEvent.VK_ENTER)
+            bar.setQuery("second")
+            press(KeyEvent.VK_ENTER)
+            bar.setQuery("")
+
+            press(KeyEvent.VK_UP)
+            assertEquals("second", bar.query(), "Up must show the most recent query")
+            press(KeyEvent.VK_UP)
+            assertEquals("first", bar.query())
+            press(KeyEvent.VK_DOWN)
+            assertEquals("second", bar.query())
+            press(KeyEvent.VK_DOWN)
+            assertEquals("", bar.query(), "Down past the newest entry returns to what was being typed")
+        }
+    }
 }

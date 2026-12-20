@@ -66,6 +66,7 @@ internal class ChunkedStream(
 
     override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
+    @Synchronized
     override fun write(b: ByteArray, offset: Int, length: Int) {
         if (truncated || length <= 0) return
         pending.write(b, offset, length)
@@ -82,6 +83,7 @@ internal class ChunkedStream(
      * partial one. A script that prints `"> "` and then blocks on `readLine()` depends on it —
      * the prompt has to be on screen before the reader is asked to answer it.
      */
+    @Synchronized
     override fun flush() = drainAll()
 
     /**
@@ -89,6 +91,7 @@ internal class ChunkedStream(
      * ceiling gets one last line saying so. Runs after the script has finished, before the
      * response is written — the parent must never see a chunk after the terminating frame.
      */
+    @Synchronized
     fun finish() {
         drainAll()
         if (truncated && !notified) {

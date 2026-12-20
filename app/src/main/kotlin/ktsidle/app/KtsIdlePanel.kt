@@ -307,7 +307,7 @@ class KtsIdlePanel(
     }
     private val convertToUtf8Item = JMenuItem(convertToUtf8Action)
     val openAction: Action = action(labels["action.open"], KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcut)) {
-        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel, dialogDirectories, labels)?.let(::loadScript)
+        ScriptDialogs.chooseScriptToOpen(this@KtsIdlePanel, dialogDirectories, labels)?.let { loadScript(it) }
     }
     val saveAction: Action = action(labels["action.save"], KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut)) { saveScript() }
     val saveAsAction: Action = action(
@@ -791,36 +791,42 @@ class KtsIdlePanel(
      * The read runs on the IO thread (ADR-0058); everything that touches the window happens
      * in [applyOpened] back on the event thread.
      */
-    fun loadScript(file: File) {
+    fun loadScript(file: File, onOpened: (EditorTab?) -> Unit = {}) {
         val open = tabSet.all().firstOrNull { it.isBoundTo(file) }
         if (open != null) {
             select(open)
             open.editor.focus()
+            onOpened(open)
             return
         }
         statusLabel.text = labels.format("panel.opening", file.name)
         documentIo.submit({ ScriptFiles.load(file, text = labels) }) { result ->
             val loaded = result.getOrNull()
-            if (loaded != null) applyOpened(file, loaded) else reportOpenFailure(file, result)
+            if (loaded != null) {
+                onOpened(applyOpened(file, loaded))
+            } else {
+                reportOpenFailure(file, result, onOpened)
+            }
         }
     }
 
     /** Applies a completed read: binds a placeholder or a fresh tab, or reuses an open one. */
-    private fun applyOpened(file: File, loaded: LoadedScript) {
+    private fun applyOpened(file: File, loaded: LoadedScript): EditorTab {
         val existing = tabSet.all().firstOrNull { it.isBoundTo(file) }
         if (existing != null) {
             select(existing)
             refreshEncodingStatus()
             statusLabel.text = openedStatus(file, loaded)
             existing.editor.focus()
-            return
+            return existing
         }
         val source = loaded.text
         // The one empty untitled tab is a placeholder, not a document: opening a file into it
         // is what the user expects, and it keeps the tab bar from growing a blank page. Asked
         // at completion time: the user may have typed into it while the read was in flight.
-        val placeholder = tabSet.all().singleOrNull()
-            ?.takeIf { it.file == null && !it.isDirty && it.editor.text().isEmpty() }
+        val placeholder = tabSet.all().firstOrNull {
+            it.file == null && !it.isDirty && it.editor.text().isEmpty()
+        }
         val tab = placeholder ?: addTab()
         tab.file = file
         tab.eol = loaded.eol
@@ -845,18 +851,24 @@ class KtsIdlePanel(
         // rewrites every line: the status bar is where the user can still decide not to.
         statusLabel.text = openedStatus(file, loaded)
         tab.editor.focus()
+        return tab
     }
 
     /** Failure of an open read; an undecodable file gets the one encoding question. */
-    private fun reportOpenFailure(file: File, result: Result<LoadedScript>) {
-        val failure = result.exceptionOrNull() ?: return
+    private fun reportOpenFailure(file: File, result: Result<LoadedScript>, onOpened: (EditorTab?) -> Unit) {
+        val failure = result.exceptionOrNull()
+        if (failure == null) {
+            onOpened(null)
+            return
+        }
         if (failure is UndecodableException) {
-            openWithAskedEncoding(file, failure)
+            openWithAskedEncoding(file, failure, onOpened)
             return
         }
         val reason = failure.message ?: labels["panel.unknownFailure"]
         statusLabel.text = labels.format("panel.openUnknownReason", file.name, reason)
         reportError(labels.format("panel.readUnknownReason", file.name, reason))
+        onOpened(null)
     }
 
     /**
@@ -876,33 +888,36 @@ class KtsIdlePanel(
      * user accepts, the second read is another background job (ADR-0058). Cancelling or
      * having no fallback leaves no tab and writes nothing.
      */
-    private fun openWithAskedEncoding(file: File, failure: UndecodableException) {
+    private fun openWithAskedEncoding(file: File, failure: UndecodableException, onOpened: (EditorTab?) -> Unit) {
         val fallback = failure.fallback
         if (fallback == null) {
             statusLabel.text = labels.format("panel.openUnknownReason", file.name, failure.detail)
             reportError(labels.format("panel.openFallbackHint", failure.message))
+            onOpened(null)
             return
         }
         if (!encodingPrompt(file, fallback)) {
             statusLabel.text = labels.format("panel.notOpened", file.name)
+            onOpened(null)
             return
         }
         statusLabel.text = labels.format("panel.opening", file.name)
         documentIo.submit({ ScriptFiles.load(file, fallback, labels) }) { result ->
             val loaded = result.getOrNull()
             if (loaded != null) {
-                applyOpened(file, loaded)
+                onOpened(applyOpened(file, loaded))
                 return@submit
             }
-            val again = result.exceptionOrNull() ?: return@submit
+            val again = result.exceptionOrNull()
             if (again is UndecodableException) {
                 statusLabel.text = labels.format("panel.openUnknownReason", file.name, again.detail)
                 reportError(again.message ?: labels.format("panel.cannotReopenFallback", fallback.label, file.name))
             } else {
-                val reason = again.message ?: labels["panel.unknownFailure"]
+                val reason = again?.message ?: labels["panel.unknownFailure"]
                 statusLabel.text = labels.format("panel.openUnknownReason", file.name, reason)
                 reportError(labels.format("panel.cannotReopenFallback", fallback.label, file.name))
             }
+            onOpened(null)
         }
     }
 
@@ -934,6 +949,9 @@ class KtsIdlePanel(
     /** What the IO thread returns after a save: the atomicity outcome and the new stamp. */
     private data class SaveDone(val outcome: SaveOutcome, val stamp: FileStamp?)
 
+    /** Callbacks waiting on each tab's latest save (a newer request carries them forward). */
+    private val saveCallbacks = mutableMapOf<EditorTab, MutableList<(WriteResult) -> Unit>>()
+
     /**
      * Writes [tab] into [target] (ADR-0058). Prompts and snapshotting happen on the event
      * thread; only [ScriptFiles.writeAtomically] and the stamp run on `kts-io`. The
@@ -963,6 +981,9 @@ class KtsIdlePanel(
             onDone(WriteResult.CANCELLED)
             return
         }
+        // Continuations pile up behind the latest request: if a newer save supersedes this
+        // one, its completion delivers every waiting callback once the latest result lands.
+        saveCallbacks.getOrPut(tab) { mutableListOf() } += onDone
         // Strip before writing, not while writing: the document has to change so one Ctrl+Z
         // can put the spaces back (ticket 05).
         if (trimOnSave) tab.editor.trimTrailingWhitespace()
@@ -979,18 +1000,24 @@ class KtsIdlePanel(
             val outcome = ScriptFiles.writeAtomically(target, diskText, eol, encoding, labels)
             SaveDone(outcome, ScriptFiles.stamp(target))
         }) { result ->
-            commitWrite(pending, result, onDone)
+            commitWrite(pending, result)
         }
     }
 
-    private fun commitWrite(pending: PendingWrite, result: Result<SaveDone>, onDone: (WriteResult) -> Unit) {
+    private fun commitWrite(pending: PendingWrite, result: Result<SaveDone>) {
         val tab = pending.tab
         val target = pending.target
-        if (tab.ioRequest != pending.request || tabSet.indexOf(tab) < 0) return
+        // A superseded write still landed on disk, but a newer request owns the tab: its
+        // completion delivers every continuation, so waiting callers never hang.
+        if (tab.ioRequest != pending.request) return
+        if (tabSet.indexOf(tab) < 0) {
+            deliverSave(tab, WriteResult.CANCELLED)
+            return
+        }
         val done = result.getOrNull()
         if (done == null) {
             reportWriteFailure(labels["panel.saveVerb"], labels["panel.saveVerb"], target, asFailure(result))
-            onDone(WriteResult.CANCELLED)
+            deliverSave(tab, WriteResult.CANCELLED)
             return
         }
         // Asked before the write binds the tab to `target`: a first save or a Save As moves
@@ -1015,7 +1042,12 @@ class KtsIdlePanel(
         }
         // A save is not a context switch (ADR-0026): this only reaches for an idle session.
         controller.prepare(target.absolutePath)
-        onDone(WriteResult.WRITTEN)
+        deliverSave(tab, WriteResult.WRITTEN)
+    }
+
+    /** Hands [outcome] to every continuation waiting on [tab]'s latest save. */
+    private fun deliverSave(tab: EditorTab, outcome: WriteResult) {
+        saveCallbacks.remove(tab)?.forEach { it(outcome) }
     }
 
     private fun asFailure(result: Result<*>): Exception {
@@ -1184,7 +1216,9 @@ class KtsIdlePanel(
         statusLabel.text = opening
         // The tab already decided how to read this file; re-probing would silently change
         // that decision, and a GB18030 document would need the question again (ADR-0055).
-        documentIo.submit({ ScriptFiles.load(file, tab.encoding, labels) }) { result ->
+        // Captured now: the worker only sees the snapshot, never a live tab field (ADR-0058).
+        val encoding = tab.encoding
+        documentIo.submit({ ScriptFiles.load(file, encoding, labels) }) { result ->
             if (tabSet.indexOf(tab) < 0 || tab.ioRequest != request) {
                 restoreIfStill(opening, before)
                 return@submit
@@ -1492,13 +1526,19 @@ class KtsIdlePanel(
     private fun runScratch(tab: EditorTab, onDone: (File?) -> Unit) {
         val source = tab.editor.text()
         val before = statusLabel.text
+        val request = ++scratchSequence
+        tab.scratchRequest = request
+        scratchPending++
         statusLabel.text = labels.format("panel.saving", Scratch.FILE_NAME)
         documentIo.submit({ scratchProvider(source) }) { result ->
+            scratchPending--
             val target = result.getOrNull()
+            // A newer scratch write owns the tab; this completion must not touch its state.
+            if (tab.scratchRequest != request) return@submit
             if (tabSet.indexOf(tab) < 0) {
-                // The tab closed while the scratch write was in flight: its run is abandoned
-                // and the file it just wrote is cleaned up on the IO thread (ADR-0058).
-                if (target != null) documentIo.submit({ Scratch.discard(target) }) { }
+                // The tab closed while the scratch write was in flight: clean up only when
+                // no newer run or live tab is using the shared path any more (ADR-0033).
+                if (target != null) discardScratchFile(target, tab)
                 return@submit
             }
             if (target == null) {
@@ -1532,13 +1572,26 @@ class KtsIdlePanel(
      * — the next run overwrites that same path anyway.
      */
     private fun discardScratch(tab: EditorTab) {
-        if (isBusy) return
         val path = tab.scratchPath ?: return
+        discardScratchFile(path, tab)
+    }
+
+    /**
+     * Deletes a shared scratch path only when nothing can still be reading it: no run in
+     * flight, no scratch write queued, and no other tab pointing at the same path.
+     */
+    private fun discardScratchFile(path: File, owner: EditorTab) {
+        if (isBusy || scratchPending > 0) return
+        if (tabSet.all().any { it !== owner && it.scratchPath == path }) return
         documentIo.submit({ Scratch.discard(path) }) { }
     }
 
     /** The scratch path is worth explaining once, not on every F5. */
     private var scratchNoticeShown = false
+
+    /** Sequence and in-flight count for scratch writes: the path is shared by every untitled tab. */
+    private var scratchSequence = 0L
+    private var scratchPending = 0
 
     /** Test seam: what the status bar says about the live session. */
     internal fun sessionText(): String = sessionLabel.text
@@ -2033,10 +2086,17 @@ class KtsIdlePanel(
      */
     internal fun openHit(hit: FileHit) {
         val already = tabSet.all().firstOrNull { it.isBoundTo(hit.file) }
-        if (already == null) loadScript(hit.file)
-        val tab = tabSet.all().firstOrNull { it.isBoundTo(hit.file) } ?: return
-        select(tab)
-        tab.editor.reveal(hit.line, hit.column)
+        if (already != null) {
+            select(already)
+            already.editor.reveal(hit.line, hit.column)
+            return
+        }
+        // Opening is asynchronous: the reveal waits for the tab the read creates.
+        loadScript(hit.file) { opened ->
+            if (opened == null || tabSet.indexOf(opened) < 0) return@loadScript
+            select(opened)
+            opened.editor.reveal(hit.line, hit.column)
+        }
     }
 
     /** `Ctrl+G` accepts `42` or `42:5`; a line that does not exist is reported, not clamped. */

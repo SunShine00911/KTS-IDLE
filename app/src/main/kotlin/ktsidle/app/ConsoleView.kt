@@ -111,7 +111,9 @@ class ConsoleView(
         val style: SimpleAttributeSet,
         val from: Int,
         /** Null for text that is written as it came; otherwise the stream it belongs to. */
-        val stream: ConsoleLineStyle? = null
+        val stream: ConsoleLineStyle? = null,
+        /** Set for a rendered diagnostic line, which brings its own segments and links. */
+        val diagnostic: DiagnosticLine? = null
     )
 
     /**
@@ -179,7 +181,8 @@ class ConsoleView(
     override fun appendDiagnostic(text: String) = append(text, styles.diagnostic)
 
     override fun appendDiagnostic(diagnostic: ScriptDiagnostic) {
-        DiagnosticText.render(diagnostic, labels).forEach { line -> append(line) }
+        val lines = DiagnosticText.render(diagnostic, labels)
+        runOnEdt { lines.forEach { line -> enqueue(PendingAppend("", styles.diagnostic, 0, diagnostic = line)) } }
     }
 
     override fun appendInput(text: String) = append(text, styles.input)
@@ -304,12 +307,15 @@ class ConsoleView(
      */
     private fun append(text: String, style: SimpleAttributeSet, stream: ConsoleLineStyle? = null) {
         if (text.isEmpty()) return
-        runOnEdt {
-            pendingAppends.addLast(PendingAppend(text, style, 0, stream))
-            if (!draining) {
-                draining = true
-                appendNextChunk()
-            }
+        runOnEdt { enqueue(PendingAppend(text, style, 0, stream)) }
+    }
+
+    /** Queues [item] on the event thread and starts draining if nothing else is. */
+    private fun enqueue(item: PendingAppend) {
+        pendingAppends.addLast(item)
+        if (!draining) {
+            draining = true
+            appendNextChunk()
         }
     }
 
@@ -333,6 +339,13 @@ class ConsoleView(
             appendNextChunk()
             return
         }
+        val diagnostic = head.diagnostic
+        if (diagnostic != null) {
+            folded.close()
+            insertDiagnosticLine(diagnostic)
+            appendNextChunk()
+            return
+        }
         folded.close()
         val document: StyledDocument = textPane.styledDocument
         var end = minOf(head.text.length, head.from + CHUNK_CHARS)
@@ -353,16 +366,14 @@ class ConsoleView(
         }
     }
 
-    /** One rendered diagnostic line; every segment may carry its own link. */
-    private fun append(line: DiagnosticLine) {
-        runOnEdt {
-            val document: StyledDocument = textPane.styledDocument
-            line.segments.forEach { segment ->
-                document.insertString(document.length, segment.text, styles.forSegment(line, segment))
-            }
-            document.insertString(document.length, "\n", styles.base(line))
-            textPane.caretPosition = document.length
+    /** One rendered diagnostic line; every segment may carry its own link. Runs on the EDT. */
+    private fun insertDiagnosticLine(line: DiagnosticLine) {
+        val document: StyledDocument = textPane.styledDocument
+        line.segments.forEach { segment ->
+            document.insertString(document.length, segment.text, styles.forSegment(line, segment))
         }
+        document.insertString(document.length, "\n", styles.base(line))
+        textPane.caretPosition = document.length
     }
 
     /** Point size the console is drawn at; the test seam for "did the console follow". */

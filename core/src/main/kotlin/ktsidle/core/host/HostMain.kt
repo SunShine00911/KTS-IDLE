@@ -103,8 +103,12 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
     // The child is the only side that can block on a read, so the handshake lives here and
     // the session just asks it for a line (ADR-0046 §5).
     val link = ParentLink(input, output)
+    var currentRequest = -1L
     val session = DefaultKtsSession(context) { preset, flush ->
-        StdinChannel(preset, link::read, flush)
+        // Bound to the request that created the channel: a thread the script leaves behind
+        // must not answer on behalf of the next request (ADR-0046 §5).
+        val requestId = currentRequest
+        StdinChannel(preset, { prompt -> link.read(requestId, prompt) }, flush)
     }
     while (true) {
         // null means the parent closed the connection: nobody is left to answer, so stop.
@@ -115,8 +119,16 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
             return
         } ?: return
 
-        link.requestId = request.requestId
-        val response = handle(session, hello, request, RequestOutput(output, request.requestId))
+        currentRequest = request.requestId
+        link.beginRequest(request.requestId)
+        val response = try {
+            handle(session, hello, request, RequestOutput(output, request.requestId))
+        } finally {
+            // A leftover thread reading stdin now sees EOF instead of blocking on a request
+            // nobody serves.
+            link.endRequest(request.requestId)
+            currentRequest = -1L
+        }
         // The response is the last thing a request produces. [handle] closes the output
         // before returning, so no chunk can arrive after this frame (ADR-0046).
         synchronized(output) { HostFrames.writeResponse(output, response) }
@@ -228,23 +240,38 @@ private class RequestOutput(private val out: DataOutputStream, private val reque
 /**
  * The child's side of the input handshake (ADR-0046 §5).
  *
- * One request is being served at a time, so the current request id is a field rather than an
- * argument the stream has to carry around. Writing the request and reading its answer share
- * the output monitor with the chunk writer, so a prompt and a chunk can never interleave on
- * the wire.
+ * One request is being served at a time, but each channel still carries the request id it
+ * was created for: a thread left behind by a finished run must not answer for the next one.
+ * The whole read (write request, wait for answer) holds one lock so two threads never read
+ * the same socket at once; writing still shares the output monitor with the chunk writer so
+ * a prompt and a chunk never interleave on the wire.
  *
  * There is no timeout: the window may take as long as the person in front of it needs.
  */
 private class ParentLink(private val input: DataInputStream, private val output: DataOutputStream) {
 
-    @Volatile
-    var requestId: Long = -1
+    private val lock = Any()
 
-    fun read(prompt: String?): InputLine {
-        synchronized(output) { HostFrames.writeReadRequest(output, ReadRequest(requestId, prompt)) }
-        val response = Frames.readReadResponse(input)
-            ?: throw EOFException(CoreText.format("core.host.parentClosedRead", requestId))
-        return InputLine(response.line, response.eof)
+    @Volatile
+    private var activeRequestId: Long = -1
+
+    fun beginRequest(requestId: Long) {
+        activeRequestId = requestId
+    }
+
+    fun endRequest(requestId: Long) {
+        if (activeRequestId == requestId) activeRequestId = -1
+    }
+
+    fun read(requestId: Long, prompt: String?): InputLine {
+        synchronized(lock) {
+            if (requestId != activeRequestId) return InputLine.EOF
+            synchronized(output) { HostFrames.writeReadRequest(output, ReadRequest(requestId, prompt)) }
+            val response = Frames.readReadResponse(input)
+                ?: throw EOFException(CoreText.format("core.host.parentClosedRead", requestId))
+            if (requestId != activeRequestId) return InputLine.EOF
+            return InputLine(response.line, response.eof)
+        }
     }
 }
 

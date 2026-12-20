@@ -777,4 +777,20 @@ class ScriptEditorTest {
 
         assertEquals(380, editor.caretLine())
     }
+
+    @Test
+    fun `a whole-text replacement clears the typing run so later typing is its own step`() {
+        val editor = ScriptEditor()
+        editor.setText(" ")
+        onEdt { editor.type("foo") }
+        assertTrue(editor.trimTrailingWhitespace())
+        onEdt { editor.type("x") }
+        assertEquals("foox", editor.text())
+
+        editor.undo()
+
+        assertEquals("foo", editor.text(), "x must not be merged into the run before the trim")
+        editor.undo()
+        assertEquals("foo ", editor.text(), "the earlier typing run is still restorable")
+    }
 }

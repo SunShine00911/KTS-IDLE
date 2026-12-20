@@ -225,7 +225,10 @@ data class EvalResponse(
     val diagnostics: List<WireDiagnostic>
 )
 
-class ProtocolException(message: String) : IOException(message)
+open class ProtocolException(message: String) : IOException(message)
+
+/** A frame whose declared size exceeds [MAX_FRAME_BYTES]; the reason differs from other protocol errors. */
+class FrameTooLargeException(message: String) : ProtocolException(message)
 
 object Frames {
 
@@ -370,14 +373,11 @@ object Frames {
         // No buffering wrapper here: a BufferedInputStream created per call would swallow
         // bytes that belong to the next frame.
         val stream = if (input is DataInputStream) input else DataInputStream(input)
-        val length = try {
+        val length = checkedLength(try {
             stream.readInt()
         } catch (eof: EOFException) {
             return null // clean end of stream: the peer closed the connection
-        }
-        if (length < 0 || length > MAX_FRAME_BYTES) {
-            throw ProtocolException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
-        }
+        })
         val payload = ByteArray(length)
         try {
             stream.readFully(payload)
@@ -385,6 +385,15 @@ object Frames {
             throw EOFException(CoreText.format("core.protocol.frameTruncated", length))
         }
         return DataInputStream(payload.inputStream())
+    }
+
+    /** Rejects a declared frame length before allocating it; oversize keeps its own exception type. */
+    private fun checkedLength(length: Int): Int {
+        if (length < 0) throw ProtocolException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
+        if (length > MAX_FRAME_BYTES) {
+            throw FrameTooLargeException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
+        }
+        return length
     }
 }
 
@@ -466,7 +475,7 @@ private fun writeFrame(out: OutputStream, body: (DataOutputStream) -> Unit) {
     sink.flush()
     val payload = buffer.toByteArray()
     if (payload.size > MAX_FRAME_BYTES) {
-        throw ProtocolException(CoreText.format("core.protocol.frameTooLarge", payload.size, MAX_FRAME_BYTES))
+        throw FrameTooLargeException(CoreText.format("core.protocol.frameTooLarge", payload.size, MAX_FRAME_BYTES))
     }
     DataOutputStream(out).apply {
         writeInt(payload.size)

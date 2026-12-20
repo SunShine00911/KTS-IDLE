@@ -309,9 +309,19 @@ class FramesTest {
     fun `a frame longer than the cap is rejected before allocating`() {
         val header = byteArrayOf(0x7F, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
 
-        val failure = assertThrows(ProtocolException::class.java) {
+        val failure = assertThrows(FrameTooLargeException::class.java) {
             Frames.readResponse(ByteArrayInputStream(header))
         }
         assertTrue("上限" in failure.message.orEmpty() || "limit" in failure.message.orEmpty())
+    }
+
+    @Test
+    fun `a bad frame tag is a protocol error but not a size overflow`() {
+        val bytes = byteArrayOf(0, 0, 0, 1, 0x7F)
+
+        val failure = assertThrows(ProtocolException::class.java) {
+            Frames.readChildFrame(ByteArrayInputStream(bytes))
+        }
+        assertTrue(failure !is FrameTooLargeException, "a wrong tag must not be reported as an oversized frame")
     }
 }

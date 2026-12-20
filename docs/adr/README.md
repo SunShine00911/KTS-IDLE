@@ -65,3 +65,4 @@
 - [0057 界面说两种话：按系统语言自动检测，不支持的向 en-US 回退；文案进严格资源表](./0057-language-choice-and-message-catalogs.md)
 - [0058 文件读写离开 EDT：快照在事件线程，IO 在单线程 kts-io，结果回 EDT 提交](./0058-file-io-off-the-edt.md)
 - [0059 审查打磨批：编码常显独立标签、BOM 重开、内存默认、窗口复用、打印缓存、路径同一与文案进表](./0059-review-polish-batch.md)
+- [0060 审查修复批：查找截断交付、历史方向、异步续接、输入通道隔离、锁与超时](./0060-review-fixes-batch.md)

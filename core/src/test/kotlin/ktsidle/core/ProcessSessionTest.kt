@@ -460,4 +460,30 @@ class ProcessSessionTest {
 
     private fun isAlive(pid: Long): Boolean =
         ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+
+    @Test
+    fun `a thread left behind by a finished run cannot steal the next run's input`() {
+        val path = File(System.getProperty("java.io.tmpdir"), "ktsidle-stale-stdin.kts").absolutePath
+        val lingering = """
+            val held = System.`in`
+            Thread {
+                Thread.sleep(250)
+                println("stale=" + held.bufferedReader().readLine())
+            }.apply { isDaemon = true; start() }
+            println("started")
+        """.trimIndent()
+        val first = process.executeScript(lingering, path)
+        assertEquals("started", first.stdout.trim())
+
+        val answers = ArrayDeque(listOf("for-new"))
+        val input = InputSource { answers.removeFirstOrNull()?.let { InputLine(it) } ?: InputLine.EOF }
+        val second = process.executeScript(
+            "Thread.sleep(600)\nprintln(\"new=\" + readLine())",
+            path,
+            streams = RunStreams(input = input)
+        )
+
+        assertTrue(second.stdout.contains("new=for-new"), "the late thread must not take the new run's answer: ${second.stdout}")
+    }
+
 }

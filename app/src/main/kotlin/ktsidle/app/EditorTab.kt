@@ -86,6 +86,9 @@ class EditorTab(
      */
     var ioRequest: Long = 0
 
+    /** Monotonic request number for scratch writes (ADR-0058); stale completions are dropped. */
+    var scratchRequest: Long = 0
+
     /**
      * Bumped by the panel on every document edit. A reload or reopen captures it at request
      * time and discards its result when it changed meanwhile — reading is asynchronous, and
