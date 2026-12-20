@@ -1,6 +1,6 @@
 # KTS IDLE 异步文件 IO — 规格：文件读写离开 EDT
 
-**Status:** 已交付（2026-12-18）
+**Status:** 已交付（2026-12-18）；版本落点：`0.2.0-beta.3`（发行说明 2026-12-20 已写）
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 **坐标系:** [ADR-0058](../../docs/adr/0058-file-io-off-the-edt.md) 决定 1–6
 
