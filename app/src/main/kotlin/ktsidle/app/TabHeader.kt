@@ -2,7 +2,6 @@ package ktsidle.app
 
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
-import java.awt.Color
 import java.awt.Cursor
 import java.awt.FlowLayout
 import java.awt.Font

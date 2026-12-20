@@ -1,6 +1,5 @@
 package ktsidle.app
 
-import java.awt.Color
 import java.awt.Component
 import javax.swing.JTextPane
 import javax.swing.SwingUtilities

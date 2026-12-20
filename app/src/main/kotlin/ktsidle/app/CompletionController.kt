@@ -1,10 +1,8 @@
 package ktsidle.app
 
-import java.awt.event.ActionEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.KeyEvent
-import javax.swing.AbstractAction
 import javax.swing.KeyStroke
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent

@@ -1,7 +1,6 @@
 package ktsidle.app.editor
 
 import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.event.ActionEvent
@@ -27,6 +26,7 @@ import javax.swing.text.AbstractDocument
 import javax.swing.text.BadLocationException
 import javax.swing.text.DefaultEditorKit
 import javax.swing.text.DefaultHighlighter
+import javax.swing.text.Document
 import javax.swing.text.Element
 import javax.swing.text.JTextComponent
 import javax.swing.text.StyleConstants
@@ -1056,7 +1056,7 @@ class ScriptEditor(
     /**
      * Deletes back to the previous indentation stop, in one undo step (ticket 43).
      *
-     * One [javax.swing.text.Document.remove] call is one undoable edit, so Ctrl+Z puts the
+     * One [Document.remove] call is one undoable edit, so Ctrl+Z puts the
      * whole indent level back. Returns false when the default action should run instead.
      */
     private fun backspaceIndent(): Boolean {
@@ -1225,7 +1225,7 @@ class ScriptEditor(
     }
 
     /** End of the element's text, without the line break that terminates it. */
-    private fun contentEnd(document: javax.swing.text.Document, element: Element): Int {
+    private fun contentEnd(document: Document, element: Element): Int {
         val end = element.endOffset
         if (end <= element.startOffset) return end
         val last = runCatching { document.getText(end - 1, 1) }.getOrNull()
@@ -1284,7 +1284,7 @@ class ScriptEditor(
         return isBracketAt(document, caret - 1) || isBracketAt(document, caret)
     }
 
-    private fun isBracketAt(document: javax.swing.text.Document, offset: Int): Boolean {
+    private fun isBracketAt(document: Document, offset: Int): Boolean {
         if (offset < 0 || offset >= document.length) return false
         val char = runCatching { document.getText(offset, 1) }.getOrNull()?.firstOrNull() ?: return false
         return char in "([{)]}"

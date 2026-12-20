@@ -10,6 +10,7 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.PathMatcher
 import java.util.regex.Pattern
+import java.util.regex.PatternSyntaxException
 
 /** One matching line, in the terms the editor can jump to (1-based line and column). */
 internal data class FileHit(
@@ -105,12 +106,12 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
     ): Prepared {
         val pattern = try {
             patternFor(query, caseSensitive, wholeWord, regex)
-        } catch (broken: java.util.regex.PatternSyntaxException) {
+        } catch (broken: PatternSyntaxException) {
             return Prepared.Failed(SearchOutcome(error = Search.errorText(broken, labels)))
         }
         val matcher = try {
             matcherFor(glob)
-        } catch (broken: java.util.regex.PatternSyntaxException) {
+        } catch (broken: PatternSyntaxException) {
             return Prepared.Failed(
                 SearchOutcome(error = labels.format("files.badGlob", broken.description ?: broken.message ?: ""))
             )
@@ -271,16 +272,15 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
     }
 
     /**
-     * A word boundary here is the identifier alphabet, not `\b`: `$` is part of a Kotlin name,
-     * and `\w` is ASCII unless asked otherwise, which would make `整词` behave differently for
-     * a name with an accent.
-     */
-    /**
      * The query as a [Pattern]. Off by default the query is quoted — a file walk that treats
      * `(` as a syntax error would be unusable for looking up punctuation.
      *
      * With [regex] on, the pattern is the user's, wrapped for 整词 exactly the way the find bar
      * wraps it (`Search.compile`) so the two searches cannot disagree about what 整词 means.
+     *
+     * A word boundary here is the identifier alphabet, not `\b`: `$` is part of a Kotlin name,
+     * and `\w` is ASCII unless asked otherwise, which would make `整词` behave differently for
+     * a name with an accent.
      */
     private fun patternFor(query: String, caseSensitive: Boolean, wholeWord: Boolean, regex: Boolean): Pattern {
         val flags = if (caseSensitive) 0 else Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE

@@ -1,4 +1,5 @@
 package ktsidle.app
+
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
 

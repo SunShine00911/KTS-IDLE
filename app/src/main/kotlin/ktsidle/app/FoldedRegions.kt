@@ -1,4 +1,5 @@
 package ktsidle.app
+
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
 
@@ -34,6 +35,14 @@ internal class FoldedRegions(
         val renderedLength: Int get() = rendered.sumOf { it.text.length }
         val length: Int get() = renderedLength + pendingShown.length
     }
+
+    /** Rendered width of the head lines kept above a fold hint. */
+    private fun headLength(region: Region): Int =
+        region.rendered.take(region.buffer.headLineCount).sumOf { it.text.length }
+
+    /** Rendered width of the fold hint line, or null when the region has no hint rendered. */
+    private fun hintLength(region: Region): Int? =
+        region.rendered.getOrNull(region.buffer.headLineCount)?.text?.length
 
     private val regions = mutableListOf<Region>()
     private var open: Region? = null
@@ -95,10 +104,8 @@ internal class FoldedRegions(
      */
     private fun sync(region: Region) {
         val before = region.length
-        val shown = if (folding) region.buffer.visible() else region.buffer.visible().let {
-            region.buffer.expand()
-            region.buffer.visible()
-        }
+        if (!folding) region.buffer.expand()
+        val shown = region.buffer.visible()
         val previous = region.rendered
 
         // The unfinished line is no longer taken out and re-inserted as a whole: an output line
@@ -203,9 +210,8 @@ internal class FoldedRegions(
                 shift += region.buffer.hiddenText().length
                 return@forEach
             }
-            val head = region.rendered.take(region.buffer.headLineCount).sumOf { it.text.length }
-            val hintStart = start + head
-            val hint = region.rendered.getOrNull(region.buffer.headLineCount)?.text?.length ?: 0
+            val hintStart = start + headLength(region)
+            val hint = hintLength(region) ?: 0
             val hintEnd = hintStart + hint
             val hidden = region.buffer.hiddenText()
             return when {
@@ -236,8 +242,8 @@ internal class FoldedRegions(
             if (start > cursor) text(cursor, start)
             if (region.buffer.folded) {
                 // The document holds head + hint + tail; the middle goes back where the hint is.
-                val head = region.rendered.take(region.buffer.headLineCount).sumOf { it.text.length }
-                val hint = region.rendered.getOrNull(region.buffer.headLineCount)?.text?.length ?: 0
+                val head = headLength(region)
+                val hint = hintLength(region) ?: 0
                 val headEnd = (start + head).coerceAtMost(end)
                 if (start < headEnd) text(start, headEnd)
                 hidden(region.buffer.hiddenText())
@@ -280,9 +286,8 @@ internal class FoldedRegions(
         val region = regions.firstOrNull {
             it.buffer.folded && offset >= it.start && offset < it.start + it.renderedLength
         } ?: return false
-        val head = region.rendered.take(region.buffer.headLineCount).sumOf { it.text.length }
-        val hintLength = region.rendered.getOrNull(region.buffer.headLineCount)?.text?.length ?: return false
-        val onHint = offset >= region.start + head && offset < region.start + head + hintLength
+        val hint = hintLength(region) ?: return false
+        val onHint = offset >= region.start + headLength(region) && offset < region.start + headLength(region) + hint
         if (!onHint || !region.buffer.expand()) return false
         sync(region)
         onChanged()

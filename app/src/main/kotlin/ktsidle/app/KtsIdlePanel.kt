@@ -1,12 +1,10 @@
 package ktsidle.app
 
 import ktsidle.app.i18n.AppText
-import ktsidle.app.i18n.LanguageChoice
 import ktsidle.app.i18n.LanguagePreference
 import ktsidle.app.i18n.UiText
 import ktsidle.app.editor.IndentStyle
 import ktsidle.app.editor.ScriptEditor
-import ktsidle.app.editor.Search
 import ktsidle.app.editor.Words
 import ktsidle.app.repl.ReplInput
 import ktsidle.app.ui.TextFace
@@ -16,25 +14,21 @@ import ktsidle.core.Log
 import ktsidle.core.PathIdentity
 import ktsidle.core.SessionState
 import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
-import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import javax.swing.AbstractAction
 import javax.swing.Action
 import javax.swing.BorderFactory
 import javax.swing.JButton
 import javax.swing.JCheckBoxMenuItem
-import javax.swing.JComponent
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JMenu
@@ -995,9 +989,10 @@ class KtsIdlePanel(
      *
      * [encoding] defaults to the tab's own, which is what a plain save must use: a file that
      * was read as GB18030 goes back as GB18030 (ADR-0055). Only 「转存为 UTF-8」 passes
-     * something else. A completion that is no longer the tab's latest request is dropped
-     * without touching the window or calling [onDone]: its write did land, but a newer
-     * request owns the tab's state.
+     * something else. A completion that is no longer the tab's latest request does not touch
+     * the window and does not call its own [onDone]: its write did land, but a newer request
+     * owns the tab's state — and when that newer request finishes, it delivers [onDone] with
+     * its result together with every other continuation waiting on the same tab (ADR-0060).
      */
     private fun writeTo(
         tab: EditorTab,

@@ -1,9 +1,13 @@
 package ktsidle.app
+
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
-
+import ktsidle.app.ui.Palette
+import ktsidle.app.ui.TextFace
+import ktsidle.app.ui.TextSize
+import ktsidle.core.ScriptDiagnostic
 import java.awt.BorderLayout
-import java.awt.Color
+import java.awt.Component
 import java.awt.Cursor
 import java.awt.Font
 import java.awt.Toolkit
@@ -20,14 +24,9 @@ import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextPane
 import javax.swing.SwingUtilities
-import javax.swing.text.AttributeSet
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyledDocument
-import ktsidle.app.ui.TextFace
-import ktsidle.app.ui.TextSize
-import ktsidle.core.ScriptDiagnostic
-import ktsidle.app.ui.Palette
 
 /**
  * The console pane: a read-only text stream fed by [ConsoleSink], with the REPL input
@@ -190,7 +189,7 @@ class ConsoleView(
     override fun appendNotice(text: String) = append(text, styles.notice)
 
     /** Puts the REPL input line at the foot of the console. */
-    fun attachInput(input: java.awt.Component) {
+    fun attachInput(input: Component) {
         add(input, BorderLayout.SOUTH)
         // Growing the shell shrinks the viewport; keep the newest output in sight rather
         // than letting the scroll position drift upwards (ticket 03).
@@ -339,22 +338,6 @@ class ConsoleView(
             draining = false
             return
         }
-        if (head.stream != null) {
-            // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
-            // in the same way, and pending text that never gets a newline is the worst case
-            // for both the layout and the old remove-and-reinsert sync (ADR-0061).
-            val follow = followingTail(textPane)
-            val end = chunkEnd(head.text, head.from)
-            folded.append(head.text.substring(head.from, end), head.stream)
-            restoreTail(textPane, follow)
-            if (end < head.text.length) {
-                pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
-                SwingUtilities.invokeLater { appendNextChunk() }
-            } else {
-                appendNextChunk()
-            }
-            return
-        }
         val diagnostic = head.diagnostic
         if (diagnostic != null) {
             val follow = followingTail(textPane)
@@ -364,10 +347,18 @@ class ConsoleView(
             return
         }
         val follow = followingTail(textPane)
-        folded.close()
-        val document: StyledDocument = textPane.styledDocument
         val end = chunkEnd(head.text, head.from)
-        document.insertString(document.length, head.text.substring(head.from, end), head.style)
+        val piece = head.text.substring(head.from, end)
+        if (head.stream != null) {
+            // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
+            // in the same way, and pending text that never gets a newline is the worst case
+            // for both the layout and the old remove-and-reinsert sync (ADR-0061).
+            folded.append(piece, head.stream)
+        } else {
+            folded.close()
+            val document: StyledDocument = textPane.styledDocument
+            document.insertString(document.length, piece, head.style)
+        }
         restoreTail(textPane, follow)
         if (end < head.text.length) {
             pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))

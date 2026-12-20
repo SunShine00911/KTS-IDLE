@@ -9,9 +9,7 @@ import ktsidle.app.ui.bindKey
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
-import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
-import javax.swing.AbstractAction
 import javax.swing.BorderFactory
 import javax.swing.JButton
 import javax.swing.JCheckBox
