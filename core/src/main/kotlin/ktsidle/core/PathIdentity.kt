@@ -36,8 +36,15 @@ object PathIdentity {
      * Equal identities mean "same document", so callers can compare two spellings by
      * comparing two values instead of re-deriving the rule. Expects a path that [of] has
      * already normalised.
+     *
+     * A path that exists is resolved to its real path first: that folds symlinks, Windows
+     * junctions and 8.3 short names into the file they name. A deleted path (a recent file
+     * that is gone) falls back to the normalised spelling — the one case where `toRealPath`
+     * would throw exactly when the user needs to be told the file is missing.
      */
-    fun identity(path: Path): String = fold(path.toString())
+    fun identity(path: Path): String = fold(realOrSelf(path).toString())
+
+    private fun realOrSelf(path: Path): Path = runCatching { path.toRealPath() }.getOrDefault(path)
 
     /** Normalises [path] before folding, for paths that come straight from a `File`. */
     fun identity(path: String): String {

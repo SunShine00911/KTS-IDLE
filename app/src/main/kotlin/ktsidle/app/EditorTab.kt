@@ -80,11 +80,13 @@ class EditorTab(
     var scratchPath: File? = null
 
     /**
-     * Monotonic request number for asynchronous file IO on this tab (ADR-0058). Only the
-     * completion carrying the latest number may commit UI state; older completions are
-     * dropped. Not persistent state: a closed tab takes its counter with it.
+     * Monotonic request numbers for asynchronous file IO on this tab (ADR-0058, ADR-0061).
+     * Reads and writes have separate tokens: a reload must never supersede a save that is
+     * still in flight, or the save's completion (and every continuation waiting on it) is
+     * dropped with no result. Only the latest completion of each kind may commit UI state.
      */
-    var ioRequest: Long = 0
+    var readRequest: Long = 0
+    var writeRequest: Long = 0
 
     /** Monotonic request number for scratch writes (ADR-0058); stale completions are dropped. */
     var scratchRequest: Long = 0

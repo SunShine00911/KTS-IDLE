@@ -108,6 +108,22 @@ class RecentFilesTest {
     }
 
     @Test
+    fun `a path on an unreachable folder stays in the store instead of being pruned`() {
+        val store = CountingSettings()
+        val alive = existing("alive.kts")
+        val away = file("offline/away.kts")
+        RecentFiles(store).remember(alive)
+        RecentFiles(store).remember(away)
+        store.writes = 0
+
+        val pruned = RecentFiles(store).prune()
+
+        assertEquals(listOf(alive), pruned, "an unreachable path is not shown as alive right now")
+        assertEquals(0, store.writes, "temporary unreachability must not erase the entry")
+        assertTrue(away in RecentFiles(store).list(), "the store forgot a path on an offline share")
+    }
+
+    @Test
     fun `pruning an intact list does not touch the store`() {
         val store = CountingSettings()
         RecentFiles(store).remember(existing("here.kts"))

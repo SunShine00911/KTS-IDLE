@@ -134,10 +134,10 @@ class ReplInput(
             onCallTipRequested()
         }
         field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuShortcut), "ktsidle.undo") {
-            if (undo.canUndo()) undo.undo()
+            undoEdit()
         }
         field.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuShortcut), "ktsidle.redo") {
-            if (undo.canRedo()) undo.redo()
+            redoEdit()
         }
 
         // The input line is text, so it follows the same size as the output above it
@@ -264,11 +264,21 @@ class ReplInput(
 
     fun focusInput() = field.requestFocusInWindow()
 
+    /** Edit-menu undo while the keyboard is in the shell input, not in the editor. */
+    fun undoEdit() {
+        if (undo.canUndo()) undo.undo()
+    }
+
+    /** Edit-menu redo while the keyboard is in the shell input, not in the editor. */
+    fun redoEdit() {
+        if (undo.canRedo()) undo.redo()
+    }
+
     /** Test seam: goes through the same action a real Enter key would. */
-    internal fun pressEnter() = run(field, "ktsidle.submit")
+    internal fun pressEnter() = runAction(field, "ktsidle.submit")
 
     /** Test seam: the Esc that ends a waiting script's input, as a key press would. */
-    internal fun pressEscape() = run(field, "ktsidle.end-input")
+    internal fun pressEscape() = runAction(field, "ktsidle.end-input")
 
     internal fun pressShiftEnter() {
         val key = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK)
@@ -305,7 +315,7 @@ class ReplInput(
         val rows = visualRows().coerceIn(1, MAX_ROWS)
         if (rows == field.rows) return
         field.rows = rows
-        scroller.preferredSize = Dimension(0, rows * rowHeight() + VERTICAL_PADDING)
+        scroller.preferredSize = Dimension(0, rows * rowHeight(field) + VERTICAL_PADDING)
         revalidate()
         repaint()
     }
@@ -325,12 +335,6 @@ class ReplInput(
         return text.split('\n').sumOf { line -> ((line.length + perRow - 1) / perRow).coerceAtLeast(1) }
     }
 
-    private fun rowHeight(): Int = field.getFontMetrics(field.font)?.height ?: 16
-
-    private fun run(target: JTextArea, actionName: String) {
-        target.actionMap.get(actionName)?.actionPerformed(ActionEvent(target, ActionEvent.ACTION_PERFORMED, actionName))
-    }
-
     private val menuShortcut: Int get() = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
     private companion object {
@@ -341,6 +345,12 @@ class ReplInput(
         const val MAX_ROWS = 8
         const val VERTICAL_PADDING = 14
     }
+}
+
+private fun rowHeight(field: JTextArea): Int = field.getFontMetrics(field.font)?.height ?: 16
+
+private fun runAction(target: JTextArea, actionName: String) {
+    target.actionMap.get(actionName)?.actionPerformed(ActionEvent(target, ActionEvent.ACTION_PERFORMED, actionName))
 }
 
 /**

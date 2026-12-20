@@ -218,6 +218,7 @@ class PanelConsoleTest : PanelFixture() {
                 fake.expressions.isEmpty(),
                 "the answer was also evaluated as a shell fragment: ${fake.expressions}"
             )
+            drainEdt()
             assertTrue(panel.consoleText().contains("? ada"), panel.consoleText())
         } finally {
             worker.shutdownNow()
@@ -246,6 +247,7 @@ class PanelConsoleTest : PanelFixture() {
             panel.replInputArea().pressEscape()
 
             assertTrue(awaitAnswer(answers, "eof"), "end of input never reached the script: $answers")
+            drainEdt()
             assertTrue(panel.consoleText().contains("已结束脚本的输入"), panel.consoleText())
         } finally {
             worker.shutdownNow()

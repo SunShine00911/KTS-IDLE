@@ -151,16 +151,20 @@ internal class FindController(
     /** Recomputes matches from the surface in front; the bar shows `current/total`. */
     private fun refresh() {
         val surface = surface()
-        query = bar.query()
-        val result = if (query.isEmpty()) {
-            Search.Result()
-        } else {
-            surface.find(query, bar.options())
+        val nextQuery = bar.query()
+        // Compute first, then publish every field together: a search that fails must not leave
+        // the new query paired with the previous query's matches, pattern or error (ADR-0061).
+        val result = try {
+            if (nextQuery.isEmpty()) Search.Result() else surface.find(nextQuery, bar.options())
+        } catch (failure: Throwable) {
+            Search.Result(error = labels.format("search.patternError", failure.message ?: failure::class.java.simpleName))
         }
+        query = nextQuery
         matches = result.ranges
         compiled = result.compiled
         error = result.error
         index = -1
+        foundIn = surface.text()
         surface.highlight(matches)
         // Leaving tints behind on the text the user is no longer searching would read as
         // "these are still hits".

@@ -175,6 +175,16 @@ class SearchTest {
     }
 
     @Test
+    fun `a pattern too deeply nested reports an error instead of escaping as StackOverflowError`() {
+        val query = "(".repeat(20_000) + "a" + ")".repeat(20_000)
+
+        val result = Search.find("a", query, Options(regex = true))
+
+        assertEquals(emptyList<IntRange>(), result.ranges)
+        assertTrue(result.error != null, "a stack overflow must be reported like any other bad pattern")
+    }
+
+    @Test
     fun `whole word wraps a pattern without changing what it matches`() {
         val options = Options(regex = true, wholeWord = true)
 

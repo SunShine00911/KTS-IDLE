@@ -36,6 +36,7 @@ import ktsidle.core.protocol.ReadResponse
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
 import ktsidle.core.windows.ChildJob
+import ktsidle.core.windows.JobObject
 import kotlin.concurrent.withLock
 
 /**
@@ -89,10 +90,14 @@ class ProcessSession(
         val process: Process,
         val socket: Socket,
         val input: DataInputStream,
-        val output: DataOutputStream
+        val output: DataOutputStream,
+        /** Per-child job: terminating it ends grandchildren the script started (ADR-0061). */
+        private val treeJob: JobObject? = null
     ) {
         /** Flipped under the state lock so exactly one path reports this death. */
         var deathHandled = false
+        private val treeLock = Any()
+        private var treeClosed = false
 
         val pid: Long get() = process.pid()
         val isAlive: Boolean get() = process.isAlive
@@ -101,6 +106,25 @@ class ProcessSession(
         fun kill() {
             runCatching { socket.close() }
             runCatching { if (process.isAlive) process.destroyForcibly() }
+            closeTree()
+        }
+
+        /**
+         * Ends anything the script started and releases the job handle (idempotent).
+         *
+         * Uses its own lock, not the `Child` monitor: an exchange holds that monitor while
+         * blocked on a script's `readLine()`, and Stop must be able to tear the tree down
+         * without waiting for the request that is being stopped (ADR-0061).
+         */
+        fun closeTree() {
+            val job = synchronized(treeLock) {
+                if (treeClosed) null else {
+                    treeClosed = true
+                    treeJob
+                }
+            } ?: return
+            runCatching { job.terminate() }
+            runCatching { job.close() }
         }
 
         /** Waits briefly for the exit code, so a just-died child reports the truth. */
@@ -578,6 +602,8 @@ class ProcessSession(
         }
         if (!owns) return
         notify(SessionEvent.Notice(message))
+        // A dying child takes its descendants with it: they belong to the run, not to the window.
+        target.closeTree()
         // A crashed child is a restart like any other: the banner marks the boundary between
         // the output that belonged to the dead session and everything after it (ADR-0039).
         setState(SessionState.Restarting, discarded = currentContext?.displayName)
@@ -610,8 +636,14 @@ class ProcessSession(
             // Ticket 12: bind it to the process-wide job *before* accepting the connection.
             // accept() blocks, and that is exactly the window a force-killed parent leaves
             // behind — assigning afterwards would protect only the children that got lucky.
-            ChildJob.assign(started)
+            if (!ChildJob.assign(started) && JobObject.isEnabled() && JobObject.isWindows) {
+                log("[session] could not bind the execution process to the job object; force-kill protection is weaker")
+            }
+            // A second, per-child job lets Stop terminate the process tree this run started
+            // without touching any other execution process (ADR-0061).
+            val treeJob = ChildJob.isolate(started)
             drainChildError(started)
+            drainChildOutput(started, log)
 
             val connection = server.accept()
             // The handshake is still start-up: a child that connects but never answers the
@@ -634,7 +666,7 @@ class ProcessSession(
             // The warm-up is still start-up: it keeps the start-up budget, not the request
             // budget. A cold compiler answer takes ~3.8 s, and a host that accepts but never
             // answers must not hang the caller forever.
-            return Child(started, connection, source, sink)
+            return Child(started, connection, source, sink, treeJob)
         } catch (failure: Exception) {
             // The launcher that needs this most hides stderr (`start javaw`), so the reason a
             // spawn failed has to reach the log before the exception is rethrown (ADR-0041).
@@ -706,6 +738,24 @@ class ProcessSession(
             return File(File(home, "bin"), name)
         }
     }
+}
+
+/**
+ * The child's stdout is not part of the protocol (chunks travel over the socket). A thread
+ * the script left behind can still print after its request ended, straight into this pipe;
+ * nobody reading it would fill the 64 KB pipe buffer and block that thread forever
+ * (ADR-0061).
+ */
+private fun drainChildOutput(childProcess: Process, log: (String) -> Unit) {
+    val thread = Thread({
+        runCatching {
+            childProcess.inputStream.bufferedReader().forEachLine { line ->
+                if (line.isNotBlank()) log("[host-out] $line")
+            }
+        }
+    }, "kts-host-stdout")
+    thread.isDaemon = true
+    thread.start()
 }
 
 /**

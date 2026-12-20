@@ -28,7 +28,9 @@ data class LoadedScript(
     val text: String,
     val eol: ScriptFiles.Eol,
     val mixedEol: Boolean = false,
-    val encoding: ScriptEncoding = ScriptEncoding.UTF8
+    val encoding: ScriptEncoding = ScriptEncoding.UTF8,
+    /** The file's stamp taken around the read, so the next check compares against these bytes. */
+    val stamp: FileStamp? = null
 )
 
 /** File handling for `.kts` scripts; UI-independent so it can be tested headless. */
@@ -36,6 +38,15 @@ object ScriptFiles {
 
     const val EXTENSION = "kts"
     private const val APP_NAME = "KTS IDLE"
+    private const val TEMP_INFIX = ".tmp-"
+    private const val TEMP_SUFFIX_LENGTH = 8
+
+    /**
+     * How long a sibling temp file must have been untouched before it counts as residue of an
+     * interrupted save (ADR-0061). A save in another process takes milliseconds, so a minute
+     * never sweeps a temp that is still being written.
+     */
+    const val STALE_TEMP_MS = 60_000L
     /** The line ending a file was written with. The buffer itself only ever holds `\n`. */
     enum class Eol(val separator: String) {
         LF("\n"),
@@ -116,7 +127,8 @@ object ScriptFiles {
         val target = file.absoluteFile
         val parent = target.parentFile ?: throw IOException(text.format("files.noParent", target.path))
         if (!parent.isDirectory) throw IOException(text.format("files.dirMissing", parent.path))
-        val temp = File(parent, "${target.name}.tmp-" + UUID.randomUUID().toString().take(8))
+        sweepTemps(parent, targetName = target.name)
+        val temp = File(parent, "${target.name}$TEMP_INFIX" + UUID.randomUUID().toString().take(TEMP_SUFFIX_LENGTH))
         try {
             // Encoded before the temp file exists too: a character the encoding cannot hold
             // must leave no file behind at all (ADR-0055).
@@ -136,6 +148,29 @@ object ScriptFiles {
         } finally {
             if (temp.exists()) temp.delete()
         }
+    }
+
+    /**
+     * Removes temp files left by a save that never renamed (process killed, disk pulled).
+     *
+     * [targetName] limits the sweep to that target's own `<name>.tmp-xxxxxxxx` siblings;
+     * without it every temp-shaped file in [directory] is a candidate, which is only for a
+     * directory this process owns (the scratch directory at startup, [minAgeMs] = 0).
+     * Files newer than [minAgeMs] are left alone so an in-flight save is never disturbed.
+     */
+    fun sweepTemps(directory: File, minAgeMs: Long = STALE_TEMP_MS, targetName: String? = null): Int {
+        val cutoff = System.currentTimeMillis() - minAgeMs
+        val prefix = targetName?.let { "$it$TEMP_INFIX" }
+        val stale = directory.listFiles().orEmpty().filter { file ->
+            file.isFile && isTempFile(file.name, prefix) && file.lastModified() <= cutoff
+        }
+        return stale.count { it.delete() }
+    }
+
+    private fun isTempFile(name: String, prefix: String?): Boolean {
+        if (prefix != null && !name.startsWith(prefix)) return false
+        val tail = if (prefix != null) name.removePrefix(prefix) else name.substringAfterLast(TEMP_INFIX, "")
+        return tail.length == TEMP_SUFFIX_LENGTH && tail.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
     }
 
     /** `demo` becomes `demo.kts`; `notes.txt` and `demo.kts` keep their names. */

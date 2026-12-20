@@ -131,7 +131,9 @@ private fun startWindow(args: List<String>, text: AppText) {
     var window: IdleFrame? = null
     val claim = Instance.own(home) { command -> SwingUtilities.invokeLater { window?.accept(command) } }
     when (claim) {
-        is Claim.Held -> Unit
+        // Single-instance guard: while this process holds the home, no other window can be
+        // writing a scratch temp, so any temp-shaped file there is residue of a crash.
+        is Claim.Held -> ScriptFiles.sweepTemps(Scratch.directory(home), minAgeMs = 0)
         Claim.Taken -> exitProcess(refuse(home, args, text))
         is Claim.Unavailable -> System.err.println(text.format("main.lockUnavailable", claim.reason))
     }

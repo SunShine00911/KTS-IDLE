@@ -213,6 +213,16 @@ sealed interface ChildFrame {
 }
 
 /**
+ * What the child can read from the parent: a new request, or the answer to a read request.
+ * One reader thread owns the input stream and dispatches these, so the serve loop and the
+ * stdin waiter never race each other for the next frame (ADR-0061).
+ */
+sealed interface ParentFrame {
+    data class Request(val request: EvalRequest) : ParentFrame
+    data class ReadReply(val response: ReadResponse) : ParentFrame
+}
+
+/**
  * The terminating frame of a request. It no longer carries the run's output: that arrives
  * as [OutputChunk]s *before* this frame, and keeping both would leave two answers to "what
  * did it print?" (ADR-0046).
@@ -294,18 +304,23 @@ object Frames {
         val source = DataInputStream(payload)
         val tag = source.readByte().toInt()
         if (tag != TAG_REQUEST) throw ProtocolException(CoreText.format("core.protocol.expectedRequestFrame", tag))
-        val kind = RequestKind.fromCode(source.readByte())
-        val requestId = source.readLong()
-        // Mirrors writeRequest: Reset is the only kind without a source, path and stdin.
-        if (kind == RequestKind.Reset) return EvalRequest(kind, requestId, null)
-        val text = source.readString()
-        val path = source.readString()
-        val stdin = source.readString() ?: ""
-        return EvalRequest(kind, requestId, text, path, stdin)
+        return readRequestFrom(source)
     }
 
-
-
+    /**
+     * Reads whichever frame the parent sent. The child's single reader uses this instead of
+     * [readRequest]: a read answer arrives while the request that asked for it is still
+     * running, and two threads reading one stream would steal each other's frames.
+     */
+    fun readParentFrame(input: InputStream): ParentFrame? {
+        val payload = readPayload(input) ?: return null
+        val source = DataInputStream(payload)
+        return when (val tag = source.readByte().toInt()) {
+            TAG_REQUEST -> ParentFrame.Request(readRequestFrom(source))
+            TAG_READ_RESPONSE -> ParentFrame.ReadReply(readReadResponseFrom(source))
+            else -> throw ProtocolException(CoreText.format("core.protocol.expectedRequestFrame", tag))
+        }
+    }
 
     fun writeReadResponse(out: OutputStream, response: ReadResponse) {
         writeFrame(out) { sink ->
@@ -322,10 +337,7 @@ object Frames {
         val source = DataInputStream(payload)
         val tag = source.readByte().toInt()
         if (tag != TAG_READ_RESPONSE) throw ProtocolException(CoreText.format("core.protocol.expectedReadResponseFrame", tag))
-        val requestId = source.readLong()
-        val eof = source.readByte().toInt() != 0
-        val line = source.readString()
-        return ReadResponse(requestId, line, eof)
+        return readReadResponseFrom(source)
     }
 
     /**
@@ -368,33 +380,51 @@ object Frames {
         if (tag != TAG_RESPONSE) throw ProtocolException(CoreText.format("core.protocol.expectedResponseFrame", tag))
         return readResponseBody(source)
     }
+}
 
-    private fun readPayload(input: InputStream): DataInputStream? {
-        // No buffering wrapper here: a BufferedInputStream created per call would swallow
-        // bytes that belong to the next frame.
-        val stream = if (input is DataInputStream) input else DataInputStream(input)
-        val length = checkedLength(try {
-            stream.readInt()
-        } catch (eof: EOFException) {
-            return null // clean end of stream: the peer closed the connection
-        })
-        val payload = ByteArray(length)
-        try {
-            stream.readFully(payload)
-        } catch (eof: EOFException) {
-            throw EOFException(CoreText.format("core.protocol.frameTruncated", length))
-        }
-        return DataInputStream(payload.inputStream())
-    }
+private fun readRequestFrom(source: DataInputStream): EvalRequest {
+    val kind = RequestKind.fromCode(source.readByte())
+    val requestId = source.readLong()
+    // Mirrors writeRequest: Reset is the only kind without a source, path and stdin.
+    if (kind == RequestKind.Reset) return EvalRequest(kind, requestId, null)
+    val text = source.readString()
+    val path = source.readString()
+    val stdin = source.readString() ?: ""
+    return EvalRequest(kind, requestId, text, path, stdin)
+}
 
-    /** Rejects a declared frame length before allocating it; oversize keeps its own exception type. */
-    private fun checkedLength(length: Int): Int {
-        if (length < 0) throw ProtocolException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
-        if (length > MAX_FRAME_BYTES) {
-            throw FrameTooLargeException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
-        }
-        return length
+private fun readReadResponseFrom(source: DataInputStream): ReadResponse {
+    val requestId = source.readLong()
+    val eof = source.readByte().toInt() != 0
+    val line = source.readString()
+    return ReadResponse(requestId, line, eof)
+}
+
+private fun readPayload(input: InputStream): DataInputStream? {
+    // No buffering wrapper here: a BufferedInputStream created per call would swallow
+    // bytes that belong to the next frame.
+    val stream = if (input is DataInputStream) input else DataInputStream(input)
+    val length = checkedLength(try {
+        stream.readInt()
+    } catch (eof: EOFException) {
+        return null // clean end of stream: the peer closed the connection
+    })
+    val payload = ByteArray(length)
+    try {
+        stream.readFully(payload)
+    } catch (eof: EOFException) {
+        throw EOFException(CoreText.format("core.protocol.frameTruncated", length))
     }
+    return DataInputStream(payload.inputStream())
+}
+
+/** Rejects a declared frame length before allocating it; oversize keeps its own exception type. */
+private fun checkedLength(length: Int): Int {
+    if (length < 0) throw ProtocolException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
+    if (length > MAX_FRAME_BYTES) {
+        throw FrameTooLargeException(CoreText.format("core.protocol.frameLengthInvalid", length, MAX_FRAME_BYTES))
+    }
+    return length
 }
 
 /**

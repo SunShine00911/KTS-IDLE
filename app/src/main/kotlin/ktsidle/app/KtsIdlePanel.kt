@@ -177,6 +177,17 @@ class KtsIdlePanel(
         accessibleContext.accessibleName = labels["panel.tabsName"]
     }
 
+    /** Callbacks waiting on each tab's latest save (a newer request carries them forward). */
+    private val saveCallbacks = mutableMapOf<EditorTab, MutableList<(WriteResult) -> Unit>>()
+
+    /**
+     * Writes currently in flight per tab (ADR-0061). While a write runs the disk is changing
+     * because of *this* window: focus checks and overwrite checks against lastKnown would
+     * mistake our own write for someone else's edit. Declared before `tabSet` because the
+     * tab-change listener wired in `init` already consults it.
+     */
+    private val writesInFlight = mutableMapOf<EditorTab, Int>()
+
     /** The documents, their headers and their typing aids, kept in step in one place. */
     private val tabSet = TabSet(tabs, labels)
 
@@ -616,7 +627,11 @@ class KtsIdlePanel(
                     var outcome: WriteResult? = null
                     saveDocument(tab) { saved ->
                         outcome = saved
-                        if (saved != WriteResult.CANCELLED) finishCloseTab(tab)
+                        if (saved == WriteResult.CANCELLED) return@saveDocument
+                        // Typed into while the write was in flight (ADR-0061): the snapshot
+                        // just saved is not the buffer any more, so ask again instead of
+                        // closing the tab and dropping the newer text.
+                        if (tab.isDirty) closeTab(tab) else finishCloseTab(tab)
                     }
                     return outcome != null && outcome != WriteResult.CANCELLED
                 }
@@ -658,7 +673,12 @@ class KtsIdlePanel(
         var outcome: Boolean? = null
         closeAll { closed ->
             outcome = closed
-            if (closed) onCloseReady()
+            if (closed) {
+                // Popup windows hold native peers; they must be disposed before the main
+                // window goes, or the JVM stays alive behind a closed frame (ADR-0061).
+                closeTypingAids()
+                onCloseReady()
+            }
         }
         return outcome ?: false
     }
@@ -673,9 +693,18 @@ class KtsIdlePanel(
         return outcome ?: false
     }
 
+    /**
+     * Generation of the closing flow (ADR-0061). Each windowClosing starts a new chain; a
+     * later chain replaces the earlier one, so cancelling the second close really cancels
+     * the first chain's deferred save continuation too.
+     */
+    private var closeGeneration = 0L
+
     private fun closeAll(onClosed: (Boolean) -> Unit) {
+        val generation = ++closeGeneration
         val tabs = tabSet.all().asReversed()
         saveTabsForClose(tabs, 0) { closed ->
+            if (generation != closeGeneration) return@saveTabsForClose
             // The window is going away and nothing will run from these again, so the
             // scratch file does not outlive the session that needed it (ADR-0033).
             if (closed) tabSet.all().forEach(::discardScratch)
@@ -699,8 +728,12 @@ class KtsIdlePanel(
             CloseChoice.SAVE -> {
                 select(tab)
                 saveDocument(tab) { saved ->
-                    if (saved == WriteResult.CANCELLED) onClosed(false)
-                    else saveTabsForClose(tabs, index + 1, onClosed)
+                    when {
+                        saved == WriteResult.CANCELLED -> onClosed(false)
+                        // Typed into during the write: ask again rather than dropping it.
+                        tab.isDirty -> saveTabsForClose(tabs, index, onClosed)
+                        else -> saveTabsForClose(tabs, index + 1, onClosed)
+                    }
                 }
             }
         }
@@ -832,7 +865,7 @@ class KtsIdlePanel(
         tab.eol = loaded.eol
         tab.encoding = loaded.encoding
         tab.savedText = source
-        tab.lastKnown = ScriptFiles.stamp(file)
+        tab.lastKnown = loaded.stamp
         // ADR-0030: the argument line is part of the document's state, so opening a file
         // brings back the line it was last run with — and nothing from the tab before it.
         tab.runArguments = runArguments.of(file)
@@ -846,7 +879,9 @@ class KtsIdlePanel(
         // ADR-0024: warm the execution process for this document now, so the first F5 does
         // not also pay the compiler start-up. ADR-0026: only if the session is idle — opening
         // a file must never move the session away from the document that last ran.
-        controller.prepare(file.absolutePath)
+        // Prewarm with the arguments the document will actually run with; warming with an
+        // empty line made the first Run rebuild the process and print a false reset banner.
+        controller.prepare(file.absolutePath, Arguments.parse(tab.runArguments))
         // ADR-0038 promised a note when a file mixes CRLF and LF, because the next save
         // rewrites every line: the status bar is where the user can still decide not to.
         statusLabel.text = openedStatus(file, loaded)
@@ -938,19 +973,20 @@ class KtsIdlePanel(
 
     private fun saveDocument(tab: EditorTab, onDone: (WriteResult) -> Unit) {
         val file = tab.file
-        if (file == null) saveDocumentAs(tab, onDone) else writeTo(tab, file, tab.encoding, onDone)
+        if (file == null) saveDocumentAs(tab, onDone = onDone) else writeTo(tab, file, tab.encoding, onDone)
     }
 
-    private fun saveDocumentAs(tab: EditorTab, onDone: (WriteResult) -> Unit) {
+    private fun saveDocumentAs(
+        tab: EditorTab,
+        encoding: ScriptEncoding = tab.encoding,
+        onDone: (WriteResult) -> Unit
+    ) {
         val chosen = chooseSaveTarget(tab.file)
-        if (chosen == null) onDone(WriteResult.CANCELLED) else writeTo(tab, ScriptFiles.withKtsExtension(chosen), tab.encoding, onDone)
+        if (chosen == null) onDone(WriteResult.CANCELLED) else writeTo(tab, ScriptFiles.withKtsExtension(chosen), encoding, onDone)
     }
 
     /** What the IO thread returns after a save: the atomicity outcome and the new stamp. */
     private data class SaveDone(val outcome: SaveOutcome, val stamp: FileStamp?)
-
-    /** Callbacks waiting on each tab's latest save (a newer request carries them forward). */
-    private val saveCallbacks = mutableMapOf<EditorTab, MutableList<(WriteResult) -> Unit>>()
 
     /**
      * Writes [tab] into [target] (ADR-0058). Prompts and snapshotting happen on the event
@@ -969,7 +1005,7 @@ class KtsIdlePanel(
         encoding: ScriptEncoding = tab.encoding,
         onDone: (WriteResult) -> Unit
     ) {
-        confirmOverwrite(tab, target) { checked ->
+        confirmOverwrite(tab, target, encoding) { checked ->
             if (checked == WriteResult.WRITTEN) beginWrite(tab, target, encoding, onDone) else onDone(checked)
         }
     }
@@ -993,9 +1029,10 @@ class KtsIdlePanel(
         val original = tab.editor.text()
         val diskText = if (original.endsWith("\n")) original else original + "\n"
         val eol = tab.eol
-        val request = nextIoRequest(tab)
+        val request = nextWriteRequest(tab)
         statusLabel.text = labels.format("panel.saving", target.name)
         val pending = PendingWrite(tab, request, target, encoding, original, diskText)
+        writesInFlight[tab] = (writesInFlight[tab] ?: 0) + 1
         documentIo.submit({
             val outcome = ScriptFiles.writeAtomically(target, diskText, eol, encoding, labels)
             SaveDone(outcome, ScriptFiles.stamp(target))
@@ -1007,9 +1044,11 @@ class KtsIdlePanel(
     private fun commitWrite(pending: PendingWrite, result: Result<SaveDone>) {
         val tab = pending.tab
         val target = pending.target
-        // A superseded write still landed on disk, but a newer request owns the tab: its
-        // completion delivers every continuation, so waiting callers never hang.
-        if (tab.ioRequest != pending.request) return
+        endWrite(tab)
+        // A superseded write still landed on disk, but a newer write owns the tab: its
+        // completion delivers every continuation, so waiting callers never hang. Read tokens
+        // are separate, so a reload during a save cannot make the save look superseded.
+        if (tab.writeRequest != pending.request) return
         if (tabSet.indexOf(tab) < 0) {
             deliverSave(tab, WriteResult.CANCELLED)
             return
@@ -1041,8 +1080,13 @@ class KtsIdlePanel(
             standardInput.remember(target, tab.stdin)
         }
         // A save is not a context switch (ADR-0026): this only reaches for an idle session.
-        controller.prepare(target.absolutePath)
+        controller.prepare(target.absolutePath, Arguments.parse(tab.runArguments))
         deliverSave(tab, WriteResult.WRITTEN)
+    }
+
+    private fun endWrite(tab: EditorTab) {
+        val left = (writesInFlight[tab] ?: 1) - 1
+        if (left <= 0) writesInFlight.remove(tab) else writesInFlight[tab] = left
     }
 
     /** Hands [outcome] to every continuation waiting on [tab]'s latest save. */
@@ -1059,8 +1103,19 @@ class KtsIdlePanel(
      * Before overwriting, checks whether someone else wrote the file since this tab read it.
      * Only for the tab's own file: saving to a fresh path cannot destroy another version.
      */
-    private fun confirmOverwrite(tab: EditorTab, target: File, onDone: (WriteResult) -> Unit) {
+    private fun confirmOverwrite(
+        tab: EditorTab,
+        target: File,
+        encoding: ScriptEncoding,
+        onDone: (WriteResult) -> Unit
+    ) {
         if (!tab.isBoundTo(target)) {
+            onDone(WriteResult.WRITTEN)
+            return
+        }
+        // Our own write is in flight (or just landed while its completion waits for the
+        // EDT): the new stamp on disk is this window's, not a third party's.
+        if ((writesInFlight[tab] ?: 0) > 0) {
             onDone(WriteResult.WRITTEN)
             return
         }
@@ -1079,7 +1134,9 @@ class KtsIdlePanel(
             OverwriteChoice.DISCARD -> onDone(WriteResult.CANCELLED)
             OverwriteChoice.SAVE_AS -> {
                 // The save happened through the other path; this call must not write again.
-                saveDocumentAs(tab) { saved ->
+                // The requested encoding travels with it: 「转存为 UTF-8」 then Save As must
+                // still convert, not quietly write the old encoding to the new file.
+                saveDocumentAs(tab, encoding) { saved ->
                     onDone(if (saved == WriteResult.CANCELLED) WriteResult.CANCELLED else WriteResult.SAVED_ELSEWHERE)
                 }
             }
@@ -1173,6 +1230,8 @@ class KtsIdlePanel(
 
     private fun checkExternalChange(tab: EditorTab) {
         if (tabSet.indexOf(tab) < 0) return
+        // Our own save is still landing: the disk is ahead of lastKnown by design (ADR-0061).
+        if ((writesInFlight[tab] ?: 0) > 0) return
         val file = tab.file ?: return
         val known = tab.lastKnown ?: return
         val now = ScriptFiles.stamp(file)
@@ -1199,9 +1258,14 @@ class KtsIdlePanel(
         }
     }
 
-    private fun nextIoRequest(tab: EditorTab): Long {
-        tab.ioRequest += 1
-        return tab.ioRequest
+    private fun nextReadRequest(tab: EditorTab): Long {
+        tab.readRequest += 1
+        return tab.readRequest
+    }
+
+    private fun nextWriteRequest(tab: EditorTab): Long {
+        tab.writeRequest += 1
+        return tab.writeRequest
     }
 
     private fun reload(tab: EditorTab) {
@@ -1209,7 +1273,7 @@ class KtsIdlePanel(
         // Reloading is destructive on its own terms, so a dirty buffer gets its own question
         // instead of being folded into the three-way prompt above.
         if (tab.isDirty && !confirmDiscardPrompt(tab)) return
-        val request = nextIoRequest(tab)
+        val request = nextReadRequest(tab)
         val revision = tab.editRevision
         val before = statusLabel.text
         val opening = labels.format("panel.opening", file.name)
@@ -1219,7 +1283,7 @@ class KtsIdlePanel(
         // Captured now: the worker only sees the snapshot, never a live tab field (ADR-0058).
         val encoding = tab.encoding
         documentIo.submit({ ScriptFiles.load(file, encoding, labels) }) { result ->
-            if (tabSet.indexOf(tab) < 0 || tab.ioRequest != request) {
+            if (tabSet.indexOf(tab) < 0 || tab.readRequest != request) {
                 restoreIfStill(opening, before)
                 return@submit
             }
@@ -1250,7 +1314,7 @@ class KtsIdlePanel(
         tab.encoding = loaded.encoding
         tab.editor.setText(source)
         tab.savedText = source
-        tab.lastKnown = ScriptFiles.stamp(file)
+        tab.lastKnown = loaded.stamp
         refreshTabTitles()
         notifyTitle()
         statusLabel.text = labels.format("panel.reloaded", file.name, loaded.encoding.label) + if (loaded.mixedEol) {
@@ -1273,13 +1337,13 @@ class KtsIdlePanel(
             return
         }
         if (tab.isDirty && !confirmDiscardPrompt(tab)) return
-        val request = nextIoRequest(tab)
+        val request = nextReadRequest(tab)
         val revision = tab.editRevision
         val before = statusLabel.text
         val opening = labels.format("panel.opening", file.name)
         statusLabel.text = opening
         documentIo.submit({ ScriptFiles.load(file, encoding, labels) }) { result ->
-            if (tabSet.indexOf(tab) < 0 || tab.ioRequest != request) {
+            if (tabSet.indexOf(tab) < 0 || tab.readRequest != request) {
                 restoreIfStill(opening, before)
                 return@submit
             }
@@ -1305,7 +1369,7 @@ class KtsIdlePanel(
             tab.eol = loaded.eol
             tab.editor.setText(loaded.text)
             tab.savedText = loaded.text
-            tab.lastKnown = ScriptFiles.stamp(file)
+            tab.lastKnown = loaded.stamp
             refreshTabTitles()
             notifyTitle()
             statusLabel.text = openedStatus(file, loaded)
@@ -1325,8 +1389,9 @@ class KtsIdlePanel(
             return
         }
         writeTo(tab, file, ScriptEncoding.UTF8) { outcome ->
-            if (outcome == WriteResult.WRITTEN) {
-                statusLabel.text = labels.format("panel.convertedUtf8", file.name)
+            if (outcome == WriteResult.WRITTEN || outcome == WriteResult.SAVED_ELSEWHERE) {
+                val target = tab.file ?: file
+                statusLabel.text = labels.format("panel.convertedUtf8", target.name)
             }
         }
     }
@@ -1818,17 +1883,23 @@ class KtsIdlePanel(
     fun submitRepl(line: String): Boolean {
         // While a script waits for input, Enter answers it — one Enter must not feed both
         // the script and the shell (ADR-0046 §5).
-        if (awaitingInput) {
-            console.appendInput(replInput.echoPrompt() + line + "\n")
-            controller.sendInput(line)
-            return true
-        }
-        if (controller.isBusy) return false
-        if (line.isBlank()) return false
+        if (awaitingInput) return answerScript(line)
+        if (controller.isBusy || line.isBlank()) return false
         console.appendInput(replInput.echoPrompt() + replInput.echoText(line) + "\n")
         controller.evaluate(line) { result ->
             runOnEdt { replInput.settle(line, incomplete = result.incomplete) }
         }
+        return true
+    }
+
+    /**
+     * Accepted only when a read is actually blocked: a second Enter racing the window's "no
+     * longer waiting" update is refused instead of queued for the script's next readLine
+     * (ADR-0061).
+     */
+    private fun answerScript(line: String): Boolean {
+        if (!controller.sendInput(line)) return false
+        console.appendInput(replInput.echoPrompt() + line + "\n")
         return true
     }
 
@@ -2327,6 +2398,18 @@ class KtsIdlePanel(
      */
     internal var printer: () -> Printer = { SystemPrinter() }
 
+    /**
+     * Runs the blocking [Printer.print] off the event thread (ADR-0061). A driver that takes
+     * seconds to start would otherwise freeze the window; tests replace this with an inline
+     * runner so their assertions stay synchronous.
+     */
+    internal var printRunner: ((() -> Unit) -> Unit) = { task ->
+        Thread(task, "kts-print").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     val printAction: Action = action(
         labels["action.print"],
         KeyStroke.getKeyStroke(KeyEvent.VK_P, menuShortcut)
@@ -2357,18 +2440,75 @@ class KtsIdlePanel(
         }
         try {
             if (!job.confirm()) return
-            job.print(document)
-            statusLabel.text = labels["panel.printSent"]
         } catch (failure: Exception) {
             reportPrintFailure(failure)
+            return
+        }
+        printRunner {
+            val failure = try {
+                job.print(document)
+                null
+            } catch (problem: Exception) {
+                problem
+            }
+            runOnEdt {
+                if (failure != null) reportPrintFailure(failure) else statusLabel.text = labels["panel.printSent"]
+            }
         }
     }
 
     /** ADR-0041: the user gets the reason in one sentence, `app.log` keeps the detail. */
     private fun reportPrintFailure(failure: Exception) {
         val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure::class.java.simpleName
-        Log.write("[print] ${failure::class.java.name}: $reason")
+        Log.write("[print] ${failure.javaClass.name}: $reason")
         reportError(labels.format("panel.printFailed", reason))
+    }
+
+    /**
+     * The text component outside the editor that holds the keyboard, when it is one of the
+     * secondary inputs (shell line, find fields). Edit-menu verbs must act on what the user is
+     * looking at, not always on the script behind it (ADR-0061).
+     */
+    private fun auxiliaryText(): JTextComponent? {
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner as? JTextComponent ?: return null
+        val secondary = SwingUtilities.isDescendingFrom(owner, replInput) || SwingUtilities.isDescendingFrom(owner, find.bar)
+        return if (secondary) owner else null
+    }
+
+    private fun editUndo() {
+        val target = auxiliaryText()
+        when {
+            target == null -> currentTab().editor.undo()
+            target === replInput.textComponent() -> replInput.undoEdit()
+        }
+    }
+
+    private fun editRedo() {
+        val target = auxiliaryText()
+        when {
+            target == null -> currentTab().editor.redo()
+            target === replInput.textComponent() -> replInput.redoEdit()
+        }
+    }
+
+    private fun editCut() {
+        val target = auxiliaryText()
+        if (target != null) target.cut() else currentTab().editor.cut()
+    }
+
+    private fun editCopy() {
+        val target = auxiliaryText()
+        if (target != null) target.copy() else currentTab().editor.copy()
+    }
+
+    private fun editPaste() {
+        val target = auxiliaryText()
+        if (target != null) target.paste() else currentTab().editor.paste()
+    }
+
+    private fun editSelectAll() {
+        val target = auxiliaryText()
+        if (target != null) target.selectAll() else currentTab().editor.selectAll()
     }
 
     private fun buildMenuBar(): JMenuBar {
@@ -2401,16 +2541,16 @@ class KtsIdlePanel(
         })
 
         val editMenu = JMenu(labels["mainMenu.edit"]).apply {
-            add(item(action(labels["mainMenu.undo"], KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { currentTab().editor.undo() }))
-            add(item(action(labels["mainMenu.redo"], KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { currentTab().editor.redo() }))
+            add(item(action(labels["mainMenu.undo"], KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut)) { editUndo() }))
+            add(item(action(labels["mainMenu.redo"], KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut)) { editRedo() }))
             addSeparator()
-            add(item(action(labels["mainMenu.cut"], KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { currentTab().editor.cut() }))
-            add(item(action(labels["mainMenu.copy"], KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { currentTab().editor.copy() }))
-            add(item(action(labels["mainMenu.paste"], KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { currentTab().editor.paste() }))
+            add(item(action(labels["mainMenu.cut"], KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcut)) { editCut() }))
+            add(item(action(labels["mainMenu.copy"], KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcut)) { editCopy() }))
+            add(item(action(labels["mainMenu.paste"], KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcut)) { editPaste() }))
             add(
                 item(
                     action(labels["mainMenu.selectAll"], KeyStroke.getKeyStroke(KeyEvent.VK_A, shortcut)) {
-                        currentTab().editor.selectAll()
+                        editSelectAll()
                     }
                 )
             )

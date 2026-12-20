@@ -77,7 +77,12 @@ internal class SwingCompletionView(private val labels: AppText = UiText.current)
     }
 
     override fun hide() {
-        window?.isVisible = false
+        // Dispose, not just hide: a hidden JWindow keeps its native peer alive, and keeping
+        // one around is exactly what stops the JVM from exiting after the main window closes
+        // (ADR-0061). The next show builds a fresh one from the same model.
+        window?.dispose()
+        window = null
+        list = null
     }
 
     private fun createWindow(): JWindow {

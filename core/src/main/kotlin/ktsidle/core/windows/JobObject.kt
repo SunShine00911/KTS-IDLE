@@ -46,6 +46,9 @@ class JobObject private constructor(
         }
     }
 
+    /** Terminates every process in the job, including grandchildren the script started. */
+    fun terminate(exitCode: Int = 1): Boolean = kernel32.TerminateJobObject(handle, exitCode)
+
     /**
      * Closing the last handle is what triggers the kill, so this is not a tidy-up call: it
      * terminates every process still in the job.
@@ -142,6 +145,7 @@ class JobObject private constructor(
         fun CreateJobObjectW(attributes: Pointer?, name: WString?): Pointer?
         fun SetInformationJobObject(job: Pointer, infoClass: Int, info: Pointer, length: Int): Boolean
         fun AssignProcessToJobObject(job: Pointer, process: Pointer): Boolean
+        fun TerminateJobObject(job: Pointer, exitCode: Int): Boolean
         fun OpenProcess(desiredAccess: Int, inheritHandle: Boolean, processId: Int): Pointer?
         fun CloseHandle(handle: Pointer): Boolean
         fun GetLastError(): Int
@@ -163,6 +167,21 @@ object ChildJob {
     @Volatile private var job: JobObject? = null
     @Volatile private var created = false
     private val lock = Any()
+
+    /**
+     * A job of the child's own, so stopping that child can terminate its process tree without
+     * touching any other execution process. Null when the job is unavailable or Windows
+     * refuses a second (nested) job — the shared job still protects against a parent crash.
+     */
+    fun isolate(process: Process): JobObject? {
+        val own = JobObject.create() ?: return null
+        return if (runCatching { own.assign(process.pid()) }.getOrDefault(false)) {
+            own
+        } else {
+            own.close()
+            null
+        }
+    }
 
     /** @return true when the process is now protected; false means only the old defenses apply. */
     fun assign(process: Process): Boolean {

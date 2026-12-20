@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
+import ktsidle.core.Log
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
@@ -232,16 +233,24 @@ internal class FindInFilesPanel(
         val regex = regexBox.isSelected
         val recurse = recurseBox.isSelected
         worker().execute {
-            val outcome = SearchInFiles().run(
-                root, glob, query, caseSensitive, wholeWord, regex, recurse,
-                cancel = { generation != searchGeneration || cancelled.get() },
-                onBatch = { batch ->
-                    SwingUtilities.invokeLater {
-                        if (generation == searchGeneration && searching) append(batch, root)
-                    }
-                },
-                labels = labels
-            )
+            // Every way out of the search — including a malformed glob or an Error — must reach
+            // finish(): an exception that kills the worker leaves the button stuck on "Cancel"
+            // and the window saying "Searching…" forever (ADR-0061).
+            val outcome = try {
+                SearchInFiles().run(
+                    root, glob, query, caseSensitive, wholeWord, regex, recurse,
+                    cancel = { generation != searchGeneration || cancelled.get() },
+                    onBatch = { batch ->
+                        SwingUtilities.invokeLater {
+                            if (generation == searchGeneration && searching) append(batch, root)
+                        }
+                    },
+                    labels = labels
+                )
+            } catch (failure: Throwable) {
+                Log.write("[find] search failed: ${failure::class.java.name}: ${failure.message}")
+                SearchOutcome(error = labels.format("files.searchFailed", failure.message ?: failure::class.java.simpleName))
+            }
             SwingUtilities.invokeLater { if (generation == searchGeneration) finish(outcome) }
         }
     }

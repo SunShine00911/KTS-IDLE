@@ -47,9 +47,15 @@ class RecentFiles(
      */
     fun prune(): List<File> {
         val all = list()
-        val alive = all.filter { it.isFile }
-        if (alive.size != all.size) save(alive)
-        return alive
+        // Only a file missing from an existing folder is proof of deletion. A path whose
+        // folder is unreachable (unmounted drive, offline share) is kept in the store: one
+        // save while the drive is away must not erase the entry for good.
+        val gone = all.filter { !it.isFile && it.parentFile?.exists() == true }
+        if (gone.isNotEmpty()) {
+            val keep = all.filterNot { it in gone }
+            save(keep)
+        }
+        return all.filter { it.isFile }
     }
 
     private fun save(files: List<File>) {

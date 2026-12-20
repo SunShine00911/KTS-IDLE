@@ -4,6 +4,7 @@ import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
 
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
@@ -69,9 +70,31 @@ object ScriptCodec {
         encoding: ScriptEncoding? = null,
         text: AppText = UiText.current
     ): LoadedScript {
-        val bytes = file.readBytes()
-        return if (encoding == null) probe(file, bytes, text) else decode(file, bytes, encoding, text)
+        // Stamp before and after the bytes are read. An editor/git write between the two is
+        // a different version than the stamp would claim, and the next save would overwrite
+        // it silently; a stable pair is what makes the loaded text and its stamp one snapshot.
+        repeat(READ_ATTEMPTS) {
+            val before = ScriptFiles.stamp(file)
+            // Refuse before allocating: `readBytes` on a multi-gigabyte file is an OOM that no
+            // caller can catch as a failure and keep running (ADR-0061).
+            val size = file.length()
+            if (size > MAX_SCRIPT_BYTES) {
+                throw IOException(text.format("files.tooLarge", size, MAX_SCRIPT_BYTES))
+            }
+            val bytes = file.readBytes()
+            val after = ScriptFiles.stamp(file)
+            if (before != null && before == after) {
+                val loaded = if (encoding == null) probe(file, bytes, text) else decode(file, bytes, encoding, text)
+                return loaded.copy(stamp = after)
+            }
+        }
+        throw IOException(text["files.changedWhileReading"])
     }
+
+    private const val READ_ATTEMPTS = 3
+
+    /** Upper bound for a script the window will open or a search will read. */
+    private const val MAX_SCRIPT_BYTES = 32L * 1024 * 1024
 
     /** The bytes for [source]: the file's line endings, then its encoding, then its BOM. */
     fun bytesFor(
@@ -140,6 +163,15 @@ object ScriptCodec {
 
     /** One encoding, taken as the answer: what the reopen menu and the tab's own reads use. */
     private fun decode(file: File, bytes: ByteArray, encoding: ScriptEncoding, locale: AppText): LoadedScript {
+        // A UTF-16 file with the opposite endianness' BOM decodes "successfully" into a
+        // swapped, BOM-as-character string with no NUL to catch it: refuse it instead, or
+        // the next save would overwrite the file with the same mojibake.
+        if (encoding == ScriptEncoding.UTF16LE || encoding == ScriptEncoding.UTF16BE) {
+            val marked = ScriptEncoding.bomOf(bytes)
+            if (marked != null && marked != encoding) {
+                throw undecodable(file, locale.format("codec.bomMismatch", marked.label, encoding.label), locale)
+            }
+        }
         val decoded = tryDecode(stripBom(bytes, encoding), encoding)
             ?: throw undecodable(file, locale.format("codec.cannotDecode", encoding.label), locale)
         return checked(file, decoded, encoding, locale)

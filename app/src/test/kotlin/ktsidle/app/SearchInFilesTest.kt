@@ -2,6 +2,7 @@ package ktsidle.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -263,6 +264,40 @@ class SearchInFilesTest {
         assertTrue(outcome.hits.isEmpty())
         assertTrue(outcome.error!!.contains("@1"), outcome.error)
         assertEquals(0, outcome.scannedFiles, "nothing should be read when the pattern does not compile")
+    }
+
+    @Test
+    fun `a broken glob is reported instead of taking the worker down`() {
+        write("a.kts", "needle\n")
+
+        val outcome = search("needle", glob = "[")
+
+        assertTrue(outcome.hits.isEmpty())
+        assertNotNull(outcome.error, "a malformed glob must come back as a reported error")
+        assertEquals(0, outcome.scannedFiles)
+    }
+
+    @Test
+    fun `an empty glob is refused rather than matching every file`() {
+        write("a.kts", "needle\n")
+        write("b.txt", "needle\n")
+
+        val outcome = search("needle", glob = "   ")
+
+        assertTrue(outcome.hits.isEmpty())
+        assertNotNull(outcome.error)
+        assertEquals(0, outcome.scannedFiles)
+    }
+
+    @Test
+    fun `cancel is noticed inside one large file, not just between files`() {
+        write("big.kts", (1..2_000).joinToString("") { "needle $it\n" })
+        var polls = 0
+
+        val outcome = search("needle") { polls++; polls > 1 }
+
+        assertTrue(outcome.cancelled)
+        assertTrue(outcome.hits.size < 2_000, "the rest of the file should not have been scanned")
     }
 
     @Test

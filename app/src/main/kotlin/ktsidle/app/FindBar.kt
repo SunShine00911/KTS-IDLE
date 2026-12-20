@@ -85,8 +85,10 @@ class FindBar(private val labels: AppText = UiText.current) : JPanel(BorderLayou
             override fun removeUpdate(e: DocumentEvent) = onQueryChanged()
             override fun changedUpdate(e: DocumentEvent) = onQueryChanged()
         }
+        // Only the query and the options define the match set. Editing the replacement text
+        // is not a new search: listening to it reset the current match index to "none", so
+        // the first Replace after typing a replacement only jumped to the match it skipped.
         queryField.document.addDocumentListener(watcher)
-        replaceField.document.addDocumentListener(watcher)
         caseBox.addActionListener { onQueryChanged() }
         wordBox.addActionListener { onQueryChanged() }
         regexBox.addActionListener { onQueryChanged() }

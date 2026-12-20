@@ -85,6 +85,16 @@ class ArgumentsTest {
     }
 
     @Test
+    fun `a quoted value can end with a backslash by doubling it before the closing quote`() {
+        assertEquals(listOf("C:\\My Docs\\"), Arguments.parse("\"C:\\My Docs\\\\\""))
+    }
+
+    @Test
+    fun `a backslash before the closing quote escapes the quote rather than the backslash`() {
+        assertEquals(listOf("C:\\My Docs\""), Arguments.parse("\"C:\\My Docs\\\""))
+    }
+
+    @Test
     fun `a dangling backslash is kept rather than dropped`() {
         assertEquals(listOf("a\\"), Arguments.parse("a\\"))
     }

@@ -52,7 +52,11 @@ internal object CodeContext {
         var line = 0
         while (index < prefix.length) {
             if (literal < skipped.size && index >= skipped[literal].first) {
-                index = skipped[literal].last + 1
+                // A literal can span lines (raw string, block comment): its newlines still
+                // advance the line counter, or every later brace gets the wrong header.
+                val end = skipped[literal].last + 1
+                line = countNewlines(prefix, index, end, line)
+                index = end
                 literal++
                 continue
             }
@@ -64,6 +68,14 @@ internal object CodeContext {
             index++
         }
         return stack.toList()
+    }
+
+    private fun countNewlines(text: String, from: Int, end: Int, start: Int): Int {
+        var line = start
+        for (position in from until end) {
+            if (text[position] == '\n') line++
+        }
+        return line
     }
 
     /**

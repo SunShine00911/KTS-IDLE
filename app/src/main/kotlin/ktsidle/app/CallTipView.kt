@@ -49,7 +49,11 @@ internal class SwingCallTipView : CallTipView {
     }
 
     override fun hide() {
-        window?.isVisible = false
+        // Dispose so the popup's native peer does not keep the JVM alive after the window
+        // closes; show builds a new popup the next time a tip is needed (ADR-0061).
+        window?.dispose()
+        window = null
+        label = null
     }
 
     private fun createWindow(): JWindow {

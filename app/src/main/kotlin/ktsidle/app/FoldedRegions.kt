@@ -75,7 +75,10 @@ internal class FoldedRegions(
     fun close() {
         val region = open ?: return
         if (region.pending.isNotEmpty()) {
-            region.buffer.add(ConsoleLine(region.pending.toString(), region.pendingStyle))
+            // Output that never ended with a newline still has to end its line in the console:
+            // otherwise the next diagnostic or page footer is glued onto the same row (ADR-0061).
+            val text = region.pending.toString().let { if (it.endsWith("\n")) it else "$it\n" }
+            region.buffer.add(ConsoleLine(text, region.pendingStyle))
             region.pending.setLength(0)
         }
         sync(region)
@@ -98,12 +101,10 @@ internal class FoldedRegions(
         }
         val previous = region.rendered
 
-        // The unfinished line sits after the rendered ones; take it out before comparing.
-        if (region.pendingShown.isNotEmpty()) {
-            document.remove(region.start + region.renderedLength, region.pendingShown.length)
-            region.pendingShown = ""
-        }
-
+        // The unfinished line is no longer taken out and re-inserted as a whole: an output line
+        // without newlines arrives in many chunks, and rewriting the growing pending text on
+        // every chunk was quadratic in its length (ADR-0061). The diff below only touches the
+        // rendered lines; the pending text then grows in place, or is replaced if it reset.
         var prefix = 0
         while (prefix < previous.size && prefix < shown.size && previous[prefix] == shown[prefix]) prefix++
         var suffix = 0
@@ -123,15 +124,30 @@ internal class FoldedRegions(
         }
         region.rendered = shown
 
-        val pendingNow = region.pending.toString()
-        if (pendingNow.isNotEmpty()) {
-            document.insertString(region.start + region.renderedLength, pendingNow, attributes(region.pendingStyle))
-            region.pendingShown = pendingNow
-        }
+        updatePending(region)
         // Other regions hold absolute offsets too. A fold, expansion or squeeze changed this
         // region's length, so everything after it moves by the same amount; otherwise the next
         // sync would splice at a stale offset (and can throw BadLocationException).
         shiftFollowing(region, region.length - before)
+    }
+
+    /**
+     * Brings the document's pending tail in line with the model. The pending text sits right
+     * after the rendered lines and has just been shifted there by the rendered diff.
+     */
+    private fun updatePending(region: Region) {
+        val pendingNow = region.pending.toString()
+        val old = region.pendingShown
+        if (pendingNow == old) return
+        val base = region.start + region.renderedLength
+        if (pendingNow.startsWith(old)) {
+            val added = pendingNow.substring(old.length)
+            if (added.isNotEmpty()) document.insertString(base + old.length, added, attributes(region.pendingStyle))
+        } else {
+            if (old.isNotEmpty()) document.remove(base, old.length)
+            if (pendingNow.isNotEmpty()) document.insertString(base, pendingNow, attributes(region.pendingStyle))
+        }
+        region.pendingShown = pendingNow
     }
 
     private fun shiftFollowing(region: Region, delta: Int) {
@@ -293,8 +309,23 @@ internal class FoldedRegions(
 
     /** The document lost its first [cut] characters; folded regions move with their text. */
     fun cutPrefix(cut: Int) {
-        regions.removeAll { it.start + it.length <= cut }
-        regions.forEach { region -> region.start = (region.start - cut).coerceAtLeast(0) }
+        // A region that started before the cut cannot be tracked any more: its offsets and
+        // rendered lengths described text that is no longer there. Dropping it (rather than
+        // clamping `start` to 0 with the old length) prevents a later sync from splicing at
+        // offsets outside the document (ADR-0061). Callers avoid partial cuts with [safeCut].
+        regions.removeAll { it.start < cut }
+        regions.forEach { region -> region.start -= cut }
         if (open != null && open !in regions) open = null
+    }
+
+    /**
+     * Largest offset not greater than [cut] that does not fall inside a remembered region.
+     * Cutting through a region would leave a live region whose text is half gone, so the
+     * trimmer asks for a boundary it can actually use.
+     */
+    fun safeCut(cut: Int): Int {
+        if (cut <= 0) return 0
+        val inside = regions.firstOrNull { cut > it.start && cut < it.start + it.length } ?: return cut
+        return inside.start
     }
 }

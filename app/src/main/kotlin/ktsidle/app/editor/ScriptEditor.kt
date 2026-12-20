@@ -234,7 +234,13 @@ class ScriptEditor(
             contextStrip.isVisible = false
             return
         }
-        val headers = CodeContext.headers(textPane.text, lineOf(textPane.caretPosition))
+        // Only the lines above the caret matter, so copy just that prefix instead of the
+        // whole document on every keystroke (ADR-0061).
+        val caretLine = lineOf(textPane.caretPosition)
+        val root = textPane.document.defaultRootElement
+        val lineStart = root.getElement((caretLine - 1).coerceIn(0, root.elementCount - 1)).startOffset
+        val prefix = textPane.document.getText(0, lineStart)
+        val headers = CodeContext.headers(prefix, caretLine)
         if (headers.isEmpty()) {
             contextStrip.isVisible = false
             return
@@ -463,10 +469,15 @@ class ScriptEditor(
     fun findResult(query: String, options: Search.Options, labels: AppText = this.labels): Search.Result =
         Search.find(text(), query, options, labels)
 
-    /** Paints every match; marks live in the highlighter, never in the document. */
+    /**
+     * Paints every match; marks live in the highlighter, never in the document.
+     *
+     * Capped like the console's marks: a single-character query in a large file otherwise
+     * adds tens of thousands of highlights on the EDT.
+     */
     fun showMatches(ranges: List<IntRange>) {
         clearMatchMarks()
-        ranges.forEach { range ->
+        ranges.take(MAX_MATCH_MARKS).forEach { range ->
             val tag = textPane.highlighter.addHighlight(range.first, range.last + 1, matchPainter)
             matchMarks += Mark(tag, range.first until range.last + 1)
         }
@@ -1093,27 +1104,65 @@ class ScriptEditor(
      * Inserts [closer], first moving the line to its block's column when the line holds only
      * whitespace.
      *
-     * The re-indent goes through [withoutRecording]: it is a correction of what Enter
-     * inserted, not something the user typed, and making it its own undo step would mean two
-     * presses to take back one keystroke. Undo therefore removes the character and leaves the
-     * line at the new indentation.
+     * The re-indent and the closer land as **one recorded replacement**: undoing a silent
+     * re-indent first and then an insert left the undo history with an offset and length from
+     * before the silent edit, so the next Ctrl+Z deleted unrelated characters.
      */
     private fun insertCloser(closer: Char) {
         val caret = textPane.caretPosition
         val indent = IndentationPolicy.indentForCloser(textPane.text, caret, closer)
         if (indent != null) {
-            val lineStart = textPane.document.defaultRootElement
-                .getElement(textPane.document.defaultRootElement.getElementIndex(caret)).startOffset
-            val current = textPane.text.substring(lineStart, caret)
+            val document = textPane.document
+            val root = document.defaultRootElement
+            val lineStart = root.getElement(root.getElementIndex(caret)).startOffset
+            val current = document.getText(lineStart, caret - lineStart)
             if (current != indent) {
-                withoutRecording {
-                    textPane.document.remove(lineStart, current.length)
-                    textPane.document.insertString(lineStart, indent, null)
-                }
-                textPane.caretPosition = lineStart + indent.length
+                replaceRangeRecorded(lineStart, current.length, indent + closer, labels["editor.indentLabel"])
+                textPane.caretPosition = lineStart + indent.length + 1
+                return
             }
         }
         textPane.replaceSelection(closer.toString())
+    }
+
+    /** Replaces [length] characters at [start] as one undoable step, cleaning no typing run. */
+    private fun replaceRangeRecorded(start: Int, length: Int, replacement: String, label: String) {
+        typingRun = null
+        val before = textPane.document.getText(start, length)
+        withoutRecording {
+            textPane.document.remove(start, length)
+            textPane.document.insertString(start, replacement, null)
+        }
+        undoManager.addEdit(RangeEdit(start, before, replacement, label))
+    }
+
+    /** One small recorded replacement; used where a programmatic correction must stay atomic. */
+    private inner class RangeEdit(
+        private val start: Int,
+        private val before: String,
+        private val after: String,
+        private val label: String
+    ) : AbstractUndoableEdit() {
+        override fun getPresentationName(): String = label
+
+        override fun undo() {
+            super.undo()
+            apply(before)
+        }
+
+        override fun redo() {
+            super.redo()
+            apply(after)
+        }
+
+        private fun apply(text: String) {
+            typingRun = null
+            withoutRecording {
+                textPane.document.remove(start, after.length)
+                textPane.document.insertString(start, text, null)
+            }
+            textPane.caretPosition = (start + text.length).coerceAtMost(textPane.document.length)
+        }
     }
 
     /** Shift+Tab removes one indent unit (or the equivalent spaces) from the caret's line. */
@@ -1127,7 +1176,9 @@ class ScriptEditor(
         } catch (_: BadLocationException) {
             return
         }
-        val removable = line.take(indentStyle.width).count { it == ' ' }
+        // Only the contiguous run of leading spaces counts: counting spaces anywhere in the
+        // first `width` characters ate the identifier on a line like `x = 1`.
+        val removable = line.takeWhile { it == ' ' }.length.coerceAtMost(indentStyle.width)
         if (removable == 0) return
         try {
             document.remove(lineStart, removable)
@@ -1215,6 +1266,9 @@ class ScriptEditor(
      */
     private fun updateBracketMatch() {
         clearBracketMarks()
+        // Cheap character check before materialising the document text: ordinary caret moves
+        // next to no bracket must not pay for a full text copy and lex.
+        if (!nextToBracket()) return
         val pair = BracketMatch.pairAround(text(), textPane.caretPosition) ?: return
         listOf(pair.first, pair.second).forEach { offset ->
             runCatching {
@@ -1222,6 +1276,18 @@ class ScriptEditor(
                 bracketMarks += Mark(tag, offset until offset + 1)
             }
         }
+    }
+
+    private fun nextToBracket(): Boolean {
+        val document = textPane.document
+        val caret = textPane.caretPosition
+        return isBracketAt(document, caret - 1) || isBracketAt(document, caret)
+    }
+
+    private fun isBracketAt(document: javax.swing.text.Document, offset: Int): Boolean {
+        if (offset < 0 || offset >= document.length) return false
+        val char = runCatching { document.getText(offset, 1) }.getOrNull()?.firstOrNull() ?: return false
+        return char in "([{)]}"
     }
 
     private fun clearBracketMarks() = clearMarks(bracketMarks)
@@ -1283,5 +1349,6 @@ class ScriptEditor(
 
     private companion object {
         const val HIGHLIGHT_DELAY_MS = 250
+        const val MAX_MATCH_MARKS = 2_000
     }
 }

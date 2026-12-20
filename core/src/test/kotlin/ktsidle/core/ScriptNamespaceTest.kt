@@ -284,6 +284,29 @@ class ScriptNamespaceTest {
     }
 
     @Test
+    fun `resolving a member never calls a plain zero-argument method`() {
+        val fresh = DefaultKtsSession()
+        val path = tempPath("getter-only")
+        val marker = "ktsidle.namespace.probe"
+        System.clearProperty(marker)
+        try {
+            val source = "class Probe { fun act(): Int { System.setProperty(\"$marker\", \"yes\"); return 7 };" +
+                " val label: String get() = \"ok\" }"
+            assertTrue(fresh.executeScript(source, path).errors.isEmpty())
+            assertTrue(fresh.executeScript("val probe = Probe()", path).errors.isEmpty())
+
+            assertTrue(fresh.complete("probe.act").isEmpty(), "a bare zero-argument method is not a property")
+            assertNull(System.getProperty(marker), "completion executed user code")
+
+            assertTrue(fresh.complete("probe.label").isNotEmpty(), "a real getter property must still resolve")
+            assertNull(System.getProperty(marker), "reading a property must not run act()")
+            assertTrue("label" in fresh.complete("probe"), "the property must be offered: ${fresh.complete("probe")}")
+        } finally {
+            System.clearProperty(marker)
+        }
+    }
+
+    @Test
     fun `a property is not callable`() {
         assertNull(session.callTip("greeting"))
     }

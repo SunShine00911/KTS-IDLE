@@ -608,4 +608,153 @@ class PanelAsyncIoTest : PanelFixture() {
         assertEquals(2, onEdt { panel.tabCount() }, "the blank placeholder must be filled, not left beside a third tab")
         assertTrue(onEdt { panel.currentTab().isBoundTo(second) })
     }
+
+    // ---- audit regressions (ADR-0061) ---------------------------------------
+
+    @Test
+    fun `a read during a save does not take the save completion`() {
+        val io = ManualExecutor()
+        val fake = session(stdout = "ran\n")
+        val panel = panel(io, fake)
+        val file = File(dir, "both.kts").apply { writeText("old\n") }
+        loadNow(panel, io, file)
+        onEdt { panel.setScriptText("new\n") }
+        panel.confirmDiscardPrompt = { true }
+
+        onEdt { panel.runCurrentScript() }
+        assertEquals(1, io.pending())
+        onEdt { panel.reopenAs(ScriptEncoding.UTF8) }
+        assertEquals(2, io.pending(), "a read is its own job, not a replacement for the write token")
+
+        onEdt { io.runNext() }
+
+        assertEquals("new\n", file.readText())
+        assertEquals(listOf("new\n"), fake.scripts, "the run waits on the save, not on the read started later")
+    }
+
+    @Test
+    fun `typing during a close save asks again instead of closing`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val file = File(dir, "close-typing.kts").apply { writeText("old\n") }
+        loadNow(panel, io, file)
+        val tab = onEdt { panel.currentTab() }
+        onEdt { panel.setScriptText("first") }
+        panel.confirmClosePrompt = { CloseChoice.SAVE }
+
+        onEdt { panel.closeTab(tab) }
+        assertEquals(1, io.pending())
+        onEdt { panel.setScriptText("typed after close") }
+        onEdt { io.runNext() }
+
+        assertTrue(onEdt { panel.currentTab() === tab }, "newer text must not be dropped by closing the tab")
+        assertEquals(1, io.pending(), "the still-dirty tab is being saved again")
+        onEdt { io.runNext() }
+
+        assertFalse(onEdt { panel.currentTab() === tab })
+        assertEquals("typed after close\n", file.readText())
+    }
+
+    @Test
+    fun `cancelling a second close cancels the first chain's pending save`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val file = File(dir, "close-cancel.kts").apply { writeText("old\n") }
+        loadNow(panel, io, file)
+        onEdt { panel.setScriptText("changed") }
+        var choice = CloseChoice.SAVE
+        panel.confirmClosePrompt = { choice }
+        var ready = 0
+        panel.onCloseReady = { ready++ }
+
+        assertFalse(onEdt { panel.confirmQuit() })
+        assertEquals(1, io.pending())
+        choice = CloseChoice.CANCEL
+        assertFalse(onEdt { panel.confirmQuit() })
+
+        onEdt { io.runNext() }
+
+        assertEquals(0, ready, "the cancelled second close must silence the first chain's continuation")
+        assertTrue(onEdt { panel.currentTab().isBoundTo(file) }, "the window was not closed")
+    }
+
+    @Test
+    fun `the stamp recorded by an open is the one taken with the read`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val file = File(dir, "raced.kts").apply { writeText("one\n") }
+
+        onEdt { panel.loadScript(file) }
+        assertTrue(io.runNext(), "the read ran on the worker thread; its completion is still queued")
+        file.writeText("two\n")
+        drainEdt()
+
+        var asked = 0
+        panel.externalChangePrompt = { asked++ ; ExternalChangeChoice.KEEP }
+        onEdt { panel.checkExternalChanges() }
+
+        assertEquals(1, asked, "the bytes read were 'one', so the later 'two' is an external change")
+    }
+
+    @Test
+    fun `our own save landing is not treated as an external change`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val file = File(dir, "own-save.kts").apply { writeText("old\n") }
+        loadNow(panel, io, file)
+        onEdt { panel.setScriptText("changed") }
+        onEdt { panel.saveScript() }
+        assertEquals(1, io.pending())
+        // The disk changes while our own write is still queued; the check must not mistake
+        // that for a third-party edit (ADR-0061).
+        file.writeText("someone else\n")
+        var asked = 0
+        panel.externalChangePrompt = { asked++ ; ExternalChangeChoice.KEEP }
+        onEdt { panel.checkExternalChanges() }
+
+        assertEquals(0, asked, "our own write is in flight, so the disk is not someone else's")
+        onEdt { io.runNext() }
+        assertEquals("changed\n", file.readText())
+    }
+
+    @Test
+    fun `convert to utf8 through save as writes the new file in utf8`() {
+        val io = ManualExecutor()
+        val panel = panel(io)
+        val text = "val 答案 = 1\n"
+        val file = File(dir, "legacy-as.kts").apply { writeBytes(text.toByteArray(Charset.forName("GB18030"))) }
+        panel.encodingPrompt = { _, _ -> true }
+        loadNow(panel, io, file)
+        val other = File(dir, "converted-as.kts")
+        panel.chooseSaveTarget = { other }
+        file.writeText("someone else\n")
+        panel.overwritePrompt = { _, _ -> OverwriteChoice.SAVE_AS }
+
+        onEdt { panel.convertToUtf8() }
+        assertEquals(1, io.pending())
+        onEdt { io.runNext() }
+
+        assertEquals(text, other.readText(Charsets.UTF_8))
+        assertEquals(ScriptEncoding.UTF8, onEdt { panel.currentTab().encoding })
+        assertTrue("已转存为 UTF-8" in statusLine(panel), statusLine(panel))
+    }
+
+    @Test
+    fun `opening a document prepares the session with its stored arguments`() {
+        val settings = MemorySettings()
+        val file = File(dir, "args-open.kts").apply { writeText("println(1)\n") }
+        RunArguments(settings).remember(file, "--flag value")
+        val fake = session()
+        val panel = KtsIdlePanel(
+            fake,
+            direct,
+            RunArguments(settings),
+            StandardInput(settings),
+            documentIo = DocumentIo(direct)
+        )
+
+        onEdt { panel.loadScript(file) }
+
+        assertEquals(file.absolutePath to listOf("--flag", "value"), fake.prepared)
+    }
 }

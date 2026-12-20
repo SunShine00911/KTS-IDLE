@@ -189,6 +189,35 @@ class FramesTest {
     }
 
     @Test
+    fun `parent frames carry requests and read replies in order on one stream`() {
+        val bytes = ByteArrayOutputStream()
+        Frames.writeRequest(bytes, EvalRequest(RequestKind.Evaluate, 12, "1 + 1", null, ""))
+        Frames.writeReadResponse(bytes, ReadResponse(12, line = "hello", eof = false))
+        Frames.writeRequest(bytes, EvalRequest(RequestKind.Reset, 13, null))
+
+        val input = ByteArrayInputStream(bytes.toByteArray())
+        val first = Frames.readParentFrame(input) as ParentFrame.Request
+        val second = Frames.readParentFrame(input) as ParentFrame.ReadReply
+        val third = Frames.readParentFrame(input) as ParentFrame.Request
+
+        assertEquals(12, first.request.requestId)
+        assertEquals(RequestKind.Evaluate, first.request.kind)
+        assertEquals(ReadResponse(12, "hello", false), second.response)
+        assertEquals(RequestKind.Reset, third.request.kind)
+        assertNull(Frames.readParentFrame(input))
+    }
+
+    @Test
+    fun `an unknown parent frame tag is a protocol error`() {
+        // Length 1, tag 9: neither a request nor a read reply.
+        val bytes = byteArrayOf(0, 0, 0, 1, 9)
+
+        assertThrows(ProtocolException::class.java) {
+            Frames.readParentFrame(ByteArrayInputStream(bytes))
+        }
+    }
+
+    @Test
     fun `frame length prefix matches the payload`() {
         val bytes = encode { HostFrames.writeResponse(it, response(value = "abc")) }
         val declared = ((bytes[0].toInt() and 0xFF) shl 24) or

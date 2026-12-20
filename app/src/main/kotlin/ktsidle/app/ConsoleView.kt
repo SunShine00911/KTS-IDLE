@@ -99,7 +99,7 @@ class ConsoleView(
     private val menu = ConsoleMenu(
         pane = textPane,
         folded = folded,
-        copyToClipboard = ::copyToClipboard,
+        copyToClipboard = { text -> copyToClipboard(text) },
         onJump = { target -> onJumpRequested?.invoke(target) },
         onSave = { onSaveRequested?.invoke() },
         strings = labels
@@ -250,9 +250,12 @@ class ConsoleView(
     /** Test seam: selects a range the way dragging over the output would. */
     internal fun selectRange(from: Int, to: Int) = textPane.select(from, to)
 
-    private fun copyToClipboard(text: String) {
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-    }
+    /** Test seam: the caret offset, to prove streaming does not move a reader's selection. */
+    internal fun caretPosition(): Int = textPane.caretPosition
+
+    /** Test seam: the current selection, or null when the caret is collapsed. */
+    internal fun selectionRange(): IntRange? =
+        if (textPane.selectionStart == textPane.selectionEnd) null else textPane.selectionStart until textPane.selectionEnd
 
     /** Test seam: the switch the user would click, so the menu item's state moves too. */
     internal fun setFoldingForTest(enabled: Boolean) = menu.setFoldingForTest(enabled)
@@ -285,7 +288,10 @@ class ConsoleView(
                 .map { it.range.first }
                 .toList()
             if (starts.size <= keep) return@runOnEdt
-            val cut = starts[starts.size - keep]
+            // Never slice through a folded region: half a region would keep offsets and
+            // rendered lengths that no longer match the document (ADR-0061).
+            val cut = folded.safeCut(starts[starts.size - keep])
+            if (cut <= 0) return@runOnEdt
             document.remove(0, cut)
             // Folded regions move with their text; the ones that were cut are gone with it.
             folded.cutPrefix(cut)
@@ -334,27 +340,35 @@ class ConsoleView(
             return
         }
         if (head.stream != null) {
-            folded.append(head.text.substring(head.from), head.stream)
-            textPane.caretPosition = textPane.document.length
-            appendNextChunk()
+            // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
+            // in the same way, and pending text that never gets a newline is the worst case
+            // for both the layout and the old remove-and-reinsert sync (ADR-0061).
+            val follow = followingTail(textPane)
+            val end = chunkEnd(head.text, head.from)
+            folded.append(head.text.substring(head.from, end), head.stream)
+            restoreTail(textPane, follow)
+            if (end < head.text.length) {
+                pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
+                SwingUtilities.invokeLater { appendNextChunk() }
+            } else {
+                appendNextChunk()
+            }
             return
         }
         val diagnostic = head.diagnostic
         if (diagnostic != null) {
+            val follow = followingTail(textPane)
             folded.close()
-            insertDiagnosticLine(diagnostic)
+            insertDiagnosticLine(textPane, styles, diagnostic, follow)
             appendNextChunk()
             return
         }
+        val follow = followingTail(textPane)
         folded.close()
         val document: StyledDocument = textPane.styledDocument
-        var end = minOf(head.text.length, head.from + CHUNK_CHARS)
-        // Never split a surrogate pair: half a character renders as a replacement box.
-        if (end < head.text.length && end - 1 > head.from && Character.isHighSurrogate(head.text[end - 1])) {
-            end--
-        }
+        val end = chunkEnd(head.text, head.from)
         document.insertString(document.length, head.text.substring(head.from, end), head.style)
-        textPane.caretPosition = document.length
+        restoreTail(textPane, follow)
         if (end < head.text.length) {
             pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
             // One piece per turn: this is the yield that lets the window repaint, scroll and
@@ -364,16 +378,6 @@ class ConsoleView(
             // Nothing left of this one; the next queued append starts now.
             appendNextChunk()
         }
-    }
-
-    /** One rendered diagnostic line; every segment may carry its own link. Runs on the EDT. */
-    private fun insertDiagnosticLine(line: DiagnosticLine) {
-        val document: StyledDocument = textPane.styledDocument
-        line.segments.forEach { segment ->
-            document.insertString(document.length, segment.text, styles.forSegment(line, segment))
-        }
-        document.insertString(document.length, "\n", styles.base(line))
-        textPane.caretPosition = document.length
     }
 
     /** Point size the console is drawn at; the test seam for "did the console follow". */
@@ -423,11 +427,44 @@ class ConsoleView(
     private companion object {
         /** Echo prefix for a submitted shell line; continuation lines use `...` and are skipped. */
         const val INPUT_PREFIX = ">>> "
-
-        /**
-         * Chars per event-loop turn. Large enough that ordinary output is still one insert,
-         * small enough that the EDT gets a chance to paint between the pieces of a huge one.
-         */
-        const val CHUNK_CHARS = 32 * 1024
     }
+}
+
+/**
+ * True when the caret is at the end with nothing selected — the state in which new output
+ * should keep the view pinned to the last line (ADR-0061). A reader who selected text or
+ * moved the caret up to read must not have that selection yanked away by the next chunk.
+ */
+private fun followingTail(pane: JTextPane): Boolean =
+    pane.selectionStart == pane.selectionEnd && pane.caretPosition >= pane.document.length
+
+private fun restoreTail(pane: JTextPane, follow: Boolean) {
+    if (follow) pane.caretPosition = pane.document.length
+}
+
+/**
+ * Chars per event-loop turn. Large enough that ordinary output is still one insert,
+ * small enough that the EDT gets a chance to paint between the pieces of a huge one.
+ */
+private const val CHUNK_CHARS = 32 * 1024
+
+/** End index of the piece written this turn; never splits a surrogate pair. */
+private fun chunkEnd(text: String, from: Int): Int {
+    var end = minOf(text.length, from + CHUNK_CHARS)
+    if (end < text.length && end - 1 > from && Character.isHighSurrogate(text[end - 1])) end--
+    return end
+}
+
+private fun copyToClipboard(text: String) {
+    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+}
+
+/** One rendered diagnostic line; every segment may carry its own link. Runs on the EDT. */
+private fun insertDiagnosticLine(pane: JTextPane, styles: ConsoleStyles, line: DiagnosticLine, follow: Boolean) {
+    val document: StyledDocument = pane.styledDocument
+    line.segments.forEach { segment ->
+        document.insertString(document.length, segment.text, styles.forSegment(line, segment))
+    }
+    document.insertString(document.length, "\n", styles.base(line))
+    restoreTail(pane, follow)
 }

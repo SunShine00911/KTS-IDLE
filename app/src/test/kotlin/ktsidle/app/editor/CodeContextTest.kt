@@ -101,4 +101,13 @@ class CodeContextTest {
 
         assertEquals(listOf("fun a()"), texts(text, 99))
     }
+
+    @Test
+    fun `a multi-line literal still advances the line count`() {
+        val text = "fun outer() {\n    val raw = \"\"\"\nline\nline\n\"\"\"\n    fun inner() {\n    }\n}\n"
+
+        val headers = CodeContext.headers(text, 7)
+
+        assertEquals(listOf("fun outer()", "fun inner()"), headers.map { it.text })
+    }
 }

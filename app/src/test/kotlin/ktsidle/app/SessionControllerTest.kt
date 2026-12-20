@@ -787,6 +787,16 @@ class SessionControllerTest {
         awaitIdle(controller)
     }
 
+    @Test
+    fun `a second Enter while the script is not asking again is refused`() = waitingRun { controller, console, _ ->
+        assertTrue(controller.sendInput("first"))
+        assertFalse(controller.sendInput("second"), "an extra line must not wait for the next readLine")
+
+        assertTrue(awaitConsole(console, "got: first"), "the first answer never reached the script: ${console.text}")
+        awaitIdle(controller)
+        assertFalse(console.text.contains("second"), "the refused answer was delivered later: ${console.text}")
+    }
+
     /**
      * Stop while the script is parked on `readLine()`: the worker sits in `take()`, not in a
      * socket read, so killing the child alone would leave it waiting for an answer nobody can

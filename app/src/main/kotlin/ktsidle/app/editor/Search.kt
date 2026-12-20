@@ -51,20 +51,37 @@ object Search {
         options: Options = Options(),
         labels: AppText = UiText.current,
         budgetMs: Long = DEFAULT_BUDGET_MS
+    ): Result = when {
+        query.isEmpty() -> Result()
+        !options.regex -> Result(literalMatches(text, query, options))
+        else -> regexFind(text, query, options, labels, budgetMs)
+    }
+
+    private fun regexFind(
+        text: String,
+        query: String,
+        options: Options,
+        labels: AppText,
+        budgetMs: Long
     ): Result {
-        if (query.isEmpty()) return Result()
-        if (!options.regex) return Result(literalMatches(text, query, options))
         val compiled = try {
             compile(query, options)
         } catch (broken: PatternSyntaxException) {
             return Result(error = errorText(broken, labels))
+        } catch (_: StackOverflowError) {
+            return Result(error = labels["search.tooComplex"])
         }
-        val ranges = try {
-            regexRanges(compiled.regex, DeadlineText(text, System.nanoTime() + budgetMs * 1_000_000))
+        return try {
+            val ranges = regexRanges(compiled.regex, DeadlineText(text, System.nanoTime() + budgetMs * 1_000_000))
+            Result(ranges, compiled = compiled)
         } catch (_: SearchTimeout) {
-            return Result(error = labels["search.timeout"])
+            Result(error = labels["search.timeout"])
+        } catch (_: StackOverflowError) {
+            // Deeply nested or catastrophic backtracking can exhaust the stack before the
+            // deadline is ever sampled; that is a search failure to report, not an Error
+            // escaping into the event thread (ADR-0061).
+            Result(error = labels["search.tooComplex"])
         }
-        return Result(ranges, compiled = compiled)
     }
 
     /** Walks the matcher over [input], collecting non-empty half-open ranges. */
@@ -240,13 +257,13 @@ object Search {
             else -> -1
         }
     }
+}
 
-    private fun isWholeWord(text: String, start: Int, end: Int): Boolean {
-        val before = if (start == 0) null else text[start - 1]
-        val after = if (end >= text.length) null else text[end]
-        return !isWordChar(before) && !isWordChar(after)
-    }
+private fun isWordChar(char: Char?): Boolean =
+    char != null && (char.isLetterOrDigit() || char == '_')
 
-    private fun isWordChar(char: Char?): Boolean =
-        char != null && (char.isLetterOrDigit() || char == '_')
+private fun isWholeWord(text: String, start: Int, end: Int): Boolean {
+    val before = if (start == 0) null else text[start - 1]
+    val after = if (end >= text.length) null else text[end]
+    return !isWordChar(before) && !isWordChar(after)
 }

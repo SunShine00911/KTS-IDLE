@@ -91,6 +91,46 @@ class ScriptFilesTest {
     }
 
     @Test
+    fun `a save sweeps a stale temp left by an interrupted save`() {
+        val file = File(dir, "crashed.kts").apply { writeText("old") }
+        val stale = File(dir, "crashed.kts.tmp-0123abcd").apply { writeText("half") }
+        assertTrue(stale.setLastModified(System.currentTimeMillis() - 2 * ScriptFiles.STALE_TEMP_MS))
+
+        ScriptFiles.writeAtomically(file, "new")
+
+        assertEquals("new", file.readText())
+        assertFalse(stale.exists(), "a stale temp of the same target must be swept")
+    }
+
+    @Test
+    fun `a fresh temp and another target's temp are left alone`() {
+        val target = File(dir, "target.kts")
+        val fresh = File(dir, "target.kts.tmp-0123abcd").apply { writeText("in flight") }
+        val other = File(dir, "other.kts.tmp-89abcdef").apply {
+            writeText("old")
+            setLastModified(System.currentTimeMillis() - 2 * ScriptFiles.STALE_TEMP_MS)
+        }
+        val notes = File(dir, "notes.tmp-nothex").apply { writeText("not ours") }
+
+        ScriptFiles.writeAtomically(target, "body")
+
+        assertTrue(fresh.exists(), "a temp newer than the stale threshold may be an active save")
+        assertTrue(other.exists(), "another target's temp is not this save's residue")
+        assertTrue(notes.exists(), "a name that is not a temp pattern must never be swept")
+    }
+
+    @Test
+    fun `a startup sweep clears every temp shape in the directory`() {
+        val target = File(dir, "a.kts.tmp-0123abcd").apply { writeText("x") }
+        val keep = File(dir, "a.kts").apply { writeText("y") }
+
+        assertEquals(1, ScriptFiles.sweepTemps(dir, minAgeMs = 0))
+
+        assertFalse(target.exists())
+        assertTrue(keep.exists())
+    }
+
+    @Test
     fun `the stamp follows the size and the modification time`() {
         val file = File(dir, "stamped.kts").apply { writeText("one") }
         val first = ScriptFiles.stamp(file)
@@ -194,6 +234,17 @@ class ScriptFilesTest {
 
         ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
         assertArrayEquals(bytes, file.readBytes())
+    }
+
+    @Test
+    fun `utf-16 with the opposite byte order is refused instead of decoded into mojibake`() {
+        val bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "val a = 1".toByteArray(Charsets.UTF_16LE)
+        val file = File(dir, "utf16le-as-be.kts").apply { writeBytes(bytes) }
+
+        val failure = assertThrows(UndecodableException::class.java) { ScriptFiles.load(file, ScriptEncoding.UTF16BE) }
+
+        assertTrue(failure.message!!.contains("UTF-16"), failure.message!!)
+        assertNull(failure.fallback, "a mismatched BOM is not something another encoding can rescue")
     }
 
     /**

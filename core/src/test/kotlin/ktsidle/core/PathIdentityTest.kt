@@ -69,4 +69,15 @@ class PathIdentityTest {
     fun `identity of an unparsable path is the string itself`() {
         assertEquals("a\u0000b", PathIdentity.identity("a\u0000b"))
     }
+
+    @Test
+    fun `a symlink and its target share an identity`() {
+        val real = File(dir, "real.kts").apply { writeText("val a = 1") }
+        val alias = File(dir, "alias.kts")
+        val link = runCatching { java.nio.file.Files.createSymbolicLink(alias.toPath(), real.toPath()).toFile() }.getOrNull()
+        org.junit.jupiter.api.Assumptions.assumeTrue(link != null, "symlinks are unavailable here")
+
+        assertTrue(PathIdentity.same(real.absolutePath, alias.absolutePath))
+        assertEquals(PathIdentity.identity(real.absolutePath), PathIdentity.identity(alias.absolutePath))
+    }
 }

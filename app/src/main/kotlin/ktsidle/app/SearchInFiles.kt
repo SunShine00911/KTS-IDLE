@@ -34,6 +34,19 @@ internal data class SearchOutcome(
     val error: String? = null
 )
 
+/** The two patterns a walk needs, or the outcome that says why one of them was refused. */
+private sealed interface Prepared {
+    data class Ready(val pattern: Pattern, val matcher: PathMatcher) : Prepared
+    data class Failed(val outcome: SearchOutcome) : Prepared
+}
+
+/** What one file did, so the totals in [SearchInFiles.collect] stay in one place. */
+private sealed interface Scan {
+    data object Skipped : Scan
+    data class Cancelled(val scanned: Boolean) : Scan
+    data class Hits(val hits: List<FileHit>) : Scan
+}
+
 /**
  * Ticket 01: search the text of every file under a directory (IDLE's `grep.py`).
  *
@@ -67,13 +80,46 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         labels: AppText = UiText.current
     ): SearchOutcome {
         if (query.isBlank()) return SearchOutcome()
+        return when (val prepared = prepare(glob, query, caseSensitive, wholeWord, regex, labels)) {
+            is Prepared.Failed -> prepared.outcome
+            is Prepared.Ready -> collect(
+                candidates(root, prepared.matcher, recurse),
+                prepared.pattern, cancel, onBatch, labels
+            )
+        }
+    }
+
+    /**
+     * Compiles both patterns before walking anything. A malformed glob is as reportable as
+     * a malformed regex: letting the exception escape the worker left the dialog saying
+     * "searching…" forever (ADR-0061). An empty pattern is refused too — silently searching
+     * every file in the tree is not what the box means.
+     */
+    private fun prepare(
+        glob: String,
+        query: String,
+        caseSensitive: Boolean,
+        wholeWord: Boolean,
+        regex: Boolean,
+        labels: AppText = UiText.current
+    ): Prepared {
         val pattern = try {
             patternFor(query, caseSensitive, wholeWord, regex)
         } catch (broken: java.util.regex.PatternSyntaxException) {
-            return SearchOutcome(error = Search.errorText(broken, labels))
+            return Prepared.Failed(SearchOutcome(error = Search.errorText(broken, labels)))
         }
-
-        return collect(candidates(root, matcherFor(glob), recurse), pattern, cancel, onBatch)
+        val matcher = try {
+            matcherFor(glob)
+        } catch (broken: java.util.regex.PatternSyntaxException) {
+            return Prepared.Failed(
+                SearchOutcome(error = labels.format("files.badGlob", broken.description ?: broken.message ?: ""))
+            )
+        }
+        return if (matcher == null) {
+            Prepared.Failed(SearchOutcome(error = labels["files.emptyGlob"]))
+        } else {
+            Prepared.Ready(pattern, matcher)
+        }
     }
 
     /**
@@ -85,31 +131,49 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         files: Sequence<File>,
         pattern: Pattern,
         cancel: () -> Boolean,
-        onBatch: (List<FileHit>) -> Unit
+        onBatch: (List<FileHit>) -> Unit,
+        labels: AppText
     ): SearchOutcome {
         val hits = mutableListOf<FileHit>()
         var skipped = 0
         var scanned = 0
+        var truncated = false
+        var cancelled = false
 
         for (file in files) {
-            // Polling instead of interrupting: a read is milliseconds, so the next file is a
-            // fine place to notice a cancel.
-            if (cancel()) return outcome(hits, skipped, scanned, truncated = false, cancelled = true)
-            val text = read(file)
-            if (text == null) {
-                skipped++
-            } else {
-                scanned++
-                val batch = hitsIn(file, text, pattern)
-                val room = limit - hits.size
-                val taken = if (batch.size > room) batch.take(room) else batch
-                if (taken.isNotEmpty()) onBatch(taken)
-                hits += taken
-                if (batch.size > room) return outcome(hits, skipped, scanned, truncated = true, cancelled = false)
+            if (cancelled || truncated) break
+            when (val step = scanFile(file, pattern, cancel, labels)) {
+                is Scan.Skipped -> skipped++
+                is Scan.Cancelled -> {
+                    if (step.scanned) scanned++
+                    cancelled = true
+                }
+                is Scan.Hits -> {
+                    scanned++
+                    val room = limit - hits.size
+                    val taken = if (step.hits.size > room) step.hits.take(room) else step.hits
+                    if (taken.isNotEmpty()) onBatch(taken)
+                    hits += taken
+                    truncated = step.hits.size > room
+                }
             }
         }
 
-        return outcome(hits, skipped, scanned, truncated = false, cancelled = false)
+        return outcome(hits, skipped, scanned, truncated = truncated, cancelled = cancelled)
+    }
+
+    /**
+     * One file's share of the walk. Cancel is polled before a read (and inside [hitsIn] for
+     * a huge file), so the loop above only decides what a step means for the totals.
+     */
+    private fun scanFile(file: File, pattern: Pattern, cancel: () -> Boolean, labels: AppText): Scan {
+        if (cancel()) return Scan.Cancelled(scanned = false)
+        val text = read(file, labels)
+        if (text == null) return Scan.Skipped
+        return when (val batch = hitsIn(file, text, pattern, cancel)) {
+            null -> Scan.Cancelled(scanned = true)
+            else -> Scan.Hits(batch)
+        }
     }
 
     /**
@@ -119,10 +183,15 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
      * that do not decode at all. The exception goes to the log because a directory that fails
      * on every file is worth diagnosing.
      */
-    private fun read(file: File): String? = try {
-        ScriptFiles.load(file).text
+    private fun read(file: File, labels: AppText): String? = try {
+        ScriptFiles.load(file, text = labels).text
     } catch (unreadable: Exception) {
         Log.write("[find] skipped ${file.absolutePath}: ${unreadable::class.java.name}: ${unreadable.message}")
+        null
+    } catch (tooBig: OutOfMemoryError) {
+        // An oversized file is a skipped file, not a dead worker: the error must not escape
+        // the thread and leave the dialog searching forever (ADR-0061).
+        Log.write("[find] skipped ${file.absolutePath}: out of memory (${tooBig::class.java.name})")
         null
     }
 
@@ -141,11 +210,13 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
     )
 
     /** Every readable line, one hit per line even when the query appears twice in it. */
-    private fun hitsIn(file: File, text: String, pattern: Pattern): List<FileHit> {
+    private fun hitsIn(file: File, text: String, pattern: Pattern, cancel: () -> Boolean): List<FileHit>? {
         val hits = mutableListOf<FileHit>()
         var lineNumber = 1
         var index = 0
         while (index <= text.length) {
+            // A single huge file must still let Cancel through, not just the next file.
+            if (lineNumber % CANCEL_CHECK_LINES == 0 && cancel()) return null
             val next = text.indexOf('\n', index)
             val end = if (next < 0) text.length else next
             val line = text.substring(index, end)
@@ -177,9 +248,15 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
      */
     private fun candidates(root: File, matcher: PathMatcher?, recurse: Boolean): Sequence<File> {
         val files = if (recurse) {
+            // Junctions on Windows are not `isSymbolicLink`, so a link loop can still be
+            // walked forever. A set of canonical directory paths stops both: a directory whose
+            // real path was already entered is never entered twice (ADR-0061).
+            val seen = mutableSetOf<String>()
             root.walkTopDown().onEnter { dir ->
-                dir.isDirectory &&
-                    (dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath())))
+                if (!dir.isDirectory) return@onEnter false
+                val real = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
+                if (!seen.add(real)) return@onEnter false
+                dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath()))
             }
         } else {
             root.listFiles()?.asSequence() ?: emptySequence()
@@ -221,6 +298,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
     internal companion object {
         const val DEFAULT_LIMIT = 2000
         const val PREVIEW_CHARS = 160
+        private const val CANCEL_CHECK_LINES = 256
     }
 }
 

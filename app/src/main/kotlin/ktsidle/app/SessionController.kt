@@ -118,8 +118,8 @@ class SessionController(
      * that moment the window does not yet know what the next Run will ask for. Carrying the
      * last used arguments here would only move when the context switches, not whether.
      */
-    fun prepare(path: String) {
-        executor.execute { runCatching { session.prepare(path) } }
+    fun prepare(path: String, args: List<String> = emptyList()) {
+        executor.execute { runCatching { session.prepare(path, args) } }
     }
 
     fun runScript(
@@ -228,9 +228,7 @@ class SessionController(
      * Safe to call when nothing is waiting: the window can only offer the gesture, and the
      * controller decides whether there is anybody to hear it.
      */
-    fun sendInput(line: String) {
-        currentInput?.answer(line)
-    }
+    fun sendInput(line: String): Boolean = currentInput?.answer(line) == true
 
     /** Ends the script's input stream: `readLine()` answers null from here on. */
     fun endInput() {
@@ -346,16 +344,28 @@ class SessionController(
     ) : InputSource {
 
         private val pending = LinkedBlockingQueue<InputLine>()
+        private val lock = Any()
+        private var awaitingLine = false
 
         override fun read(prompt: String?): InputLine {
+            synchronized(lock) { awaitingLine = true }
             onAsk()
             val line = pending.take()
+            synchronized(lock) { awaitingLine = false }
             onAnswer()
             return line
         }
 
-        fun answer(line: String?) {
+        /**
+         * One answer per pending read. A second Enter while the first answer is still on its
+         * way to the window used to be queued and handed to the script's *next* readLine,
+         * shifting every later answer by one line.
+         */
+        fun answer(line: String?): Boolean = synchronized(lock) {
+            if (!awaitingLine) return false
+            awaitingLine = false
             pending.put(InputLine(line, line == null))
+            true
         }
 
         fun end() {

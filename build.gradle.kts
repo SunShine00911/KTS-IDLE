@@ -1,5 +1,6 @@
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.testing.Test
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
@@ -19,6 +20,13 @@ allprojects {
 subprojects {
     plugins.withId("java") {
         extensions.configure<JavaPluginExtension> {
+            // ADR-0049: the compilers and test JVMs run on JDK 21 even when the Gradle
+            // launcher itself is a newer JDK; Kotlin 2.4's JavaVersion parsing rejects
+            // JDK 25 outright, and a toolchain makes the 21 baseline explicit instead of
+            // relying on whichever JAVA_HOME happened to start Gradle.
+            toolchain {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            }
             sourceCompatibility = JavaVersion.VERSION_21
             targetCompatibility = JavaVersion.VERSION_21
         }

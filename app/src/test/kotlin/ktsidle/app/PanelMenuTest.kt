@@ -150,6 +150,7 @@ class PanelMenuTest : PanelFixture() {
         val panel = panelWithText("println(1)\n")
         val printed = mutableListOf<PrintDocument>()
         panel.printer = { FakePrinter(into = printed) }
+        panel.printRunner = { it() }
 
         onEdt { panel.printAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "print")) }
 
@@ -165,6 +166,7 @@ class PanelMenuTest : PanelFixture() {
         panel.setScriptText("println(2)")
         val printed = mutableListOf<PrintDocument>()
         panel.printer = { FakePrinter(into = printed) }
+        panel.printRunner = { it() }
 
         onEdt { panel.printDocument() }
 
@@ -177,6 +179,7 @@ class PanelMenuTest : PanelFixture() {
         val panel = panelWithText("println(1)\n")
         val printed = mutableListOf<PrintDocument>()
         panel.printer = { FakePrinter(accept = false, into = printed) }
+        panel.printRunner = { it() }
         var reported = ""
         panel.reportError = { reported = it }
         val statusBefore = panel.statusText()
@@ -192,6 +195,7 @@ class PanelMenuTest : PanelFixture() {
     fun `a refused job is reported in one sentence`() {
         val panel = panelWithText("println(1)\n")
         panel.printer = { FakePrinter(failure = PrinterException("no paper")) }
+        panel.printRunner = { it() }
         var reported = ""
         panel.reportError = { reported = it }
 
@@ -204,6 +208,7 @@ class PanelMenuTest : PanelFixture() {
     fun `a machine that cannot make a job at all is reported, not thrown`() {
         val panel = panelWithText("println(1)\n")
         panel.printer = { throw HeadlessException("no desktop") }
+        panel.printRunner = { it() }
         var reported = ""
         panel.reportError = { reported = it }
 

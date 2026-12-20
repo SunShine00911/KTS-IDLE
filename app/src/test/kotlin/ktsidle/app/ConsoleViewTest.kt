@@ -265,6 +265,7 @@ class ConsoleViewTest {
         val output = (1..20_000).joinToString("") { "line $it\n" }
 
         onEdt { console.appendOutput(output) }
+        settle(console)
 
         // What is on screen is folded; what the console hands to copy is the whole thing.
         assertEquals(output, onEdt { console.fullText() })
@@ -623,6 +624,7 @@ class ConsoleViewTest {
 
         val started = System.currentTimeMillis()
         onEdt { console.appendOutput(text) }
+        settle(console)
         val elapsed = System.currentTimeMillis() - started
 
         assertEquals(text, onEdt { console.fullText() }, "the model lost lines")
@@ -649,5 +651,57 @@ class ConsoleViewTest {
         }
 
         assertTrue(snapshot.startsWith(big), "the diagnostic must not split the output it followed: $snapshot")
+    }
+
+    @Test
+    fun `an unterminated output line ends before the next notice`() {
+        val console = ConsoleView()
+
+        onEdt {
+            console.appendOutput("no newline")
+            console.appendNotice("next\n")
+        }
+
+        assertEquals("no newline\nnext\n", onEdt { console.text() })
+    }
+
+    @Test
+    fun `a long line without newlines arrives whole and still ends its line`() {
+        val console = ConsoleView()
+        val line = "x".repeat(100_000)
+
+        onEdt {
+            console.appendOutput(line)
+            console.appendNotice("after\n")
+        }
+        settle(console)
+
+        assertEquals(line + "\nafter\n", onEdt { console.text() })
+    }
+
+    @Test
+    fun `streaming output does not steal the reader's selection or move the caret`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("alpha beta\n") }
+        onEdt { console.selectRange(0, 5) }
+
+        onEdt { console.appendOutput("gamma\n") }
+        settle(console)
+
+        assertEquals(0..4, onEdt { console.selectionRange() }, "the selection was collapsed by new output")
+        assertEquals("alpha", onEdt { console.find.selection() })
+    }
+
+    @Test
+    fun `streaming output leaves a caret the reader moved alone`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("alpha\n") }
+        onEdt { console.selectRange(2, 2) }
+
+        onEdt { console.appendOutput("beta\n") }
+        settle(console)
+
+        assertEquals(2, onEdt { console.caretPosition() })
+        assertNull(onEdt { console.selectionRange() })
     }
 }

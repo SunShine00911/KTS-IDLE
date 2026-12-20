@@ -9,6 +9,7 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.net.InetAddress
 import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
 import ktsidle.core.DefaultKtsSession
 import ktsidle.core.ExecutionResult
 import ktsidle.core.InputLine
@@ -24,8 +25,10 @@ import ktsidle.core.protocol.Hello
 import ktsidle.core.protocol.HostFrames
 import ktsidle.core.protocol.OutputChannel
 import ktsidle.core.protocol.OutputChunk
+import ktsidle.core.protocol.ParentFrame
 import ktsidle.core.protocol.PROTOCOL_VERSION
 import ktsidle.core.protocol.ReadRequest
+import ktsidle.core.protocol.ReadResponse
 import ktsidle.core.protocol.RequestKind
 import ktsidle.core.protocol.ResponseStatus
 import ktsidle.core.protocol.WireDiagnostic
@@ -100,24 +103,28 @@ private fun serve(input: DataInputStream, output: DataOutputStream, hello: Hello
     // The engine is built once, for this process's context; requests only carry the path so
     // diagnostics can name the document (ADR-0024).
     val context = hello.path?.let { RunContext.of(it, hello.args) }
+    // One reader thread owns the socket's input: the serve loop reads requests from a queue
+    // and a blocked stdin read waits on a mailbox, so two threads never read the same
+    // DataInputStream (ADR-0061).
+    val inbox = ParentInbox(input)
+    val serveThread = Thread.currentThread()
     // The child is the only side that can block on a read, so the handshake lives here and
     // the session just asks it for a line (ADR-0046 §5).
-    val link = ParentLink(input, output)
+    val link = ParentLink(output, inbox)
     var currentRequest = -1L
     val session = DefaultKtsSession(context) { preset, flush ->
-        // Bound to the request that created the channel: a thread the script leaves behind
-        // must not answer on behalf of the next request (ADR-0046 §5).
+        // Bound to the request that created the channel, and only that request's serving
+        // thread may draw from it: a thread the script left behind resolves the
+        // process-wide System.in late, during the next request, and inherited that
+        // request's channel otherwise (ADR-0061).
         val requestId = currentRequest
-        StdinChannel(preset, { prompt -> link.read(requestId, prompt) }, flush)
+        StdinChannel(preset, { prompt ->
+            if (Thread.currentThread() !== serveThread) InputLine.EOF else link.read(requestId, prompt)
+        }, flush)
     }
     while (true) {
-        // null means the parent closed the connection: nobody is left to answer, so stop.
-        val request = try {
-            Frames.readRequest(input)
-        } catch (failure: Exception) {
-            System.err.println("protocol error, closing: ${failure.message}")
-            return
-        } ?: return
+        // null means the parent closed the connection or the stream broke.
+        val request = inbox.nextRequest() ?: return
 
         currentRequest = request.requestId
         link.beginRequest(request.requestId)
@@ -248,7 +255,7 @@ private class RequestOutput(private val out: DataOutputStream, private val reque
  *
  * There is no timeout: the window may take as long as the person in front of it needs.
  */
-private class ParentLink(private val input: DataInputStream, private val output: DataOutputStream) {
+private class ParentLink(private val output: DataOutputStream, private val inbox: ParentInbox) {
 
     private val lock = Any()
 
@@ -266,12 +273,87 @@ private class ParentLink(private val input: DataInputStream, private val output:
     fun read(requestId: Long, prompt: String?): InputLine {
         synchronized(lock) {
             if (requestId != activeRequestId) return InputLine.EOF
-            synchronized(output) { HostFrames.writeReadRequest(output, ReadRequest(requestId, prompt)) }
-            val response = Frames.readReadResponse(input)
-                ?: throw EOFException(CoreText.format("core.host.parentClosedRead", requestId))
-            if (requestId != activeRequestId) return InputLine.EOF
-            return InputLine(response.line, response.eof)
+            val waiter = LinkedBlockingQueue<ReadResponse?>()
+            if (!inbox.expectReply(waiter)) return InputLine.EOF
+            try {
+                synchronized(output) { HostFrames.writeReadRequest(output, ReadRequest(requestId, prompt)) }
+                val response = waiter.take()
+                    ?: throw EOFException(CoreText.format("core.host.parentClosedRead", requestId))
+                if (requestId != activeRequestId) return InputLine.EOF
+                return InputLine(response.line, response.eof)
+            } finally {
+                inbox.releaseReply(waiter)
+            }
         }
+    }
+}
+
+/**
+ * The one thread allowed to read the socket, and the hand-off to the serve loop and the
+ * blocked stdin reader (ADR-0061).
+ *
+ * Requests queue up for [nextRequest]; a [ParentFrame.ReadReply] is dropped into the
+ * mailbox of the read that is waiting for it. When the stream ends or breaks, a waiting
+ * read gets `null` (EOF) immediately instead of hanging on a socket nobody reads.
+ */
+private class ParentInbox(input: DataInputStream) {
+
+    private sealed interface Event {
+        data class Request(val request: EvalRequest) : Event
+        data class Failure(val failure: Exception) : Event
+        data object End : Event
+    }
+
+    private val events = LinkedBlockingQueue<Event>()
+    private val lock = Any()
+    private var replyWaiter: LinkedBlockingQueue<ReadResponse?>? = null
+    private var closed = false
+
+    init {
+        Thread({ pump(input) }, "kts-host-reader").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun pump(input: DataInputStream) {
+        try {
+            while (true) {
+                val frame = Frames.readParentFrame(input) ?: break
+                when (frame) {
+                    is ParentFrame.Request -> events.put(Event.Request(frame.request))
+                    is ParentFrame.ReadReply -> synchronized(lock) { replyWaiter }?.put(frame.response)
+                }
+            }
+            events.put(Event.End)
+        } catch (failure: Exception) {
+            events.put(Event.Failure(failure))
+        } finally {
+            val waiter = synchronized(lock) {
+                closed = true
+                replyWaiter.also { replyWaiter = null }
+            }
+            waiter?.offer(null)
+        }
+    }
+
+    fun nextRequest(): EvalRequest? = when (val event = events.take()) {
+        is Event.Request -> event.request
+        is Event.End -> null
+        is Event.Failure -> {
+            System.err.println("protocol error, closing: ${event.failure.message}")
+            null
+        }
+    }
+
+    fun expectReply(waiter: LinkedBlockingQueue<ReadResponse?>): Boolean = synchronized(lock) {
+        if (closed) return@synchronized false
+        replyWaiter = waiter
+        true
+    }
+
+    fun releaseReply(waiter: LinkedBlockingQueue<ReadResponse?>) {
+        synchronized(lock) { if (replyWaiter === waiter) replyWaiter = null }
     }
 }
 
