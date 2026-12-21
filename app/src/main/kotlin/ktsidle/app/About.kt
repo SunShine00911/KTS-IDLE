@@ -17,8 +17,8 @@ internal object About {
 
     const val NAME = "KTS IDLE"
 
-    /** Matches the repository `LICENSE`. */
-    const val LICENSE = "MIT"
+    /** Matches the repository `LICENSE` (ADR-0062). */
+    const val LICENSE = "MITNC-1.0"
 
     val version: String get() = version(UiText.current)
 

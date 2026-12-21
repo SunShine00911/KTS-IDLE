@@ -21,7 +21,8 @@ class AboutTest {
         assertTrue("KTS IDLE" in text, text)
         assertTrue(About.version in text, "the version has to be visible: $text")
         assertTrue("Kotlin ${KotlinVersion.CURRENT}" in text, "ADR-0036 asks for the Kotlin line: $text")
-        assertTrue("MIT" in text, text)
+        assertTrue(About.LICENSE in text, "the licence has to match LICENSE (ADR-0062): $text")
+        assertTrue("MITNC-1.0" in text, text)
     }
 
     @Test

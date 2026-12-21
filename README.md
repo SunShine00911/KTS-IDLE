@@ -156,4 +156,6 @@ Windows 上控制台输出的换行是 CRLF。把控制台内容复制去喂在�
 
 ## 许可
 
-[MIT](./LICENSE)，版权 2026 SunShine00911。
+[MITNC-1.0](./LICENSE)（MIT + NO Claude：对所有人与组织保留 MIT 式宽松条款，唯独排除 Anthropic, PBC 及其关联方；属于源码可用许可，不是 OSI 认可的开源许可，见 ADR-0062），版权 2026 SunShine00911。
+
+第三方依赖与随包运行时的许可证保持不变；`v0.2.0-beta.3` 及更早版本的发行物仍按当时随附的 MIT 许可分发。
