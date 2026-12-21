@@ -1,11 +1,13 @@
 package ktsidle.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.HeadlessException
 import java.awt.event.ActionEvent
 import java.awt.print.PrinterException
+import javax.swing.JMenuItem
 
 /**
  * The menu bar that does not touch the document: help, about, the word under the caret,
@@ -215,6 +217,166 @@ class PanelMenuTest : PanelFixture() {
         onEdt { panel.printDocument() }
 
         assertEquals("打印失败：no desktop", reported)
+    }
+
+    // ---- edit menu follows the keyboard (ADR-0063) ------------------------
+
+    private fun editItem(panel: KtsIdlePanel, label: String): JMenuItem {
+        val editMenu = (0 until panel.menuBar.menuCount)
+            .map { panel.menuBar.getMenu(it) }
+            .first { it.text == "编辑" }
+        return (0 until editMenu.itemCount)
+            .mapNotNull { editMenu.getItem(it) }
+            .first { it.text == label }
+    }
+
+    private fun clickEdit(panel: KtsIdlePanel, label: String) = onEdt { editItem(panel, label).doClick() }
+
+    private fun panelWithScript(text: String = "val keep = 1\n"): KtsIdlePanel =
+        KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct)).apply { setScriptText(text) }
+
+    private fun consoleFocus(panel: KtsIdlePanel) {
+        panel.editFocusOwner = { panel.consoleView().find.pane }
+    }
+
+    @Test
+    fun `edit copy in the console copies the folded selection and leaves the editor alone`() {
+        val panel = panelWithScript()
+        onEdt { panel.editorView().selectAll() }
+        val editorBefore = panel.scriptText()
+        val editorSelectionBefore = panel.editorView().selectedText()
+        val written = mutableListOf<String>()
+        panel.writeClipboard = { written += it }
+        consoleFocus(panel)
+        val console = panel.consoleView()
+        val lines = (1..500).joinToString("") { "line$it\n" }
+        onEdt { console.appendOutput(lines) }
+        val shown = settle(console)
+        assertTrue("已折叠" in shown, "the console is supposed to be folded here")
+        onEdt { console.selectRange(0, shown.length) }
+
+        clickEdit(panel, "复制")
+
+        val copied = written.single()
+        assertEquals(onEdt { console.fullText() }, copied)
+        assertTrue("line250" in copied, "the folded middle must be in the copy")
+        assertFalse("已折叠" in copied, "a hint is not output")
+        assertEquals(editorBefore, panel.scriptText())
+        assertEquals(editorSelectionBefore, panel.editorView().selectedText())
+    }
+
+    @Test
+    fun `edit copy in the console without a selection writes nothing`() {
+        val panel = panelWithScript()
+        onEdt { panel.editorView().selectAll() }
+        val written = mutableListOf<String>()
+        panel.writeClipboard = { written += it }
+        consoleFocus(panel)
+        onEdt { panel.consoleView().appendOutput("output\n") }
+        settle(panel.consoleView())
+
+        clickEdit(panel, "复制")
+
+        assertTrue(written.isEmpty(), "an empty console selection is a no-op, not an editor copy")
+        assertEquals("val keep = 1\n", panel.editorView().selectedText())
+    }
+
+    @Test
+    fun `edit select all in the console selects the output, not the script`() {
+        val panel = panelWithScript()
+        consoleFocus(panel)
+        val console = panel.consoleView()
+        onEdt { console.appendOutput("hello\nworld\n") }
+        settle(console)
+
+        clickEdit(panel, "全选")
+
+        val length = onEdt { console.text().length }
+        assertEquals(0 until length, onEdt { console.selectionRange() })
+        assertEquals("", panel.editorView().selectedText())
+        assertEquals("val keep = 1\n", panel.scriptText())
+    }
+
+    @Test
+    fun `cut paste undo and redo in the console do not touch the script`() {
+        val panel = panelWithScript()
+        onEdt { panel.editorView().selectAll() }
+        val editorBefore = panel.scriptText()
+        val editorSelectionBefore = panel.editorView().selectedText()
+        consoleFocus(panel)
+        val console = panel.consoleView()
+        onEdt { console.appendOutput("output\n") }
+        settle(console)
+
+        clickEdit(panel, "剪切")
+        clickEdit(panel, "粘贴")
+        clickEdit(panel, "撤销")
+        clickEdit(panel, "重做")
+
+        assertEquals(editorBefore, panel.scriptText())
+        assertEquals(editorSelectionBefore, panel.editorView().selectedText())
+    }
+
+    @Test
+    fun `undo and redo with the console focused leave an undoable script edit in place`() {
+        val panel = panelWithScript("abc")
+        onEdt {
+            panel.editorView().placeCaret(0)
+            panel.editorView().type("x")
+        }
+        val typed = panel.scriptText()
+        assertEquals("xabc", typed)
+        consoleFocus(panel)
+        onEdt { panel.consoleView().appendOutput("output\n") }
+        settle(panel.consoleView())
+
+        clickEdit(panel, "撤销")
+        clickEdit(panel, "重做")
+
+        assertEquals(typed, panel.scriptText())
+    }
+
+    @Test
+    fun `edit verbs with the keyboard in the REPL act on the shell input`() {
+        val panel = panelWithScript()
+        val repl = panel.replInputArea()
+        onEdt { repl.textComponent().document.insertString(0, "draft", null) }
+        panel.editFocusOwner = { repl.textComponent() }
+
+        clickEdit(panel, "撤销")
+        assertEquals("", repl.inputText())
+        clickEdit(panel, "重做")
+        assertEquals("draft", repl.inputText())
+        assertEquals("val keep = 1\n", panel.scriptText())
+    }
+
+    @Test
+    fun `edit verbs with the keyboard in the find bar act on the find field`() {
+        val panel = panelWithScript()
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        panel.editFocusOwner = { panel.findBarView().queryFieldView() }
+
+        clickEdit(panel, "全选")
+
+        assertEquals("foo", panel.findBarView().queryFieldView().selectedText)
+        assertEquals("", panel.editorView().selectedText())
+    }
+
+    @Test
+    fun `edit verbs with the keyboard in the editor or nowhere else still act on the editor`() {
+        val panel = panelWithScript()
+        panel.editFocusOwner = { panel.editorView().textComponent() }
+
+        clickEdit(panel, "全选")
+
+        assertEquals("val keep = 1\n", panel.editorView().selectedText())
+
+        panel.editFocusOwner = { null }
+        onEdt { panel.editorView().placeCaret(0) }
+        clickEdit(panel, "全选")
+
+        assertEquals("val keep = 1\n", panel.editorView().selectedText())
     }
 }
 

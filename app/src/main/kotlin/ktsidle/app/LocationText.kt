@@ -8,16 +8,26 @@ package ktsidle.app
  *
  * Deliberately narrow: a `.kts` name, no spaces or brackets, and a line number. Anything
  * looser would turn ordinary output — `ratio 30:40`, a time stamp — into a jump.
+ *
+ * Console text is whatever a script printed, so parsing is total (ADR-0063): a number that
+ * does not fit an `Int`, or a zero line/column, voids that whole candidate rather than
+ * throwing or borrowing half of it; the next candidate may still be a location. The
+ * `\d+` runs are not length-capped: a truncated prefix would turn garbage into a link.
  */
 internal object LocationText {
 
     private val PATTERN = Regex("""([^\s"'()\[\]<>]+\.kts):(\d+)(?::(\d+))?""")
 
-    fun find(text: String): JumpTarget? = PATTERN.find(text)?.let { match ->
-        JumpTarget(
-            path = match.groupValues[1],
-            line = match.groupValues[2].toInt(),
-            column = match.groupValues[3].takeIf { it.isNotEmpty() }?.toInt()
-        )
-    }
+    fun find(text: String): JumpTarget? =
+        PATTERN.findAll(text).firstNotNullOfOrNull { match ->
+            val line = match.groupValues[2].toIntOrNull() ?: return@firstNotNullOfOrNull null
+            val columnText = match.groupValues[3]
+            val column = if (columnText.isEmpty()) null else columnText.toIntOrNull() ?: return@firstNotNullOfOrNull null
+            if (line < 1 || (column != null && column < 1)) return@firstNotNullOfOrNull null
+            JumpTarget(
+                path = match.groupValues[1],
+                line = line,
+                column = column
+            )
+        }
 }

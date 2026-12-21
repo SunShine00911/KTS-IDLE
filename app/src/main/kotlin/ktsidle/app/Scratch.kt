@@ -44,6 +44,16 @@ internal object Scratch {
     }
 
     /**
+     * Startup cleanup under the instance lock (ADR-0063): stale save temps, plus the fixed
+     * scratch file a crash or a busy exit may have left behind. Other files in `.kts-idle`
+     * (the instance lock, a sibling someone put there) are not scratch residue.
+     */
+    fun sweepLeftovers(home: File) {
+        ScriptFiles.sweepTemps(directory(home), minAgeMs = 0)
+        discard(file(home))
+    }
+
+    /**
      * Removes a scratch file this window wrote, and the directory with it when nothing else is
      * left in there (ADR-0033). Best effort on purpose: cleanup runs while a window is closing,
      * where a locked file or a read-only home must not turn into a dialog nobody can act on.

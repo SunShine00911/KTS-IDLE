@@ -61,4 +61,32 @@ class ScratchTest {
         assertTrue(other.exists(), "cleanup must not take someone else's file with it")
     }
 
+    /** ADR-0063: startup and the shutdown hook clean the fixed path without touching siblings. */
+    @Test
+    fun `the fixed scratch path can be discarded while other files in the directory survive`() {
+        val target = Scratch.write("val leftover = 1", home)
+        val sibling = File(Scratch.directory(home), "instance.lock").apply { writeText("held") }
+
+        assertEquals(File(File(home, ".kts-idle"), "temp.kts"), Scratch.file(home))
+        Scratch.discard(Scratch.file(home))
+
+        assertFalse(target.exists(), "the fixed scratch file is what startup and exit clean up")
+        assertTrue(sibling.exists(), "other files in .kts-idle are not scratch residue")
+        assertTrue(Scratch.directory(home).isDirectory, "a directory holding a lock must not be removed")
+    }
+
+    /** ADR-0063: the startup sweep under the instance lock clears stale temps and temp.kts. */
+    @Test
+    fun `startup sweep removes leftover scratch and stale temps but keeps siblings`() {
+        val leftover = Scratch.write("val leftover = 1", home)
+        val staleTemp = File(Scratch.directory(home), "temp.kts.tmp-1234abcd").apply { writeText("tmp") }
+        val lock = File(Scratch.directory(home), "instance.lock").apply { writeText("held") }
+
+        Scratch.sweepLeftovers(home)
+
+        assertFalse(leftover.exists())
+        assertFalse(staleTemp.exists())
+        assertTrue(lock.exists())
+    }
+
 }

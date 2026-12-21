@@ -124,19 +124,28 @@ private fun startWindow(args: List<String>, text: AppText) {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
 
     val session = ProcessSession()
-    // A closed window ends the JVM; without this the execution process would outlive it.
-    Runtime.getRuntime().addShutdownHook(Thread({ session.close() }, "kts-session-close"))
-
     val home = File(System.getProperty("user.home"))
     var window: IdleFrame? = null
     val claim = Instance.own(home) { command -> SwingUtilities.invokeLater { window?.accept(command) } }
+    val holdsHome = claim is Claim.Held
     when (claim) {
         // Single-instance guard: while this process holds the home, no other window can be
-        // writing a scratch temp, so any temp-shaped file there is residue of a crash.
-        is Claim.Held -> ScriptFiles.sweepTemps(Scratch.directory(home), minAgeMs = 0)
+        // writing a scratch temp, so leftover temps and the fixed scratch file are residue
+        // of a crash or a busy exit (ADR-0063).
+        is Claim.Held -> Scratch.sweepLeftovers(home)
         Claim.Taken -> exitProcess(refuse(home, args, text))
         is Claim.Unavailable -> System.err.println(text.format("main.lockUnavailable", claim.reason))
     }
+
+    // A closed window ends the JVM; without this the execution process would outlive it.
+    // The fixed scratch path is cleaned after the session so a run that was still busy when
+    // the window closed cannot leave its temp behind (ADR-0063). Registered only after the
+    // claim, and only a process holding the lock may delete it: a refused second launch
+    // exits above and must not remove the running window's scratch file.
+    Runtime.getRuntime().addShutdownHook(Thread({
+        session.close()
+        if (holdsHome) Scratch.discard(Scratch.file(home))
+    }, "kts-session-close"))
 
     // ADR-0024: no warm-up at start-up. The process is spawned once a document is bound
     // to disk, because `__FILE__` is fixed at spawn; warming a placeholder would be

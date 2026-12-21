@@ -427,6 +427,18 @@ class ConsoleViewTest {
         assertFalse(onEdt { console.menu().enabled("转到 file:line") })
     }
 
+    /** ADR-0063 决定 1: an overflowing number in script output must not crash the menu. */
+    @Test
+    fun `an overflowing line number in output greys the jump item without throwing`() {
+        val console = ConsoleView()
+        onEdt { console.appendOutput("failed at demo.kts:99999999999999\n") }
+
+        val offset = onEdt { console.text().indexOf("demo.kts") }
+        onEdt { console.menu().refreshAt(offset) }
+
+        assertFalse(onEdt { console.menu().enabled("转到 file:line") })
+    }
+
     /**
      * Squeeze is an edit, not typography: the dropped blank lines leave the model, so copy
      * and save hand over the squeezed text. That is what the verb promises.

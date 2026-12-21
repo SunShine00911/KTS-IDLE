@@ -17,8 +17,8 @@ import javax.swing.JTextPane
  * view keeps the document and the fold state; this keeps the menu, its greying rules and the
  * offset the last right-click landed on.
  *
- * Everything it needs about text goes through the four lambdas: the menu never touches the
- * document directly, so it can be driven headlessly.
+ * Everything it needs about text goes through the pane and the four lambdas: copy and jump
+ * results leave through callbacks, and verb states can be driven headlessly.
  */
 internal class ConsoleMenu(
     private val pane: JTextPane,
@@ -89,6 +89,9 @@ internal class ConsoleMenu(
         if (from >= to) return ""
         return folded.textIn(shownText(), from, to)
     }
+
+    /** Selects the whole output, for the edit menu while the keyboard is in the console. */
+    fun selectAllOutput() = pane.selectAll()
 
     /**
      * The `file:line` this menu action should follow: the selection first (a user who
