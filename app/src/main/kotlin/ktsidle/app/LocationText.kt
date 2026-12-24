@@ -16,7 +16,12 @@ package ktsidle.app
  */
 internal object LocationText {
 
-    private val PATTERN = Regex("""([^\s"'()\[\]<>]+\.kts):(\d+)(?::(\d+))?""")
+    /**
+     * The separator in front of a candidate is consumed instead of skipped by the scanner: the
+     * engine fails at every non-separator in O(1) instead of retrying the whole token from each
+     * offset (which is quadratic on a 100 KB base64 line and freezes the EDT on right-click).
+     */
+    private val PATTERN = Regex("""(?:^|[\s"'()\[\]<>])([^\s"'()\[\]<>]+\.kts):(\d+)(?::(\d+))?""")
 
     fun find(text: String): JumpTarget? =
         PATTERN.findAll(text).firstNotNullOfOrNull { match ->

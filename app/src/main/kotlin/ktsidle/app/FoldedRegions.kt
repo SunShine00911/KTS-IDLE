@@ -76,7 +76,10 @@ internal class FoldedRegions(
             region.pendingStyle = style
             start = newline + 1
         }
-        if (start < text.length) region.pending.append(text, start, text.length)
+        if (start < text.length) {
+            region.pending.append(text, start, text.length)
+            region.pendingStyle = style
+        }
         sync(region)
     }
 

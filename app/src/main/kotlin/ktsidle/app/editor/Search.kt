@@ -140,8 +140,16 @@ object Search {
     fun compile(query: String, options: Options): Compiled {
         val raw = Regex(query, flags(options))
         if (!options.wholeWord) return Compiled(raw)
-        return Compiled(Regex("\\b(?:$query)\\b", flags(options)))
+        return Compiled(Regex(wholeWord("(?:$query)"), flags(options)))
     }
+
+    /**
+     * The one 整词 rule shared by the find bar, regex mode and Find in Files: a match must not
+     * touch another character of the identifier alphabet on either side. Java's `\b` is not
+     * usable here because it only knows ASCII word characters, and Kotlin names may contain
+     * `$` as well as non-ASCII letters and digits.
+     */
+    internal fun wholeWord(pattern: String): String = "(?<!$WORD_CHAR)(?:$pattern)(?!$WORD_CHAR)"
 
     /** One sentence a person can act on, with the offset where the pattern stopped making sense. */
     fun errorText(broken: PatternSyntaxException, labels: AppText = UiText.current): String {
@@ -204,12 +212,12 @@ object Search {
         // length of a string (`İ` lowercases to `i` + combining dot), and offsets taken from
         // the folded copy then point one character off in the original.
         val flags = if (options.caseSensitive) 0 else Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
-        val matcher = Pattern.compile(Pattern.quote(query), flags).matcher(text)
+        val quoted = Pattern.quote(query)
+        val body = if (options.wholeWord) wholeWord(quoted) else quoted
+        val matcher = Pattern.compile(body, flags).matcher(text)
         val found = mutableListOf<IntRange>()
         while (matcher.find()) {
-            val start = matcher.start()
-            val end = matcher.end()
-            if (!options.wholeWord || isWholeWord(text, start, end)) found += start until end
+            found += matcher.start() until matcher.end()
         }
         return found
     }
@@ -259,11 +267,4 @@ object Search {
     }
 }
 
-private fun isWordChar(char: Char?): Boolean =
-    char != null && (char.isLetterOrDigit() || char == '_')
-
-private fun isWholeWord(text: String, start: Int, end: Int): Boolean {
-    val before = if (start == 0) null else text[start - 1]
-    val after = if (end >= text.length) null else text[end]
-    return !isWordChar(before) && !isWordChar(after)
-}
+private const val WORD_CHAR = "[\\p{L}\\p{N}_$]"

@@ -488,14 +488,9 @@ class ScriptEditor(
         scrollIntoView(range.first, range.last + 1)
     }
 
-    fun replace(range: IntRange, replacement: String) {
-        val document = textPane.document
-        try {
-            document.remove(range.first, range.last + 1 - range.first)
-            document.insertString(range.first, replacement, null)
-        } catch (outside: BadLocationException) {
-            throw IllegalStateException("match $range is outside the document", outside)
-        }
+    /** Replaces one match as a single undo step, never as the tail of the user's typing. */
+    fun replace(range: IntRange, replacement: String, label: String = labels["find.replace"]) {
+        replaceRangeRecorded(range.first, range.last + 1 - range.first, replacement, label)
     }
 
     /**

@@ -291,7 +291,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
             return Pattern.compile(cooked.regex.pattern, flags)
         }
         val quoted = Pattern.quote(query)
-        val body = if (wholeWord) "(?<![\\p{L}\\p{N}_$])$quoted(?![\\p{L}\\p{N}_$])" else quoted
+        val body = if (wholeWord) Search.wholeWord(quoted) else quoted
         return Pattern.compile(body, flags)
     }
 

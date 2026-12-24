@@ -94,6 +94,36 @@ class ScriptEditorEditingTest {
     }
 
     @Test
+    fun `a single replace is one undo step`() {
+        val editor = ScriptEditor()
+        editor.setText("foo bar")
+        onEdt { editor.replace(0..2, "qux") }
+
+        assertEquals("qux bar", editor.text())
+
+        editor.undo()
+
+        assertEquals("foo bar", editor.text(), "one Ctrl+Z must take the replacement back in one step")
+    }
+
+    @Test
+    fun `a one character replace is not swallowed by the next keystroke`() {
+        val editor = ScriptEditor()
+        editor.setText("foo")
+        onEdt {
+            editor.replace(0..2, "x")
+            editor.moveCaretTo(1)
+            editor.type("y")
+        }
+
+        editor.undo()
+        assertEquals("x", editor.text(), "undoing the keystroke must not also undo the replace")
+
+        editor.undo()
+        assertEquals("foo", editor.text())
+    }
+
+    @Test
     fun `a pasted chunk is not merged with what follows`() {
         val editor = ScriptEditor()
         editor.setText("")

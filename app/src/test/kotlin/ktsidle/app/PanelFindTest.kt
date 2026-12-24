@@ -96,6 +96,22 @@ class PanelFindTest : PanelFixture() {
     }
 
     @Test
+    fun `replace one rewrites the current match and undoes in one step`() {
+        val panel = panelWithText("foo bar\n")
+        panel.showFind(replacing = true)
+        panel.findBarView().setQuery("foo")
+        panel.findBarView().setReplacement("qux")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+
+        panel.findBarView().let { bar -> bar.onReplace() }
+
+        assertEquals("qux bar\n", panel.scriptText())
+
+        panel.editorView().undo()
+        assertEquals("foo bar\n", panel.scriptText(), "one undo must take the single replacement back")
+    }
+
+    @Test
     fun `replace all rewrites every match and undoes in one step`() {
         val panel = panelWithText("foo bar\nfoo baz\n")
         panel.showFind(replacing = true)

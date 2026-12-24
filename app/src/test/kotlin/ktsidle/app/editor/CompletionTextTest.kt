@@ -60,6 +60,23 @@ class CompletionTextTest {
     }
 
     @Test
+    fun `a safe call chain offers members and a call tip`() {
+        val at = CompletionText.completionAt("p?.xy", 5)
+
+        assertEquals("p", at?.qualifier)
+        assertEquals("xy", at?.prefix)
+        assertEquals(3, at?.start)
+        assertEquals(CompletionAt("p", "", 3, 3), CompletionText.completionAt("p?.", 3))
+        assertEquals(CompletionAt("p.a", "xy", 6, 8), CompletionText.completionAt("p?.a?.xy", 8))
+        assertEquals("p.greet", CompletionText.calleeAt("p?.greet(", 9))
+        assertEquals("p.a.greet", CompletionText.calleeAt("p?.a?.greet(", 12))
+        assertEquals("`my?value`", CompletionText.completionAt("`my?value`.", 11)?.qualifier)
+        assertNull(CompletionText.completionAt("p?", 2))
+        assertNull(CompletionText.completionAt("p??.", 4))
+        assertNull(CompletionText.calleeAt("foo()?.greet(", 13))
+    }
+
+    @Test
     fun `a call tip reads the callee before the open parenthesis`() {
         assertEquals("greet", CompletionText.calleeAt("greet(", 6))
         assertEquals("p.greet", CompletionText.calleeAt("p.greet(", 8))

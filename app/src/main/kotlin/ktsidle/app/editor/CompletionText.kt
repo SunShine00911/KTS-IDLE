@@ -32,10 +32,11 @@ object CompletionText {
         if (caret < 0 || caret > text.length) return null
         if (caret > 0 && literalMask(text)[caret - 1]) return null
         val start = chainStart(text, caret)
-        val chain = text.substring(start, caret)
+        val chain = normalize(text.substring(start, caret))
+        if (chain == null || chain.startsWith(".")) return null
         val afterDot = chain.endsWith(".")
-        val base = chain.removeSuffix(".").removeSuffix("?")
-        if (invalidChain(chain, base)) return null
+        val base = chain.removeSuffix(".")
+        if (base.isNotEmpty() && !isChain(base)) return null
         val prefix = if (afterDot) "" else base.substringAfterLast('.')
         val qualifier = if (prefix.isEmpty()) base else base.dropLast(prefix.length).removeSuffix(".")
         return CompletionAt(
@@ -60,19 +61,42 @@ object CompletionText {
         val end = caret - 1
         if (end == 0) return null
         val start = chainStart(text, end)
-        val callee = text.substring(start, end)
+        val callee = normalize(text.substring(start, end)) ?: ""
         if (callee.isEmpty() || !isChain(callee)) return null
         return callee
     }
 
     /**
-     * A dot whose left side is not part of the chain belongs to a call or an operator
-     * (`foo().`); a `?` that is not the safe-call suffix is not a receiver either.
+     * Safe calls (`p?.x`) denote the same receiver chain as plain dots, so the core's
+     * `a.b.c` reflection lookup needs no second grammar. A `?` outside a backticked name
+     * that is not followed by a dot (`p?`, `p?q`, `??.`) is not a receiver; backticked
+     * identifiers keep their literal characters.
      */
-    private fun invalidChain(chain: String, base: String): Boolean =
-        chain.startsWith(".") ||
-            (chain.contains('?') && !chain.endsWith("?.")) ||
-            (base.isNotEmpty() && !isChain(base))
+    private fun normalize(chain: String): String? {
+        val out = StringBuilder(chain.length)
+        var quoted = false
+        var index = 0
+        while (index < chain.length) {
+            val char = chain[index]
+            when {
+                char == '`' -> {
+                    quoted = !quoted
+                    out.append(char)
+                    index++
+                }
+                !quoted && char == '?' && chain.getOrNull(index + 1) == '.' -> {
+                    out.append('.')
+                    index += 2
+                }
+                !quoted && char == '?' -> return null
+                else -> {
+                    out.append(char)
+                    index++
+                }
+            }
+        }
+        return if (quoted) null else out.toString()
+    }
 
     /** Start of the `ident(.ident)*` run that ends at [end]; stops at anything else. */
     private fun chainStart(text: String, end: Int): Int {

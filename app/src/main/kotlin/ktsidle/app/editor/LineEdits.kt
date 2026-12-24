@@ -18,7 +18,7 @@ object LineEdits {
 
     /** Half-open character range covering whole lines, from the first to the last touched. */
     fun lineRange(text: String, selectionStart: Int, selectionEnd: Int): IntRange {
-        val start = text.lastIndexOf('\n', (selectionStart - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val start = if (selectionStart <= 0) 0 else text.lastIndexOf('\n', selectionStart - 1) + 1
         val lastTouched = if (selectionEnd > selectionStart) selectionEnd - 1 else selectionStart
         val end = text.indexOf('\n', lastTouched.coerceIn(0, text.length)).let { if (it < 0) text.length else it }
         return start until end

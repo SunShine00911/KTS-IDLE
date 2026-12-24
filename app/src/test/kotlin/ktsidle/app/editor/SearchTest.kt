@@ -27,6 +27,38 @@ class SearchTest {
     }
 
     @Test
+    fun `whole word recognises non-ASCII identifiers in literal and regex mode`() {
+        val text = "变量 = 1\ncafé = 2\ncafé2 = 3"
+        val literal = Options(wholeWord = true)
+        val regex = Options(wholeWord = true, regex = true)
+
+        assertEquals(listOf(0 until 2), Search.findAll(text, "变量", literal))
+        assertEquals(listOf(0 until 2), Search.findAll(text, "变量", regex))
+        assertEquals(listOf(7 until 11), Search.findAll(text, "café", literal))
+        assertEquals(listOf(7 until 11), Search.findAll(text, "café", regex))
+    }
+
+    @Test
+    fun `whole word treats dollar as part of an identifier in both modes`() {
+        val text = "foo$ foo"
+        val literal = Options(wholeWord = true)
+        val regex = Options(wholeWord = true, regex = true)
+
+        assertEquals(listOf(5 until 8), Search.findAll(text, "foo", literal))
+        assertEquals(listOf(5 until 8), Search.findAll(text, "foo", regex))
+        assertEquals(listOf(0 until 4, 5 until 9), Search.findAll("foo$ foo$", "foo$", literal))
+        assertEquals(listOf(0 until 4, 5 until 9), Search.findAll("foo$ foo$", "foo\\$", regex))
+    }
+
+    @Test
+    fun `regex search folds Unicode case the same way literal search does`() {
+        val text = "Übung"
+
+        assertEquals(listOf(0 until 5), Search.findAll(text, "übung"))
+        assertEquals(listOf(0 until 5), Search.findAll(text, "übung", Options(regex = true)))
+    }
+
+    @Test
     fun `matches never overlap`() {
         assertEquals(listOf(0 until 2, 2 until 4), Search.findAll("aaaa", "aa"))
         assertEquals(listOf(0 until 2), Search.findAll("aa", "aa"))

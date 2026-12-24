@@ -112,6 +112,26 @@ class ChunkedStreamTest {
         assertTrue('\uFFFD' !in text, "a replacement box means a character was cut in half")
     }
 
+    @Test
+    fun `an incomplete utf-8 tail at the end of the run becomes a replacement character`() {
+        val stream = stream()
+
+        stream.write(byteArrayOf('o'.code.toByte(), 'k'.code.toByte(), 0xE4.toByte()))
+        stream.finish()
+
+        assertEquals("ok\uFFFD", text.toString(), "the truncated tail must not be dropped silently")
+    }
+
+    @Test
+    fun `a lone continuation byte at the end of the run is published`() {
+        val stream = stream()
+
+        stream.write(byteArrayOf(0x80.toByte()))
+        stream.finish()
+
+        assertEquals("\uFFFD", text.toString())
+    }
+
     /** A chunk size smaller than one code point cannot be honoured; say so instead of cutting. */
     @Test
     fun `a chunk size too small for one character is refused`() {

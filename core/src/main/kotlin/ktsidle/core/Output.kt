@@ -94,10 +94,29 @@ internal class ChunkedStream(
     @Synchronized
     fun finish() {
         drainAll()
+        flushRemainder()
         if (truncated && !notified) {
             notified = true
             sink.accept(channel, TRUNCATED)
         }
+    }
+
+    /**
+     * Publishes bytes still buffered as an unfinished UTF-8 sequence. Only the end of the run
+     * may decode them as U+FFFD: mid-run a later write could still complete the character,
+     * but here a partial write or a killed process would otherwise lose its tail silently.
+     */
+    private fun flushRemainder() {
+        val bytes = pending.toByteArray()
+        if (bytes.isEmpty()) return
+        pending.reset()
+        if (truncated || emitted >= maxBytes) {
+            truncated = true
+            return
+        }
+        sink.accept(channel, String(bytes, Charsets.UTF_8))
+        emitted += bytes.size
+        lastFlush = clock()
     }
 
     /** Sends every completed line currently buffered, keeping the unfinished tail. */

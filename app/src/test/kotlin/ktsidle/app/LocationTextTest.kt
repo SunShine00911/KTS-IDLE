@@ -2,6 +2,7 @@ package ktsidle.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -46,6 +47,25 @@ class LocationTextTest {
         assertEquals(
             JumpTarget("demo.kts", 12, null),
             LocationText.find("demo.kts:99999999999999 then demo.kts:12")
+        )
+    }
+
+    @Test
+    fun `a very long token without whitespace does not stall the parse`() {
+        val text = "A".repeat(100_000)
+        val started = System.nanoTime()
+
+        assertNull(LocationText.find(text))
+
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue(elapsedMs < 2_000, "parsing a 100k-character token took $elapsedMs ms")
+    }
+
+    @Test
+    fun `a location after a very long token is still found`() {
+        assertEquals(
+            JumpTarget("demo.kts", 12, null),
+            LocationText.find("A".repeat(100_000) + "\nfailed at demo.kts:12")
         )
     }
 

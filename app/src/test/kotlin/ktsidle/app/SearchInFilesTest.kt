@@ -77,6 +77,18 @@ class SearchInFilesTest {
     }
 
     @Test
+    fun `whole word uses the same identifier alphabet in both modes`() {
+        write("a.kts", "变量 = 1\ncafé = 2\nfoo$ foo\n")
+
+        assertEquals(listOf(1), search("变量", wholeWord = true).hits.map { it.line })
+        assertEquals(listOf(1), search("变量", wholeWord = true, regex = true).hits.map { it.line })
+        assertEquals(listOf(2), search("café", wholeWord = true).hits.map { it.line })
+        assertEquals(listOf(2), search("café", wholeWord = true, regex = true).hits.map { it.line })
+        assertEquals(listOf(3), search("foo", wholeWord = true).hits.map { it.line })
+        assertEquals(listOf(3), search("foo", wholeWord = true, regex = true).hits.map { it.line })
+    }
+
+    @Test
     fun `the glob decides which files are opened at all`() {
         write("a.kts", "needle")
         write("b.kt", "needle")

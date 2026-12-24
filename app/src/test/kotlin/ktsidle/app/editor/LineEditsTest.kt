@@ -52,6 +52,16 @@ class LineEditsTest {
     }
 
     @Test
+    fun `a caret on a leading blank line leaves the text alone`() {
+        val text = "\nfoo\n"
+
+        assertEquals(text, LineEdits.toggleComment(text, 0, 0))
+        assertEquals(text, LineEdits.indent(text, 0, 0))
+        assertEquals(text, LineEdits.outdent(text, 0, 0))
+        assertEquals("\n// foo\n", LineEdits.toggleComment(text, 1, 1))
+    }
+
+    @Test
     fun `indenting adds one unit to each non-blank line`() {
         val text = "a\n\nb\n"
 

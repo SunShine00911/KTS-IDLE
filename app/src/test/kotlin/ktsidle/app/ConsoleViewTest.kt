@@ -624,6 +624,35 @@ class ConsoleViewTest {
         assertTrue(shown.contains("warn\n"), "the error line fell out of the visible tail")
     }
 
+    @Test
+    fun `a deep stack trace renders without overflowing the event thread`() {
+        val console = ConsoleView()
+        val frames = List(2000) { index ->
+            ScriptFrame("Line_1", "recurse", "Line_1.main.kts", index + 1, true)
+        }
+
+        onEdt { console.appendDiagnostic(ScriptDiagnostic("StackOverflowError", frames = frames)) }
+        val text = settle(console, 10_000)
+
+        assertEquals(2001, text.count { it == '\n' })
+    }
+
+    @Test
+    fun `stderr without a trailing newline keeps its colour when a notice closes the region`() {
+        val console = ConsoleView()
+        onEdt {
+            console.appendError("warn")
+            console.appendNotice("done\n")
+        }
+        settle(console)
+
+        val colour = onEdt {
+            val attributes = console.find.pane.styledDocument.getCharacterElement(0).attributes
+            javax.swing.text.StyleConstants.getForeground(attributes)
+        }
+        assertEquals(ktsidle.app.ui.Palette.DANGER, colour)
+    }
+
     /**
      * The freeze this prevents is a layout one: a hundred thousand lines in the document make
      * every repaint lay them all out. Folded, the document stays the size of what is shown, and
