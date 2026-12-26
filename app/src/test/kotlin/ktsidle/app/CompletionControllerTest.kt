@@ -72,6 +72,13 @@ class CompletionControllerTest {
 
     private fun onEdt(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
 
+    private fun <T> onEdtGet(block: () -> T): T {
+        var result: T? = null
+        onEdt { result = block() }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+
     private fun type(text: String) = onEdt {
         val at = field.caretPosition
         field.document.insertString(at, text, null)
@@ -292,5 +299,79 @@ class CompletionControllerTest {
 
         assertEquals(1, indents, "with the list gone, Tab is the editor's indent again")
         assertEquals("p.x", field.text)
+    }
+
+    // ---- ADR-0066: editor completion is a recorded replacement --------------
+
+    private fun editorController(
+        editor: ktsidle.app.editor.ScriptEditor,
+        requests: Queue,
+        recorded: RecordingView
+    ) = CompletionController(
+        field = editor.textComponent(),
+        canRequest = { true },
+        request = requests::request,
+        keywords = { emptySet() },
+        view = recorded,
+        autoDelayMs = 10,
+        replaceRange = { start, length, replacement ->
+            editor.replaceCompletion(start, length, replacement)
+        }
+    )
+
+    @Test
+    fun `editor completion undoes as one step and keeps the typed prefix`() {
+        val editor = ktsidle.app.editor.ScriptEditor()
+        val requests = Queue()
+        val recorded = RecordingView()
+        val controller = editorController(editor, requests, recorded)
+        onEdt {
+            editor.setText("...\n")
+            editor.moveCaretTo(editor.text().length)
+            editor.type("f")
+            editor.type("o")
+            controller.forceOpen()
+        }
+        onEdt { requests.answer(listOf("foo")) }
+        onEdt { controller.commit(0) }
+        assertEquals("...\nfoo", onEdtGet { editor.text() })
+
+        onEdt { editor.undo() }
+
+        assertEquals("...\nfo", onEdtGet { editor.text() }, "one undo must keep the typed prefix")
+
+        onEdt { editor.undo() }
+
+        assertEquals("...\n", onEdtGet { editor.text() }, "the typing run is the next undo step")
+    }
+
+    @Test
+    fun `a single character completion is not absorbed into later typing`() {
+        val editor = ktsidle.app.editor.ScriptEditor()
+        val requests = Queue()
+        val recorded = RecordingView()
+        val controller = editorController(editor, requests, recorded)
+        onEdt {
+            editor.setText("p.")
+            editor.moveCaretTo(editor.text().length)
+            controller.forceOpen()
+        }
+        onEdt { requests.answer(listOf("x")) }
+        onEdt { controller.commit(0) }
+        assertEquals("p.x", onEdtGet { editor.text() })
+
+        onEdt {
+            editor.moveCaretTo(editor.text().length)
+            editor.type("y")
+        }
+        assertEquals("p.xy", onEdtGet { editor.text() })
+
+        onEdt { editor.undo() }
+
+        assertEquals("p.x", onEdtGet { editor.text() }, "undoing y must leave the completion in place")
+
+        onEdt { editor.undo() }
+
+        assertEquals("p.", onEdtGet { editor.text() }, "the completion is its own undo step")
     }
 }

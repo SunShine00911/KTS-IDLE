@@ -138,29 +138,30 @@ object ScriptNamespace {
         return names.filterNot(ScriptNamespaceSupport::isMachineName).sorted()
     }
 
+    /**
+     * Stops at the newest instance that declares [name], even when its value is null: a later
+     * `val x: String? = null` shadows an earlier non-null `x` instead of falling back to it.
+     */
     private fun lookupRoot(instances: List<Any>, name: String): Any? {
         for (instance in instances) {
             val field = instance.javaClass.declaredFields.firstOrNull { it.name == name } ?: continue
-            val value = ScriptNamespaceSupport.access(field) { field.get(instance) }
-            if (value != null) return value
+            return ScriptNamespaceSupport.access(field) { field.get(instance) }
         }
         return null
     }
 
     /**
-     * Reads `name` off [receiver]: field first, then a property getter. The interface
-     * fallback is what makes `listOf(1,2,3).size` work — the runtime class is
-     * `java.util.Arrays$ArrayList`, not public, and JDK 21 refuses to make it accessible.
+     * Reads `name` off [receiver]: an existing field wins even when its value is null; only
+     * when no field exists does the property-getter fallback run. The interface fallback is
+     * what makes `listOf(1,2,3).size` work — the runtime class is `java.util.Arrays$ArrayList`,
+     * not public, and JDK 21 refuses to make it accessible.
      */
-    private fun readMember(receiver: Any, name: String): Any? =
-        readField(receiver, name) ?: readAccessor(receiver, name)
-
-    private fun readField(receiver: Any, name: String): Any? {
+    private fun readMember(receiver: Any, name: String): Any? {
         val field = ScriptNamespaceSupport.chainOf(receiver.javaClass)
             .flatMap { it.declaredFields.asSequence() }
             .firstOrNull { it.name == name }
-            ?: return null
-        return ScriptNamespaceSupport.access(field) { field.get(receiver) }
+        if (field != null) return ScriptNamespaceSupport.access(field) { field.get(receiver) }
+        return readAccessor(receiver, name)
     }
 
     /**

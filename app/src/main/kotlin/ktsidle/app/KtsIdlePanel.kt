@@ -425,21 +425,29 @@ class KtsIdlePanel(
      * same class — the lesson ADR-0047 records from find: two implementations, two feels.
      */
     private fun attachTypingAids(tab: EditorTab) {
-        val completion = completionFor(tab.editor.textComponent())
+        // Completion in a script editor must land as one recorded replacement, so Ctrl+Z
+        // takes back only the candidate and keeps the prefix the user typed (ADR-0066).
+        val completion = completionFor(tab.editor.textComponent()) { start, length, replacement ->
+            tab.editor.replaceCompletion(start, length, replacement)
+        }
         val callTip = callTipFor(tab.editor.textComponent())
         tabSet.attachAids(tab, completion, callTip)
         tab.editor.onCompleteRequested = { completion.forceOpen() }
         tab.editor.onCallTipRequested = { callTip.forceOpen() }
     }
 
-    private fun completionFor(field: JTextComponent) = CompletionController(
+    private fun completionFor(
+        field: JTextComponent,
+        replaceRange: ((Int, Int, String) -> Unit)? = null
+    ) = CompletionController(
         field = field,
         canRequest = { controller.sessionState == SessionState.Ready && !controller.isBusy },
         request = { qualifier, answer ->
             controller.complete(qualifier) { names -> runOnEdt { answer(names) } }
         },
         labels = labels,
-        onOpen = ::closeCallTips
+        onOpen = ::closeCallTips,
+        replaceRange = replaceRange
     )
 
     private fun callTipFor(field: JTextComponent) = CallTipController(

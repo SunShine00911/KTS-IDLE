@@ -37,7 +37,13 @@ internal class CompletionController(
     private val view: CompletionView = SwingCompletionView(labels),
     private val autoDelayMs: Int = AUTO_DELAY_MS,
     /** Called when this popup is about to appear: the other typing aid must step aside. */
-    private val onOpen: () -> Unit = {}
+    private val onOpen: () -> Unit = {},
+    /**
+     * Optional owner-provided atomic replacement for the chosen candidate (start, length,
+     * text). A script editor passes this so completion is one recorded undo step instead of
+     * raw document edits; a plain text component falls back to direct document surgery.
+     */
+    private val replaceRange: ((Int, Int, String) -> Unit)? = null
 ) {
 
     /** True while the candidate list is on screen. */
@@ -181,10 +187,15 @@ internal class CompletionController(
         close()
         suppressEdits = true
         try {
-            val document = field.document
             val length = at.caret - at.start
-            if (length > 0) document.remove(at.start, length)
-            document.insertString(at.start, candidate, null)
+            val replace = replaceRange
+            if (replace != null) {
+                replace(at.start, length, candidate)
+            } else {
+                val document = field.document
+                if (length > 0) document.remove(at.start, length)
+                document.insertString(at.start, candidate, null)
+            }
             field.caretPosition = at.start + candidate.length
         } finally {
             suppressEdits = false

@@ -310,4 +310,36 @@ class ScriptNamespaceTest {
     fun `a property is not callable`() {
         assertNull(session.callTip("greeting"))
     }
+
+    // ---- ADR-0066: null shadows and null fields stop lookup ----------------
+
+    @Test
+    fun `a newer null val shadows an earlier val with the same name`() {
+        val fresh = DefaultKtsSession()
+        val path = tempPath("shadow-null")
+        assertTrue(fresh.executeScript("val shadowed = listOf(1, 2, 3)", path).errors.isEmpty())
+        assertTrue(fresh.executeScript("val shadowed: String? = null", path).errors.isEmpty())
+
+        assertEquals("true", fresh.evaluate("shadowed == null").value)
+        assertTrue("shadowed" in fresh.complete(""), "the name itself is still declared")
+        assertTrue(fresh.complete("shadowed").isEmpty(), "the null shadow must not resolve the old list")
+        assertTrue(fresh.complete("shadowed.size").isEmpty(), "nor members through the old list")
+    }
+
+    @Test
+    fun `a null field does not fall through to a same-named getter`() {
+        val fresh = DefaultKtsSession()
+        val path = tempPath("null-field")
+        val source = """
+            class NullField {
+                @JvmField val label: String? = null
+                fun getLabel(): String = "getter"
+            }
+        """.trimIndent()
+        assertTrue(fresh.executeScript(source, path).errors.isEmpty())
+        assertTrue(fresh.executeScript("val nullField = NullField()", path).errors.isEmpty())
+
+        assertTrue(fresh.complete("nullField.label").isEmpty(), "a null field must not resolve through a getter")
+        assertTrue("label" in fresh.complete("nullField"), "the field is still a member name")
+    }
 }

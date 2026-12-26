@@ -10,6 +10,7 @@ import ktsidle.core.SessionState
 import ktsidle.core.protocol.OutputChannel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -356,6 +357,29 @@ class SessionControllerTest {
         } finally {
             worker.shutdownNow()
         }
+    }
+
+    @Test
+    fun `a stop while the result is being delivered drops the rest and the result callback`() {
+        var controller: SessionController? = null
+        val console = object : RecordingConsole() {
+            override fun appendOutput(text: String) {
+                super.appendOutput(text)
+                if (text.startsWith("first")) controller?.stop()
+            }
+        }
+        val session = FakeSession(
+            scriptResult = ExecutionResult("first\n", "second\n", value = "42", valueType = "kotlin.Int")
+        )
+        controller = SessionController(session, console, direct)
+        var delivered: ExecutionResult? = null
+
+        controller.runScript("println(\"first\")", onResult = { delivered = it })
+
+        assertTrue(console.text.contains("first"), console.text)
+        assertFalse(console.text.contains("second"), "stderr arrived after Stop: ${console.text}")
+        assertFalse(console.text.contains("=> 42"), "value arrived after Stop: ${console.text}")
+        assertNull(delivered, "onResult ran after Stop: $delivered")
     }
 
     @Test

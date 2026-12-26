@@ -333,41 +333,52 @@ class ConsoleView(
      * between pieces, so repaint, scroll and Stop all stay responsive.
      */
     private fun appendNextChunk() {
-        val head = pendingAppends.removeFirstOrNull()
-        if (head == null) {
-            draining = false
-            return
-        }
-        val diagnostic = head.diagnostic
-        if (diagnostic != null) {
-            val follow = followingTail(textPane)
-            folded.close()
-            insertDiagnosticLine(textPane, styles, diagnostic, follow)
-            appendNextChunk()
-            return
-        }
-        val follow = followingTail(textPane)
-        val end = chunkEnd(head.text, head.from)
-        val piece = head.text.substring(head.from, end)
-        if (head.stream != null) {
-            // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
-            // in the same way, and pending text that never gets a newline is the worst case
-            // for both the layout and the old remove-and-reinsert sync (ADR-0061).
-            folded.append(piece, head.stream)
-        } else {
-            folded.close()
-            val document: StyledDocument = textPane.styledDocument
-            document.insertString(document.length, piece, head.style)
-        }
-        restoreTail(textPane, follow)
-        if (end < head.text.length) {
-            pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
-            // One piece per turn: this is the yield that lets the window repaint, scroll and
-            // notice Stop while a huge run is still being written.
-            SwingUtilities.invokeLater { appendNextChunk() }
-        } else {
-            // Nothing left of this one; the next queued append starts now.
-            appendNextChunk()
+        // Iterative on purpose: a paused EDT lets thousands of short appends queue behind one
+        // chunked output, and draining them by recursion overflowed the event-thread stack
+        // while leaving `draining` stuck at true (ADR-0066).
+        var scheduled = false
+        try {
+            while (true) {
+                val head = pendingAppends.removeFirstOrNull()
+                if (head == null) {
+                    draining = false
+                    return
+                }
+                val diagnostic = head.diagnostic
+                if (diagnostic != null) {
+                    val follow = followingTail(textPane)
+                    folded.close()
+                    insertDiagnosticLine(textPane, styles, diagnostic, follow)
+                    continue
+                }
+                val follow = followingTail(textPane)
+                val end = chunkEnd(head.text, head.from)
+                val piece = head.text.substring(head.from, end)
+                if (head.stream != null) {
+                    // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
+                    // in the same way, and pending text that never gets a newline is the worst case
+                    // for both the layout and the old remove-and-reinsert sync (ADR-0061).
+                    folded.append(piece, head.stream)
+                } else {
+                    folded.close()
+                    val document: StyledDocument = textPane.styledDocument
+                    document.insertString(document.length, piece, head.style)
+                }
+                restoreTail(textPane, follow)
+                if (end < head.text.length) {
+                    pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
+                    // One piece per turn: this is the yield that lets the window repaint, scroll and
+                    // notice Stop while a huge run is still being written.
+                    SwingUtilities.invokeLater { appendNextChunk() }
+                    scheduled = true
+                    return
+                }
+                // Nothing left of this one; the loop takes the next queued append.
+            }
+        } finally {
+            // An exception must not leave the drain gate closed: the remaining queue waits for
+            // the next enqueue to pick it up instead of stranding every future append.
+            if (!scheduled) draining = false
         }
     }
 

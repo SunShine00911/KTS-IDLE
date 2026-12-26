@@ -745,4 +745,57 @@ class ConsoleViewTest {
         assertEquals(2, onEdt { console.caretPosition() })
         assertNull(onEdt { console.selectionRange() })
     }
+
+    /**
+     * A chunked output yields the event thread with `draining` still true; a short pause then
+     * queues tens of thousands of short appends behind it. Draining them recursively overflowed
+     * the EDT stack and left `draining` stuck at true, so no later output ever appeared
+     * (ADR-0066).
+     */
+    @Test
+    fun `a huge backlog of short appends drains in one pass without wedging the console`() {
+        val console = ConsoleView()
+        val backlog = 50_000
+        onEdt {
+            console.appendOutput("x".repeat(32 * 1024 + 10))
+            repeat(backlog) { index -> console.appendNotice("n$index\n") }
+        }
+
+        val last = "n${backlog - 1}"
+        val deadline = System.currentTimeMillis() + 20_000
+        var snapshot = ""
+        while (System.currentTimeMillis() < deadline && !snapshot.contains("$last\n")) {
+            onEdt { snapshot = console.text() }
+            if (!snapshot.contains("$last\n")) Thread.sleep(5)
+        }
+        assertTrue(snapshot.contains("$last\n"), "the backlog never finished draining")
+
+        onEdt { console.appendNotice("AFTER_MARKER_12345\n") }
+        val markerDeadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < markerDeadline && !snapshot.contains("AFTER_MARKER_12345")) {
+            onEdt { snapshot = console.text() }
+            if (!snapshot.contains("AFTER_MARKER_12345")) Thread.sleep(5)
+        }
+        assertTrue(snapshot.contains("AFTER_MARKER_12345"), "the drain gate stayed closed after the backlog")
+    }
+
+    /** The diagnostic branch of the same drain loop must be iterative too (ADR-0066). */
+    @Test
+    fun `a huge backlog of diagnostic lines drains without overflowing the stack`() {
+        val console = ConsoleView()
+        val backlog = 20_000
+        onEdt {
+            console.appendOutput("x".repeat(32 * 1024 + 10))
+            repeat(backlog) { index -> console.appendDiagnostic(ScriptDiagnostic("diag$index")) }
+        }
+
+        val last = "diag${backlog - 1}"
+        val deadline = System.currentTimeMillis() + 20_000
+        var snapshot = ""
+        while (System.currentTimeMillis() < deadline && !snapshot.contains(last)) {
+            onEdt { snapshot = console.text() }
+            if (!snapshot.contains(last)) Thread.sleep(5)
+        }
+        assertTrue(snapshot.contains(last), "the diagnostic backlog never finished draining")
+    }
 }

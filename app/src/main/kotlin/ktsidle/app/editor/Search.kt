@@ -97,38 +97,6 @@ object Search {
         return found
     }
 
-    /**
-     * Gives the matcher a character source that aborts once [deadlineNanos] passes. Java's
-     * regex engine calls `charAt` throughout backtracking, so a pattern with runaway
-     * backtracking (a backreference like `(a+)+\1$`) becomes a bounded wait on the event
-     * thread instead of a freeze. The check is sampled so ordinary regex matching does not
-     * pay a clock read per character.
-     */
-    private class DeadlineText(
-        private val text: String,
-        private val deadlineNanos: Long
-    ) : CharSequence {
-        private var reads = 0
-
-        override val length: Int get() = text.length
-
-        override fun get(index: Int): Char {
-            if ((++reads and CHECK_MASK) == 0 && System.nanoTime() > deadlineNanos) throw SearchTimeout()
-            return text[index]
-        }
-
-        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
-            text.subSequence(startIndex, endIndex)
-
-        override fun toString(): String = text
-
-        private companion object {
-            const val CHECK_MASK = 0x3FF
-        }
-    }
-
-    private class SearchTimeout : RuntimeException(null, null, false, false)
-
     const val DEFAULT_BUDGET_MS = 750L
 
     /**
@@ -268,3 +236,40 @@ object Search {
 }
 
 private const val WORD_CHAR = "[\\p{L}\\p{N}_$]"
+
+/**
+ * Gives a matcher a character source that aborts once [deadlineNanos] passes or [aborted]
+ * reports true. Java's regex engine calls `charAt` throughout backtracking, so a pattern
+ * with runaway backtracking (a backreference like `(a+)+\1$`) becomes a bounded wait instead
+ * of a freeze. The check is sampled so ordinary matching does not pay a clock read per char.
+ *
+ * Shared by the editor's find bar and the file walk, so both stop on the same signal.
+ */
+internal class DeadlineText(
+    private val text: CharSequence,
+    private val deadlineNanos: Long,
+    private val aborted: () -> Boolean = { false }
+) : CharSequence {
+    private var reads = 0
+
+    override val length: Int get() = text.length
+
+    override fun get(index: Int): Char {
+        if ((++reads and CHECK_MASK) == 0 && (System.nanoTime() > deadlineNanos || aborted())) {
+            throw SearchTimeout()
+        }
+        return text[index]
+    }
+
+    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+        text.subSequence(startIndex, endIndex)
+
+    override fun toString(): String = text.toString()
+
+    private companion object {
+        const val CHECK_MASK = 0x3FF
+    }
+}
+
+/** Thrown by [DeadlineText] when a match runs past its budget or the caller cancels it. */
+internal class SearchTimeout : RuntimeException(null, null, false, false)

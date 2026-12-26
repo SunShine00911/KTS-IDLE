@@ -3,7 +3,9 @@ package ktsidle.app
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
 
+import ktsidle.app.editor.DeadlineText
 import ktsidle.app.editor.Search
+import ktsidle.app.editor.SearchTimeout
 import ktsidle.core.Log
 import java.io.File
 import java.nio.file.FileSystems
@@ -48,6 +50,15 @@ private sealed interface Scan {
     data class Hits(val hits: List<FileHit>) : Scan
 }
 
+/** What one line's regex match did. */
+private sealed interface LineMatch {
+    data class Matched(val column: Int) : LineMatch
+    data object None : LineMatch
+    data object TimedOut : LineMatch
+    data object Cancelled : LineMatch
+    data object Overflowed : LineMatch
+}
+
 /**
  * Ticket 01: search the text of every file under a directory (IDLE's `grep.py`).
  *
@@ -55,7 +66,11 @@ private sealed interface Scan {
  * is a glob on the file name, and nothing is cached between runs — a `.kts` is small enough
  * that re-reading is cheaper than owning a cache that goes stale.
  */
-internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
+internal class SearchInFiles(
+    private val limit: Int = DEFAULT_LIMIT,
+    /** Per-line regex budget, so one backtracking line cannot hold the search worker. */
+    private val matchBudgetMs: Long = DEFAULT_MATCH_BUDGET_MS
+) {
 
     /**
      * Runs the search on the calling thread; [onBatch] receives hits file by file so a caller
@@ -171,10 +186,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         if (cancel()) return Scan.Cancelled(scanned = false)
         val text = read(file, labels)
         if (text == null) return Scan.Skipped
-        return when (val batch = hitsIn(file, text, pattern, cancel)) {
-            null -> Scan.Cancelled(scanned = true)
-            else -> Scan.Hits(batch)
-        }
+        return hitsIn(file, text, pattern, cancel)
     }
 
     /**
@@ -210,26 +222,71 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
         cancelled = cancelled
     )
 
-    /** Every readable line, one hit per line even when the query appears twice in it. */
-    private fun hitsIn(file: File, text: String, pattern: Pattern, cancel: () -> Boolean): List<FileHit>? {
+    /**
+     * Every readable line, one hit per line even when the query appears twice in it.
+     *
+     * Each line's match runs under its own [matchBudgetMs] budget and polls [cancel] through
+     * the shared [DeadlineText], so a backtracking bomb or a long line stops the file instead
+     * of holding the single search worker forever. A line that times out or exhausts the stack
+     * fails that file as skipped rather than pretending it had no matches.
+     */
+    private fun hitsIn(file: File, text: String, pattern: Pattern, cancel: () -> Boolean): Scan {
         val hits = mutableListOf<FileHit>()
         var lineNumber = 1
         var index = 0
-        while (index <= text.length) {
+        var result: Scan? = null
+        while (result == null && index <= text.length) {
             // A single huge file must still let Cancel through, not just the next file.
-            if (lineNumber % CANCEL_CHECK_LINES == 0 && cancel()) return null
+            if (lineNumber % CANCEL_CHECK_LINES == 0 && cancel()) {
+                result = Scan.Cancelled(scanned = true)
+                continue
+            }
             val next = text.indexOf('\n', index)
             val end = if (next < 0) text.length else next
             val line = text.substring(index, end)
-            val found = pattern.matcher(line)
-            if (found.find()) {
-                hits += FileHit(file, lineNumber, found.start() + 1, preview(line))
+            val match = matchLine(file, line, lineNumber, pattern, cancel)
+            if (match is LineMatch.Matched) hits += FileHit(file, lineNumber, match.column, preview(line))
+            result = failureOf(match) ?: if (next < 0) Scan.Hits(hits) else null
+            if (result == null) {
+                index = next + 1
+                lineNumber++
             }
-            if (next < 0) break
-            index = next + 1
-            lineNumber++
         }
-        return hits
+        return result ?: Scan.Hits(hits)
+    }
+
+    /** Why a line's match failed, or null when the walk simply moves to the next line. */
+    private fun failureOf(match: LineMatch): Scan? = when (match) {
+        is LineMatch.Matched, LineMatch.None -> null
+        LineMatch.Cancelled -> Scan.Cancelled(scanned = true)
+        LineMatch.TimedOut, LineMatch.Overflowed -> Scan.Skipped
+    }
+
+    /**
+     * First match column (1-based) on [line], or why the line could not be matched. Each line
+     * gets its own budget and samples [cancel] through [DeadlineText], so a backtracking bomb
+     * stops this file instead of holding the search worker.
+     */
+    private fun matchLine(
+        file: File,
+        line: String,
+        lineNumber: Int,
+        pattern: Pattern,
+        cancel: () -> Boolean
+    ): LineMatch = try {
+        val deadline = System.nanoTime() + matchBudgetMs * 1_000_000
+        val matcher = pattern.matcher(DeadlineText(line, deadline, cancel))
+        if (matcher.find()) LineMatch.Matched(matcher.start() + 1) else LineMatch.None
+    } catch (_: SearchTimeout) {
+        if (cancel()) {
+            LineMatch.Cancelled
+        } else {
+            Log.write("[find] skipped ${file.absolutePath}: line $lineNumber exceeded the match budget")
+            LineMatch.TimedOut
+        }
+    } catch (overflow: StackOverflowError) {
+        Log.write("[find] skipped ${file.absolutePath}: line $lineNumber overflowed the regex stack (${overflow::class.java.name})")
+        LineMatch.Overflowed
     }
 
     private fun preview(line: String): String {
@@ -297,6 +354,7 @@ internal class SearchInFiles(private val limit: Int = DEFAULT_LIMIT) {
 
     internal companion object {
         const val DEFAULT_LIMIT = 2000
+        const val DEFAULT_MATCH_BUDGET_MS = 750L
         const val PREVIEW_CHARS = 160
         private const val CANCEL_CHECK_LINES = 256
     }

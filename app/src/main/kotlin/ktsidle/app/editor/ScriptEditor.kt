@@ -1120,8 +1120,8 @@ class ScriptEditor(
         textPane.replaceSelection(closer.toString())
     }
 
-    /** Replaces [length] characters at [start] as one undoable step, cleaning no typing run. */
-    private fun replaceRangeRecorded(start: Int, length: Int, replacement: String, label: String) {
+    /** Replaces [length] characters at [start] as one undoable step, clearing any typing run. */
+    internal fun replaceRangeRecorded(start: Int, length: Int, replacement: String, label: String) {
         typingRun = null
         val before = textPane.document.getText(start, length)
         withoutRecording {
@@ -1129,6 +1129,11 @@ class ScriptEditor(
             textPane.document.insertString(start, replacement, null)
         }
         undoManager.addEdit(RangeEdit(start, before, replacement, label))
+    }
+
+    /** Completion replaces its prefix as one recorded step, never as more typed characters. */
+    internal fun replaceCompletion(start: Int, length: Int, replacement: String) {
+        replaceRangeRecorded(start, length, replacement, labels["editor.completeLabel"])
     }
 
     /** One small recorded replacement; used where a programmatic correction must stay atomic. */

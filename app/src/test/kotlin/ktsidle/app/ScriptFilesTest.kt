@@ -247,6 +247,22 @@ class ScriptFilesTest {
         assertNull(failure.fallback, "a mismatched BOM is not something another encoding can rescue")
     }
 
+    @Test
+    fun `utf-16 without a bom is refused even when explicitly chosen`() {
+        // Without a BOM the byte order is a guess; accepting it would save back with an
+        // invented BOM or with the wrong order, changing the file bytes (ADR-0066).
+        val bytes = "val a = 1 // 中文".toByteArray(Charsets.UTF_16BE)
+        val file = File(dir, "nobom.kts").apply { writeBytes(bytes) }
+
+        val failure = assertThrows(UndecodableException::class.java) {
+            ScriptFiles.load(file, ScriptEncoding.UTF16LE)
+        }
+
+        assertTrue(failure.message!!.contains("BOM"), failure.message!!)
+        assertNull(failure.fallback, "a missing BOM cannot be rescued by another encoding")
+        assertArrayEquals(bytes, file.readBytes(), "a refused open must not touch the file")
+    }
+
     /**
      * `C2 80` is a GBK character (U+8059) and, byte for byte, a valid two-byte UTF-8 sequence
      * (U+0080). 8% of the GBK space is like this, so a "try UTF-8 first" probe cannot be right
@@ -336,6 +352,20 @@ class ScriptFilesTest {
         val file = File(dir, "old-mac.kts").apply { writeText("val a = 1\rval b = 2\r\n") }
 
         assertTrue(ScriptFiles.load(file).mixedEol)
+    }
+
+    @Test
+    fun `a lone carriage return is normalised into the buffer and saved as crlf`() {
+        val file = File(dir, "bare-cr.kts").apply { writeText("val a = 1\rval b = 2\r\n") }
+
+        val loaded = ScriptFiles.load(file)
+
+        assertFalse('\r' in loaded.text, "the buffer must hold only LF: ${loaded.text}")
+        assertEquals("val a = 1\nval b = 2\n", loaded.text)
+        assertTrue(loaded.mixedEol)
+
+        ScriptFiles.writeAtomically(file, loaded.text, loaded.eol, loaded.encoding)
+        assertEquals("val a = 1\r\nval b = 2\r\n", file.readText())
     }
 
     @Test

@@ -163,18 +163,26 @@ object ScriptCodec {
 
     /** One encoding, taken as the answer: what the reopen menu and the tab's own reads use. */
     private fun decode(file: File, bytes: ByteArray, encoding: ScriptEncoding, locale: AppText): LoadedScript {
-        // A UTF-16 file with the opposite endianness' BOM decodes "successfully" into a
-        // swapped, BOM-as-character string with no NUL to catch it: refuse it instead, or
-        // the next save would overwrite the file with the same mojibake.
-        if (encoding == ScriptEncoding.UTF16LE || encoding == ScriptEncoding.UTF16BE) {
-            val marked = ScriptEncoding.bomOf(bytes)
-            if (marked != null && marked != encoding) {
-                throw undecodable(file, locale.format("codec.bomMismatch", marked.label, encoding.label), locale)
-            }
-        }
+        requireUtf16Bom(file, bytes, encoding, locale)
         val decoded = tryDecode(stripBom(bytes, encoding), encoding)
             ?: throw undecodable(file, locale.format("codec.cannotDecode", encoding.label), locale)
         return checked(file, decoded, encoding, locale)
+    }
+
+    /**
+     * UTF-16 is only supported with a BOM: without one, saving would invent a BOM and change
+     * the bytes, and the opposite endianness would decode into NUL-free mojibake that a later
+     * save would write back (ADR-0055, ADR-0066).
+     */
+    private fun requireUtf16Bom(file: File, bytes: ByteArray, encoding: ScriptEncoding, locale: AppText) {
+        if (encoding != ScriptEncoding.UTF16LE && encoding != ScriptEncoding.UTF16BE) return
+        val marked = ScriptEncoding.bomOf(bytes)
+        if (marked == null) {
+            throw undecodable(file, locale.format("codec.utf16NoBom", encoding.label), locale)
+        }
+        if (marked != encoding) {
+            throw undecodable(file, locale.format("codec.bomMismatch", marked.label, encoding.label), locale)
+        }
     }
 
     /**
@@ -187,7 +195,9 @@ object ScriptCodec {
             throw undecodable(file, locale["codec.containsNul"], locale)
         }
         val eol = ScriptFiles.Eol.detect(text)
-        return LoadedScript(text.replace("\r\n", "\n"), eol, hasMixedEol(text), encoding)
+        // The buffer holds only `\n` (ADR-0038/0055): a bare CR would survive a CRLF save
+        // untouched and break the "one save settles a mixed file" promise (ADR-0066).
+        return LoadedScript(text.replace("\r\n", "\n").replace('\r', '\n'), eol, hasMixedEol(text), encoding)
     }
 
     /**

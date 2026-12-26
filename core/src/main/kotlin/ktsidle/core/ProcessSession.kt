@@ -614,6 +614,8 @@ class ProcessSession(
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val token = UUID.randomUUID().toString()
         var process: Process? = null
+        var treeJob: JobObject? = null
+        var connection: Socket? = null
         try {
             server.soTimeout = startupTimeoutMs.toInt()
             val started = ProcessBuilder(
@@ -641,17 +643,19 @@ class ProcessSession(
             }
             // A second, per-child job lets Stop terminate the process tree this run started
             // without touching any other execution process (ADR-0061).
-            val treeJob = ChildJob.isolate(started)
+            val job = ChildJob.isolate(started)
+            treeJob = job
             drainChildError(started)
             drainChildOutput(started, log)
 
-            val connection = server.accept()
+            val accepted = server.accept()
+            connection = accepted
             // The handshake is still start-up: a child that connects but never answers the
             // hello must time out instead of holding requestLock forever.
-            connection.soTimeout = startupTimeoutMs.toInt()
-            connection.tcpNoDelay = true
-            val sink = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
-            val source = DataInputStream(BufferedInputStream(connection.getInputStream()))
+            accepted.soTimeout = startupTimeoutMs.toInt()
+            accepted.tcpNoDelay = true
+            val sink = DataOutputStream(BufferedOutputStream(accepted.getOutputStream()))
+            val source = DataInputStream(BufferedInputStream(accepted.getInputStream()))
 
             // Length-prefixed strings, not writeUTF: a path with non-ASCII segments can
             // exceed the 64 KB modified-UTF limit.
@@ -666,13 +670,18 @@ class ProcessSession(
             // The warm-up is still start-up: it keeps the start-up budget, not the request
             // budget. A cold compiler answer takes ~3.8 s, and a host that accepts but never
             // answers must not hang the caller forever.
-            return Child(started, connection, source, sink, treeJob)
+            return Child(started, accepted, source, sink, job)
         } catch (failure: Exception) {
             // The launcher that needs this most hides stderr (`start javaw`), so the reason a
             // spawn failed has to reach the log before the exception is rethrown (ADR-0041).
             log("[session] cannot start the execution process: ${failure::class.java.name}: ${failure.message}")
             failure.stackTrace.take(LOG_FRAMES).forEach { frame -> log("[session]     at $frame") }
+            // A failed handshake is still a spawned tree: close the socket, end the child and
+            // release its job so grandchildren do not survive as leaked processes (ADR-0066).
+            runCatching { connection?.close() }
             runCatching { process?.destroyForcibly() }
+            runCatching { treeJob?.terminate() }
+            runCatching { treeJob?.close() }
             throw IllegalStateException(CoreText.format("core.process.startFailed", failure.message), failure)
         } finally {
             runCatching { server.close() }

@@ -267,7 +267,10 @@ class SessionController(
                         work(RunStreams(streamingSink(queuedUnder), input))?.let {
                             deliver(it, queuedUnder, incompleteIsSilent)
                             if (blockName != null) closeBlock(action, it, startedAt, queuedUnder)
-                            onResult(it)
+                            // A Stop during delivery discards the result itself too, not only its
+                            // output: callers such as the REPL input or Check must not react to a
+                            // run the user has already abandoned (ADR-0066).
+                            if (generation.get() == queuedUnder) onResult(it)
                         }
                     }
                 } catch (replaced: SessionReplacedException) {
@@ -383,9 +386,35 @@ class SessionController(
         if (generation.get() != queuedUnder) return
         // Incomplete input is a request for more, not a failure: keep the console quiet.
         if (incompleteIsSilent && result.incomplete) return
-        if (result.stdout.isNotEmpty()) console.appendOutput(terminated(result.stdout))
-        if (result.stderr.isNotEmpty()) console.appendError(terminated(result.stderr))
-        result.errors.forEach(::showDiagnostic)
+        writeStreams(result, queuedUnder)
+        writeDiagnostics(result, queuedUnder)
+        writeValue(result, queuedUnder)
+    }
+
+    /**
+     * Each segment re-checks the generation, not just the entry to [deliver]: a Stop can
+     * arrive while one part is being written, and the remaining parts must not trail the
+     * stop notice (ADR-0066).
+     */
+    private fun writeStreams(result: ExecutionResult, queuedUnder: Long) {
+        if (generation.get() == queuedUnder && result.stdout.isNotEmpty()) {
+            console.appendOutput(terminated(result.stdout))
+        }
+        if (generation.get() == queuedUnder && result.stderr.isNotEmpty()) {
+            console.appendError(terminated(result.stderr))
+        }
+    }
+
+    private fun writeDiagnostics(result: ExecutionResult, queuedUnder: Long) {
+        if (generation.get() != queuedUnder) return
+        for (diagnostic in result.errors) {
+            if (generation.get() != queuedUnder) return
+            showDiagnostic(diagnostic)
+        }
+    }
+
+    private fun writeValue(result: ExecutionResult, queuedUnder: Long) {
+        if (generation.get() != queuedUnder) return
         if (result.errors.isEmpty() && result.value != null) {
             val type = result.valueType?.let { "  ($it)" } ?: ""
             console.appendOutput("=> ${result.value}$type\n")

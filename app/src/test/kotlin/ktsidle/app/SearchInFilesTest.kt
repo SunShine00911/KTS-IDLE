@@ -333,4 +333,41 @@ class SearchInFilesTest {
         assertTrue(outcome.truncated)
         assertEquals(outcome.hits, delivered, "the truncated final batch must reach the list too")
     }
+
+    @Test
+    fun `a catastrophic regex fails only its line's file and the walk continues`() {
+        // The trailing `!` makes the anchored pattern fail after exploring every split, which
+        // is what turns `(a+)+` into a catastrophic backtracking case.
+        write("bomb.kts", "a".repeat(40_000) + "!\n")
+        write("ok.kts", "aa\n")
+        val started = System.nanoTime()
+
+        val outcome = SearchInFiles(limit = 100, matchBudgetMs = 100).run(
+            dir, "*.kts", "(a+)+$", caseSensitive = true, wholeWord = false, regex = true
+        )
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertTrue(elapsedMs < 5_000, "the backtracking line took $elapsedMs ms")
+        assertEquals(1, outcome.skippedFiles, "the timed-out file must be counted as skipped")
+        assertEquals(listOf("ok.kts"), outcome.hits.map { it.file.name })
+        assertFalse(outcome.cancelled, "a budget timeout is not a user cancel")
+        assertTrue(outcome.error == null, "a per-file failure is counted, not reported as a pattern error")
+    }
+
+    @Test
+    fun `cancel stops a catastrophic regex inside one line`() {
+        write("bomb.kts", "a".repeat(40_000) + "!\n")
+        var polls = 0
+        val started = System.nanoTime()
+
+        val outcome = SearchInFiles(matchBudgetMs = 5_000).run(
+            dir, "*.kts", "(a+)+$", caseSensitive = true, wholeWord = false, regex = true,
+            cancel = { polls++; polls > 2 }
+        )
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertTrue(outcome.cancelled)
+        assertTrue(elapsedMs < 2_000, "cancel took $elapsedMs ms to interrupt the line")
+        assertTrue(polls > 2, "the cancel callback was never sampled inside the match")
+    }
 }
