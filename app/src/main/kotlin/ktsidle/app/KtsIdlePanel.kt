@@ -59,35 +59,6 @@ internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
 internal enum class OverwriteChoice { OVERWRITE, DISCARD, SAVE_AS }
 
 /**
- * Outcome of one save request. [SAVED_ELSEWHERE] is a completed save through Save As — the
- * tab is clean and rebound, so callers must not treat it as a cancellation.
- */
-internal enum class WriteResult { WRITTEN, SAVED_ELSEWHERE, CANCELLED }
-
-/** What to do when an idle tab's file changed on disk. */
-internal enum class ExternalChangeChoice { RELOAD, KEEP }
-
-/** What to do when an idle tab's file no longer exists (ticket 34). */
-internal enum class DeletedChoice { CLOSE, SAVE_AS, KEEP }
-
-/** A save captured on the event thread, waiting for its background write to land (ADR-0058). */
-private data class PendingWrite(
-    val tab: EditorTab,
-    val request: Long,
-    val target: File,
-    val encoding: ScriptEncoding,
-    val original: String,
-    val diskText: String
-)
-
-/**
- * What a save continuation receives (ADR-0063): the outcome and the LF text that actually
- * reached disk, so a resumed run executes the snapshot instead of re-reading the buffer.
- * [snapshot] is null when the save was cancelled or failed.
- */
-private data class SaveDelivery(val outcome: WriteResult, val snapshot: String?)
-
-/**
  * Main window content: tabbed editor on the left, console on the right, status bar at the
  * bottom (ADR-0015, ADR-0025). All execution goes through [KtsSession].
  *
@@ -136,7 +107,7 @@ class KtsIdlePanel(
 ) : JPanel(BorderLayout()) {
 
     private val console = ConsoleView(textSize, textFace, labels)
-    private val controller = SessionController(
+    private val controller: SessionController = SessionController(
         session,
         console,
         executor,
@@ -144,7 +115,7 @@ class KtsIdlePanel(
             runOnEdt {
                 setRunning(running)
                 // Deferred scratch cleanups wait for a busy run to end (ADR-0063).
-                if (!running) drainScratchDiscards()
+                if (!running) scratchKeeper.drain()
             }
         },
         onStateChanged = { state -> runOnEdt { showState(state) } },
@@ -170,13 +141,6 @@ class KtsIdlePanel(
     )
     private val menuShortcut = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
 
-    /**
-     * The REPL's aids, created on first use. `by lazy` keeps construction order irrelevant:
-     * the pair closes over `controller`, which is initialized before any keystroke can ask.
-     */
-    private val replCompletion by lazy { completionFor(replInput.textComponent()) }
-    private val replCallTip by lazy { callTipFor(replInput.textComponent()) }
-    private var replAidsReady = false
     private val tabs = JTabbedPane().apply {
         // Ctrl+Tab is the tab switch; leaving it to focus traversal would make the same
         // keystroke do something different depending on which component has focus.
@@ -186,21 +150,94 @@ class KtsIdlePanel(
         accessibleContext.accessibleName = labels["panel.tabsName"]
     }
 
-    /** Callbacks waiting on each tab's latest save (a newer request carries them forward). */
-    private val saveCallbacks = mutableMapOf<EditorTab, MutableList<(SaveDelivery) -> Unit>>()
-
-    /**
-     * Writes currently in flight per tab (ADR-0061). While a write runs the disk is changing
-     * because of *this* window: focus checks and overwrite checks against lastKnown would
-     * mistake our own write for someone else's edit. Declared before `tabSet` because the
-     * tab-change listener wired in `init` already consults it.
-     */
-    private val writesInFlight = mutableMapOf<EditorTab, Int>()
-
     /** The documents, their headers and their typing aids, kept in step in one place. */
     private val tabSet = TabSet(tabs, labels)
 
+    /**
+     * Saving, external changes and reloads (ADR-0067). Every prompt and seam below is read
+     * through a lambda at call time: tests reassign the panel's `internal var` seams after
+     * construction, and a value captured here would silently keep the old prompt.
+     */
+    private val save = SaveController(
+        tabs = tabSet,
+        documentIo = documentIo,
+        currentTab = ::currentTab,
+        status = { statusLabel.text = it },
+        statusNow = { statusLabel.text },
+        prompts = object : SavePrompts {
+            override fun chooseSaveTarget(current: File?): File? = this@KtsIdlePanel.chooseSaveTarget(current)
+            override fun chooseConsoleTarget(current: File?): File? = this@KtsIdlePanel.chooseConsoleTarget(current)
+            override fun overwritePrompt(tab: EditorTab, deleted: Boolean): OverwriteChoice =
+                this@KtsIdlePanel.overwritePrompt(tab, deleted)
+            override fun replacePrompt(target: File, verb: String, shared: Boolean): Boolean =
+                this@KtsIdlePanel.replacePrompt(target, verb, shared)
+            override fun externalChangePrompt(tab: EditorTab): ExternalChangeChoice =
+                this@KtsIdlePanel.externalChangePrompt(tab)
+            override fun fileDeletedPrompt(tab: EditorTab): DeletedChoice =
+                this@KtsIdlePanel.fileDeletedPrompt(tab)
+            override fun confirmDiscardPrompt(tab: EditorTab): Boolean =
+                this@KtsIdlePanel.confirmDiscardPrompt(tab)
+            override fun reportError(message: String) = this@KtsIdlePanel.reportError(message)
+        },
+        labels = labels,
+        trimOnSave = { trimOnSave },
+        refreshChrome = {
+            refreshTabTitles()
+            notifyTitle()
+        },
+        rememberRecent = { file ->
+            recentFiles.remember(file)
+            refreshRecentMenu()
+        },
+        armSession = { tab, target, rebinding ->
+            if (rebinding) {
+                runArguments.remember(target, tab.runArguments)
+                standardInput.remember(target, tab.stdin)
+            }
+            controller.prepare(target.absolutePath, Arguments.parse(tab.runArguments))
+        },
+        closeTab = { tab -> closeTab(tab) },
+        select = { tab -> select(tab) },
+        consoleText = { console.fullText() }
+    )
+
     private val statusLabel = chromeLabel(labels["panel.ready"])
+
+    /**
+     * The untitled document's scratch file (ADR-0067): sequence, in-flight count and the
+     * deferred-deletion queue live there; the `scratchProvider` seam below stays on the panel
+     * and is read on every call.
+     */
+    private val scratchKeeper = ScratchKeeper(
+        documentIo = documentIo,
+        writeScratch = { source -> scratchProvider(source) },
+        liveTabs = { tabSet.all() },
+        isBusy = { controller.isBusy },
+        status = { statusLabel.text = it },
+        statusNow = { statusLabel.text },
+        labels = labels,
+        closeConfirmed = { closeConfirmed },
+        consoleNotice = { message -> console.appendNotice(message) },
+        reportNotice = { message -> reportNotice(message) }
+    )
+
+    /**
+     * Completion and call-tip wiring (ADR-0067): the REPL's pair, each tab's pair and the
+     * popup closing rules live there; this panel supplies the session callbacks.
+     */
+    private val typing = TypingAids(
+        replInput = replInput,
+        tabSet = tabSet,
+        currentTab = ::currentTab,
+        canRequest = { controller.sessionState == SessionState.Ready && !controller.isBusy },
+        complete = { qualifier, answer ->
+            controller.complete(qualifier) { names -> runOnEdt { answer(names) } }
+        },
+        callTip = { callee, answer ->
+            controller.callTip(callee) { tip -> runOnEdt { answer(tip) } }
+        },
+        labels = labels
+    )
 
     /**
      * Who the live session belongs to, kept on screen at all times (ADR-0032). The console
@@ -333,7 +370,7 @@ class KtsIdlePanel(
     val saveAsAction: Action = action(
         labels["action.saveAs"],
         KeyStroke.getKeyStroke(KeyEvent.VK_S, menuShortcut or KeyEvent.SHIFT_DOWN_MASK)
-    ) { saveDocumentAs(currentTab()) { } }
+    ) { save.saveDocumentAs(currentTab()) { } }
     val quitAction: Action = action(labels["action.quit"], KeyStroke.getKeyStroke(KeyEvent.VK_Q, menuShortcut)) {
         requestCloseThroughWindow()
     }
@@ -357,11 +394,11 @@ class KtsIdlePanel(
             // Each tab has its own caret, so the position shown must be the new tab's.
             refreshCaret()
             // Switching to a tab is the moment the user could notice someone else's edit.
-            tabSet.of(tabs.selectedComponent)?.let(::checkExternalChange)
+            tabSet.of(tabs.selectedComponent)?.let { save.checkExternalChange(it) }
             // The matches belonged to the tab that was open; search the new one.
             find.refreshIfShown()
             // A popup anchored to the old caret belongs to the old tab (ticket v6-03).
-            closeTypingAids()
+            typing.closeTypingAids()
         }
 
         val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorArea(), console).apply {
@@ -386,9 +423,7 @@ class KtsIdlePanel(
         add(split, BorderLayout.CENTER)
         add(statusBar, BorderLayout.SOUTH)
         refreshRecentMenu()
-        replInput.onCompleteRequested = { replCompletion.forceOpen() }
-        replInput.onCallTipRequested = { replCallTip.forceOpen() }
-        replAidsReady = true
+        typing.enableRepl()
         minimumSize = Dimension(640, 420)
         showState(session.state)
         notifyTitle()
@@ -415,76 +450,8 @@ class KtsIdlePanel(
             select(tab)
             tab.editor.focus()
         })
-        attachTypingAids(tab)
+        typing.attach(tab)
         return tab
-    }
-
-    /**
-     * Two typing aids per text surface: completion and call tip (tickets v6-02/03). Each
-     * tab has its own text component, so each tab gets its own controllers, but both use the
-     * same class — the lesson ADR-0047 records from find: two implementations, two feels.
-     */
-    private fun attachTypingAids(tab: EditorTab) {
-        // Completion in a script editor must land as one recorded replacement, so Ctrl+Z
-        // takes back only the candidate and keeps the prefix the user typed (ADR-0066).
-        val completion = completionFor(tab.editor.textComponent()) { start, length, replacement ->
-            tab.editor.replaceCompletion(start, length, replacement)
-        }
-        val callTip = callTipFor(tab.editor.textComponent())
-        tabSet.attachAids(tab, completion, callTip)
-        tab.editor.onCompleteRequested = { completion.forceOpen() }
-        tab.editor.onCallTipRequested = { callTip.forceOpen() }
-    }
-
-    private fun completionFor(
-        field: JTextComponent,
-        replaceRange: ((Int, Int, String) -> Unit)? = null
-    ) = CompletionController(
-        field = field,
-        canRequest = { controller.sessionState == SessionState.Ready && !controller.isBusy },
-        request = { qualifier, answer ->
-            controller.complete(qualifier) { names -> runOnEdt { answer(names) } }
-        },
-        labels = labels,
-        onOpen = ::closeCallTips,
-        replaceRange = replaceRange
-    )
-
-    private fun callTipFor(field: JTextComponent) = CallTipController(
-        field = field,
-        canRequest = { controller.sessionState == SessionState.Ready && !controller.isBusy },
-        request = { callee, answer ->
-            controller.callTip(callee) { tip -> runOnEdt { answer(tip) } }
-        },
-        onOpen = ::closeCompletions
-    )
-
-    /** Which surface the Edit menu acts on: wherever the keyboard was last (ADR-0047). */
-    private fun activeCompletion(): CompletionController? =
-        if (replAidsReady && focusIsInRepl()) replCompletion else tabSet.completionOf(currentTab())
-
-    private fun activeCallTip(): CallTipController? =
-        if (replAidsReady && focusIsInRepl()) replCallTip else tabSet.callTipOf(currentTab())
-
-    private fun focusIsInRepl(): Boolean {
-        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-        return owner != null && SwingUtilities.isDescendingFrom(owner, replInput)
-    }
-
-    private fun closeCompletions() {
-        tabSet.closeAids()
-        if (replAidsReady) replCompletion.close()
-    }
-
-    private fun closeCallTips() {
-        tabSet.closeAids()
-        if (replAidsReady) replCallTip.close()
-    }
-
-    /** A run, a tab switch or a stop: every timer and popup goes away. */
-    private fun closeTypingAids() {
-        closeCompletions()
-        closeCallTips()
     }
 
     internal fun tabCount(): Int = tabSet.size
@@ -642,7 +609,7 @@ class KtsIdlePanel(
                     // a real IO thread the save finishes later and closes the tab then; this
                     // call reports false because the tab is not closed yet (ADR-0058).
                     var outcome: WriteResult? = null
-                    saveDocument(tab) { saved ->
+                    save.saveDocument(tab) { saved ->
                         outcome = saved.outcome
                         if (saved.outcome == WriteResult.CANCELLED) return@saveDocument
                         // Typed into while the write was in flight (ADR-0061): the snapshot
@@ -663,7 +630,7 @@ class KtsIdlePanel(
         // A closed document cannot be what the session answers to; the session itself stays
         // alive, so the label goes back to "no owner" rather than to the next tab's name.
         if (sessionOwner === tab) forgetSession()
-        discardScratch(tab)
+        scratchKeeper.discard(tab)
         // Closing the last tab is not quitting: the window stays usable.
         if (tabSet.size == 0) addTab()
         refreshTabTitles()
@@ -693,7 +660,7 @@ class KtsIdlePanel(
             if (closed) {
                 // Popup windows hold native peers; they must be disposed before the main
                 // window goes, or the JVM stays alive behind a closed frame (ADR-0061).
-                closeTypingAids()
+                typing.closeTypingAids()
                 onCloseReady()
             }
         }
@@ -731,11 +698,7 @@ class KtsIdlePanel(
             // the fixed path on the way out (ADR-0063).
             if (closed) {
                 closeConfirmed = true
-                tabSet.all().forEach { tab ->
-                    tab.scratchPath?.let { scratchDiscards += it }
-                    tab.scratchPath = null
-                }
-                drainScratchDiscards()
+                scratchKeeper.releaseAll()
             }
             onClosed(closed)
         }
@@ -756,7 +719,7 @@ class KtsIdlePanel(
             CloseChoice.DISCARD -> saveTabsForClose(tabs, index + 1, onClosed)
             CloseChoice.SAVE -> {
                 select(tab)
-                saveDocument(tab) { saved ->
+                save.saveDocument(tab) { saved ->
                     when {
                         saved.outcome == WriteResult.CANCELLED -> onClosed(false)
                         // Typed into during the write: ask again rather than dropping it.
@@ -831,7 +794,7 @@ class KtsIdlePanel(
             }
             // It holds work, so it is a document the user wants to keep; it gets the name it
             // was going to need anyway, and New then starts from an actually blank page.
-            saveDocumentAs(untitled) { saved ->
+            save.saveDocumentAs(untitled) { saved ->
                 if (saved.outcome == WriteResult.CANCELLED) statusLabel.text = labels["panel.untitledOnlyOne"]
                 else startNewTab()
             }
@@ -940,10 +903,7 @@ class KtsIdlePanel(
      * endings. Both are "the save will write something you did not type", and the status bar is
      * the only place either can be seen before it happens (ADR-0038, ADR-0055).
      */
-    private fun openedStatus(file: File, loaded: LoadedScript): String = buildString {
-        append(labels.format("panel.openedStatus", file.name, loaded.encoding.label))
-        if (loaded.mixedEol) append(labels.format("panel.mixedEol", loaded.eol.name))
-    }
+    private fun openedStatus(file: File, loaded: LoadedScript): String = openStatusLine(file, loaded, labels)
 
     /**
      * ADR-0055: the file is not UTF-8, and [failure] says which encoding would decode it.
@@ -990,379 +950,35 @@ class KtsIdlePanel(
      * accepted (not cancelled at a prompt); with a real IO thread the write may still be
      * finishing, and its success or failure is reported through the status bar and dialog.
      */
+    /**
+     * Saves the current tab, asking for a name when there is none yet. True means the save was
+     * accepted (not cancelled at a prompt); with a real IO thread the write may still be
+     * finishing, and its success or failure is reported through the status bar and dialog.
+     */
     fun saveScript(): Boolean {
         var outcome: WriteResult? = null
-        saveDocument(currentTab()) { outcome = it.outcome }
+        save.saveDocument(currentTab()) { outcome = it.outcome }
         return outcome != WriteResult.CANCELLED
     }
 
     fun saveScriptTo(file: File) {
-        writeTo(currentTab(), ScriptFiles.withKtsExtension(file)) { }
-    }
-
-    private fun saveDocument(tab: EditorTab, onDone: (SaveDelivery) -> Unit) {
-        val file = tab.file
-        if (file == null) saveDocumentAs(tab, onDone = onDone) else writeTo(tab, file, tab.encoding, onDone)
-    }
-
-    private fun saveDocumentAs(
-        tab: EditorTab,
-        encoding: ScriptEncoding = tab.encoding,
-        onDone: (SaveDelivery) -> Unit
-    ) {
-        val chosen = chooseSaveTarget(tab.file)
-        if (chosen == null) onDone(SaveDelivery(WriteResult.CANCELLED, null))
-        else writeTo(tab, ScriptFiles.withKtsExtension(chosen), encoding, onDone)
-    }
-
-    /** What the IO thread returns after a save: the atomicity outcome and the new stamp. */
-    private data class SaveDone(val outcome: SaveOutcome, val stamp: FileStamp?)
-
-    /**
-     * Writes [tab] into [target] (ADR-0058). Prompts and snapshotting happen on the event
-     * thread; only [ScriptFiles.writeAtomically] and the stamp run on `kts-io`. The
-     * completion commits on the event thread and [onDone] always runs there too.
-     *
-     * [encoding] defaults to the tab's own, which is what a plain save must use: a file that
-     * was read as GB18030 goes back as GB18030 (ADR-0055). Only 「转存为 UTF-8」 passes
-     * something else. A completion that is no longer the tab's latest request does not touch
-     * the window and does not call its own [onDone]: its write did land, but a newer request
-     * owns the tab's state — and when that newer request finishes, it delivers [onDone] with
-     * its result together with every other continuation waiting on the same tab (ADR-0060).
-     */
-    private fun writeTo(
-        tab: EditorTab,
-        target: File,
-        encoding: ScriptEncoding = tab.encoding,
-        onDone: (SaveDelivery) -> Unit
-    ) {
-        confirmOverwrite(tab, target, encoding) { handled ->
-            if (handled == null) beginWrite(tab, target, encoding, onDone) else onDone(handled)
-        }
-    }
-
-    private fun beginWrite(tab: EditorTab, target: File, encoding: ScriptEncoding, onDone: (SaveDelivery) -> Unit) {
-        // A new path is a new file's worth of risk: the chooser in save mode does not ask,
-        // so a Save As onto yesterday's copy would replace it without a word (ticket v4-01).
-        if (!confirmReplace(tab, target, labels["panel.saveDialogVerb"])) {
-            onDone(SaveDelivery(WriteResult.CANCELLED, null))
-            return
-        }
-        // Continuations pile up behind the latest request: if a newer save supersedes this
-        // one, its completion delivers every waiting callback once the latest result lands.
-        saveCallbacks.getOrPut(tab) { mutableListOf() } += onDone
-        // Strip before writing, not while writing: the document has to change so one Ctrl+Z
-        // can put the spaces back (ticket 05).
-        if (trimOnSave) tab.editor.trimTrailingWhitespace()
-        // ADR-0038: the file ends with a line break. What gets written is decided here, but
-        // the buffer only catches up after the write succeeded — a failed save must not
-        // leave the document modified, and typing during the write must not be overwritten.
-        val original = tab.editor.text()
-        val diskText = if (original.endsWith("\n")) original else original + "\n"
-        val eol = tab.eol
-        val request = nextWriteRequest(tab)
-        statusLabel.text = labels.format("panel.saving", target.name)
-        val pending = PendingWrite(tab, request, target, encoding, original, diskText)
-        writesInFlight[tab] = (writesInFlight[tab] ?: 0) + 1
-        documentIo.submit({
-            val outcome = ScriptFiles.writeAtomically(target, diskText, eol, encoding, labels)
-            SaveDone(outcome, ScriptFiles.stamp(target))
-        }) { result ->
-            commitWrite(pending, result)
-        }
-    }
-
-    private fun commitWrite(pending: PendingWrite, result: Result<SaveDone>) {
-        val tab = pending.tab
-        val target = pending.target
-        endWrite(tab)
-        // A superseded write still landed on disk, but a newer write owns the tab: its
-        // completion delivers every continuation, so waiting callers never hang. Read tokens
-        // are separate, so a reload during a save cannot make the save look superseded.
-        if (tab.writeRequest != pending.request) return
-        if (tabSet.indexOf(tab) < 0) {
-            deliverSave(tab, WriteResult.CANCELLED, null)
-            return
-        }
-        val done = result.getOrNull()
-        if (done == null) {
-            reportWriteFailure(labels["panel.saveVerb"], labels["panel.saveVerb"], target, asFailure(result))
-            deliverSave(tab, WriteResult.CANCELLED, null)
-            return
-        }
-        // Asked before the write binds the tab to `target`: a first save or a Save As moves
-        // the document to a new path, and its argument line has to move with it (ADR-0030).
-        val rebinding = !tab.isBoundTo(target)
-        val unchanged = tab.editor.text() == pending.original
-        if (pending.diskText != pending.original && unchanged) tab.editor.ensureTrailingNewline()
-        tab.file = target
-        tab.encoding = pending.encoding
-        tab.savedText = pending.diskText
-        tab.lastKnown = done.stamp
-        refreshTabTitles()
-        notifyTitle()
-        statusLabel.text = wrote(labels["panel.saved"], target, done.outcome)
-        recentFiles.remember(target)
-        refreshRecentMenu()
-        // The old path keeps its own line: the file it names may still exist, and it is the
-        // one that was actually run last. Only the new binding gets a copy.
-        if (rebinding) {
-            runArguments.remember(target, tab.runArguments)
-            standardInput.remember(target, tab.stdin)
-        }
-        // A save is not a context switch (ADR-0026): this only reaches for an idle session.
-        controller.prepare(target.absolutePath, Arguments.parse(tab.runArguments))
-        deliverSave(tab, WriteResult.WRITTEN, pending.diskText)
-    }
-
-    private fun endWrite(tab: EditorTab) {
-        val left = (writesInFlight[tab] ?: 1) - 1
-        if (left <= 0) writesInFlight.remove(tab) else writesInFlight[tab] = left
-    }
-
-    /** Hands the one landed result to every continuation waiting on [tab]'s latest save. */
-    private fun deliverSave(tab: EditorTab, outcome: WriteResult, snapshot: String?) {
-        val delivery = SaveDelivery(outcome, snapshot)
-        saveCallbacks.remove(tab)?.forEach { it(delivery) }
-    }
-
-    private fun asFailure(result: Result<*>): Exception {
-        val failure = result.exceptionOrNull()
-        return failure as? Exception ?: Exception(failure?.message ?: labels["panel.unknownFailure"], failure)
-    }
-
-    /**
-     * Before overwriting, checks whether someone else wrote the file since this tab read it.
-     * Only for the tab's own file: saving to a fresh path cannot destroy another version.
-     *
-     * The continuation receives null when the write may go ahead, or the final delivery
-     * when this check already finished the save (cancelled, or handled through Save As).
-     */
-    private fun confirmOverwrite(
-        tab: EditorTab,
-        target: File,
-        encoding: ScriptEncoding,
-        onDone: (SaveDelivery?) -> Unit
-    ) {
-        if (!tab.isBoundTo(target)) {
-            onDone(null)
-            return
-        }
-        // Our own write is in flight (or just landed while its completion waits for the
-        // EDT): the new stamp on disk is this window's, not a third party's.
-        if ((writesInFlight[tab] ?: 0) > 0) {
-            onDone(null)
-            return
-        }
-        val known = tab.lastKnown
-        if (known == null) {
-            onDone(null)
-            return
-        }
-        val now = ScriptFiles.stamp(target)
-        if (now == known) {
-            onDone(null)
-            return
-        }
-        when (overwritePrompt(tab, now == null)) {
-            OverwriteChoice.OVERWRITE -> onDone(null)
-            OverwriteChoice.DISCARD -> onDone(SaveDelivery(WriteResult.CANCELLED, null))
-            OverwriteChoice.SAVE_AS -> {
-                // The save happened through the other path; this call must not write again.
-                // The requested encoding travels with it: 「转存为 UTF-8」 then Save As must
-                // still convert, not quietly write the old encoding to the new file.
-                saveDocumentAs(tab, encoding) { saved ->
-                    val outcome = if (saved.outcome == WriteResult.CANCELLED) {
-                        WriteResult.CANCELLED
-                    } else {
-                        WriteResult.SAVED_ELSEWHERE
-                    }
-                    onDone(SaveDelivery(outcome, saved.snapshot))
-                }
-            }
-        }
-    }
-
-    /**
-     * Before writing to a path that is **not** this tab's file, asks when a file is already
-     * there (ticket v4-01).
-     *
-     * `confirmOverwrite` answers the "someone changed my file" question and only for the
-     * bound path; this answers "is this a file at all". The chooser in save mode is no help:
-     * Swing's `JFileChooser` returns a `File` without checking, unlike the native dialog.
-     *
-     * [verb] names the action so the same dialog can serve Save As and Save Copy As without
-     * pretending they are the same thing.
-     */
-    private fun confirmReplace(tab: EditorTab, target: File, verb: String): Boolean {
-        if (tab.isBoundTo(target)) return true
-        if (!target.exists()) return true
-        val shared = tabSet.all().any { it !== tab && it.isBoundTo(target) }
-        return replacePrompt(target, verb, shared)
-    }
-
-    /**
-     * What the status bar says after a write succeeded: the verb, the file, and whether the
-     * rename could be atomic (a filesystem that cannot rename says so instead of pretending).
-     */
-    private fun wrote(verb: String, target: File, outcome: SaveOutcome): String =
-        "$verb ${target.name}" + if (outcome.atomic) "" else labels["panel.noAtomicSupport"]
-
-    /**
-     * A failed write, said twice on purpose: one line in the status bar, one dialog.
-     *
-     * [statusVerb] is what the action is called from the user's side ("保存"/"复制"), and
-     * [dialogVerb] is what was done to the file ("保存"/"写入") — the two sentences have
-     * always read that way, and this keeps both while deleting the copy-paste.
-     */
-    private fun reportWriteFailure(statusVerb: String, dialogVerb: String, target: File, failure: Exception) {
-        val reason = failure.message ?: labels["panel.unknownFailure"]
-        statusLabel.text = labels.format("panel.writeFailed", statusVerb, reason)
-        reportError(labels.format("panel.cannotWrite", dialogVerb, target.name, reason))
+        save.writeTo(currentTab(), ScriptFiles.withKtsExtension(file)) { }
     }
 
     /** `Save Copy As`: writes the text elsewhere and leaves the tab bound to its own file. */
-    fun saveCopyAs() {
-        val tab = currentTab()
-        val chosen = chooseSaveTarget(tab.file) ?: return
-        val target = ScriptFiles.withKtsExtension(chosen)
-        if (!confirmReplace(tab, target, labels["panel.saveCopyVerb"])) return
-        val source = tab.editor.text()
-        val eol = tab.eol
-        val encoding = tab.encoding
-        statusLabel.text = labels.format("panel.saving", target.name)
-        documentIo.submit({ ScriptFiles.writeAtomically(target, source, eol, encoding, labels) }) { result ->
-            val outcome = result.getOrNull()
-            if (outcome == null) {
-                reportWriteFailure(labels["panel.copyVerb"], labels["panel.writeVerb"], target, asFailure(result))
-                return@submit
-            }
-            statusLabel.text = wrote(labels["panel.copyTo"], target, outcome)
-            recentFiles.remember(target)
-            refreshRecentMenu()
-        }
-    }
+    fun saveCopyAs() = save.saveCopyAs()
 
     /**
      * Saves everything the console holds — folded middles included — as plain text
      * (ticket v4-04). The text goes out verbatim: it is a transcript, not a script, so
      * neither ADR-0038's trailing line break nor line-ending conversion applies.
      */
-    fun saveConsoleAs() {
-        val target = chooseConsoleTarget(currentTab().file) ?: return
-        if (target.exists() && !replacePrompt(target, labels["panel.saveConsoleDialogVerb"], false)) return
-        val transcript = console.fullText()
-        statusLabel.text = labels.format("panel.saving", target.name)
-        documentIo.submit({ ScriptFiles.writeAtomically(target, transcript, text = labels) }) { result ->
-            val outcome = result.getOrNull()
-            if (outcome == null) {
-                reportWriteFailure(labels["panel.saveVerb"], labels["panel.writeVerb"], target, asFailure(result))
-                return@submit
-            }
-            statusLabel.text = wrote(labels["panel.consoleSaved"], target, outcome)
-        }
-    }
+    fun saveConsoleAs() = save.saveConsoleAs()
 
     // ---- external changes (ticket 10) ---------------------------------------
 
     /** Called when the window regains focus: the file may have changed while we were away. */
-    fun checkExternalChanges() = checkExternalChange(currentTab())
-
-    private fun checkExternalChange(tab: EditorTab) {
-        if (tabSet.indexOf(tab) < 0) return
-        // Our own save is still landing: the disk is ahead of lastKnown by design (ADR-0061).
-        if ((writesInFlight[tab] ?: 0) > 0) return
-        val file = tab.file ?: return
-        val known = tab.lastKnown ?: return
-        val now = ScriptFiles.stamp(file)
-        if (now == null) {
-            // The file is gone (deleted or renamed behind the window). Saying nothing would
-            // let the next Ctrl+S silently recreate it (ticket 34).
-            when (fileDeletedPrompt(tab)) {
-                DeletedChoice.CLOSE -> closeTab(tab)
-                DeletedChoice.SAVE_AS -> {
-                    select(tab)
-                    if (tabSet.indexOf(tab) >= 0) saveDocumentAs(tab) { }
-                }
-                // Keeping the buffer means the question is settled: ask again only after the
-                // user saves, which is the point where the file gets recreated.
-                DeletedChoice.KEEP -> tab.lastKnown = null
-            }
-            return
-        }
-        if (now == known) return
-        when (externalChangePrompt(tab)) {
-            ExternalChangeChoice.RELOAD -> reload(tab)
-            // The user's buffer wins. Remember the disk state so the question is asked once.
-            ExternalChangeChoice.KEEP -> tab.lastKnown = now
-        }
-    }
-
-    private fun nextReadRequest(tab: EditorTab): Long {
-        tab.readRequest += 1
-        return tab.readRequest
-    }
-
-    private fun nextWriteRequest(tab: EditorTab): Long {
-        tab.writeRequest += 1
-        return tab.writeRequest
-    }
-
-    private fun reload(tab: EditorTab) {
-        val file = tab.file ?: return
-        // Reloading is destructive on its own terms, so a dirty buffer gets its own question
-        // instead of being folded into the three-way prompt above.
-        if (tab.isDirty && !confirmDiscardPrompt(tab)) return
-        val request = nextReadRequest(tab)
-        val revision = tab.editRevision
-        val before = statusLabel.text
-        val opening = labels.format("panel.opening", file.name)
-        statusLabel.text = opening
-        // The tab already decided how to read this file; re-probing would silently change
-        // that decision, and a GB18030 document would need the question again (ADR-0055).
-        // Captured now: the worker only sees the snapshot, never a live tab field (ADR-0058).
-        val encoding = tab.encoding
-        documentIo.submit({ ScriptFiles.load(file, encoding, labels) }) { result ->
-            if (tabSet.indexOf(tab) < 0 || tab.readRequest != request) {
-                restoreIfStill(opening, before)
-                return@submit
-            }
-            if (tab.editRevision != revision) {
-                // Typing during the read wins: applying an older snapshot would discard it.
-                restoreIfStill(opening, before)
-                return@submit
-            }
-            val loaded = result.getOrNull()
-            if (loaded == null) {
-                val failure = result.exceptionOrNull()
-                restoreIfStill(opening, before)
-                reportError(labels.format("panel.cannotReload", file.name, failure?.message ?: labels["panel.unknownFailure"]))
-                return@submit
-            }
-            applyReloaded(tab, file, loaded)
-        }
-    }
-
-    /** Leaves a status line set by another action alone; only an abandoned "opening" is undone. */
-    private fun restoreIfStill(opening: String, before: String) {
-        if (statusLabel.text == opening) statusLabel.text = before
-    }
-
-    private fun applyReloaded(tab: EditorTab, file: File, loaded: LoadedScript) {
-        val source = loaded.text
-        tab.eol = loaded.eol
-        tab.encoding = loaded.encoding
-        tab.editor.setText(source)
-        tab.savedText = source
-        tab.lastKnown = loaded.stamp
-        refreshTabTitles()
-        notifyTitle()
-        statusLabel.text = labels.format("panel.reloaded", file.name, loaded.encoding.label) + if (loaded.mixedEol) {
-            labels.format("panel.mixedEol", loaded.eol.name)
-        } else {
-            ""
-        }
-    }
+    fun checkExternalChanges() = save.checkExternalChanges()
 
     /**
      * ADR-0055: re-read the file's bytes under [encoding]. This changes the *interpretation*
@@ -1371,49 +987,12 @@ class KtsIdlePanel(
      */
     fun reopenAs(encoding: ScriptEncoding) {
         val tab = currentTab()
-        val file = tab.file
-        if (file == null) {
+        if (tab.file == null) {
             statusLabel.text = labels["panel.untitledNoEncoding"]
             return
         }
         if (tab.isDirty && !confirmDiscardPrompt(tab)) return
-        val request = nextReadRequest(tab)
-        val revision = tab.editRevision
-        val before = statusLabel.text
-        val opening = labels.format("panel.opening", file.name)
-        statusLabel.text = opening
-        documentIo.submit({ ScriptFiles.load(file, encoding, labels) }) { result ->
-            if (tabSet.indexOf(tab) < 0 || tab.readRequest != request) {
-                restoreIfStill(opening, before)
-                return@submit
-            }
-            if (tab.editRevision != revision) {
-                restoreIfStill(opening, before)
-                return@submit
-            }
-            val loaded = result.getOrNull()
-            if (loaded == null) {
-                val failure = result.exceptionOrNull()
-                statusLabel.text = labels.format("panel.cannotReopenEncoding", encoding.label, file.name)
-                reportError(
-                    labels.format(
-                        "panel.cannotReopenEncodingReason",
-                        encoding.label,
-                        file.name,
-                        failure?.message ?: labels["panel.unknownFailure"]
-                    )
-                )
-                return@submit
-            }
-            tab.encoding = loaded.encoding
-            tab.eol = loaded.eol
-            tab.editor.setText(loaded.text)
-            tab.savedText = loaded.text
-            tab.lastKnown = loaded.stamp
-            refreshTabTitles()
-            notifyTitle()
-            statusLabel.text = openedStatus(file, loaded)
-        }
+        save.reopen(tab, encoding)
     }
 
     /**
@@ -1428,13 +1007,14 @@ class KtsIdlePanel(
             statusLabel.text = labels["panel.alreadyUtf8"]
             return
         }
-        writeTo(tab, file, ScriptEncoding.UTF8) { saved ->
+        save.writeTo(tab, file, ScriptEncoding.UTF8) { saved ->
             if (saved.outcome == WriteResult.WRITTEN || saved.outcome == WriteResult.SAVED_ELSEWHERE) {
                 val target = tab.file ?: file
                 statusLabel.text = labels.format("panel.convertedUtf8", target.name)
             }
         }
     }
+
 
     // ---- recent files -------------------------------------------------------
 
@@ -1600,7 +1180,7 @@ class KtsIdlePanel(
             onReady(tab, file, tab.editor.text())
             return
         }
-        saveDocument(tab) { saved ->
+        save.saveDocument(tab) { saved ->
             // A Save As after an external change rebinds the tab; run the file and snapshot
             // that actually landed (ADR-0063), never the buffer typed into meanwhile.
             val target = tab.file
@@ -1616,12 +1196,12 @@ class KtsIdlePanel(
      * successful scratch run does not count as a save — the tab stays dirty and untitled.
      */
     private fun documentForUntitled(tab: EditorTab, actionLabel: String, onReady: (EditorTab, File, String) -> Unit) {
-        runScratch(tab) { scratch, source ->
+        scratchKeeper.write(tab) { scratch, source ->
             if (scratch != null && source != null) {
                 onReady(tab, scratch, source)
-                return@runScratch
+                return@write
             }
-            saveDocumentAs(tab) { saved ->
+            save.saveDocumentAs(tab) { saved ->
                 val file = tab.file
                 val text = saved.snapshot
                 if (saved.outcome == WriteResult.CANCELLED) {
@@ -1633,119 +1213,11 @@ class KtsIdlePanel(
         }
     }
 
-    /**
-     * Writes the untitled document to the scratch path on the IO thread. Null — leaving the
-     * caller to fall back to Save As — when the disk refuses, because running from a path
-     * that is not there would report `__FILE__` pointing at nothing.
-     *
-     * Completion hands back both the path and the exact [source] written (ADR-0063), so the
-     * run starts from that snapshot rather than whatever the buffer holds by then.
-     */
-    private fun runScratch(tab: EditorTab, onDone: (File?, String?) -> Unit) {
-        val source = tab.editor.text()
-        val before = statusLabel.text
-        val request = ++scratchSequence
-        tab.scratchRequest = request
-        scratchPending++
-        statusLabel.text = labels.format("panel.saving", Scratch.FILE_NAME)
-        documentIo.submit({ scratchProvider(source) }) { result ->
-            scratchPending--
-            try {
-                val target = result.getOrNull()
-                // A newer scratch write owns the tab; this completion must not touch its state.
-                if (tab.scratchRequest != request) return@submit
-                if (tabSet.indexOf(tab) < 0 || closeConfirmed) {
-                    // The tab closed, or the window is already going away, while the scratch
-                    // write was in flight: clean up only when no newer run or live tab is
-                    // using the shared path any more (ADR-0033), and never start a run.
-                    if (target != null) discardScratchFile(target, tab)
-                    return@submit
-                }
-                if (target == null) {
-                    val failure = result.exceptionOrNull()
-                    val reason = failure?.message ?: failure?.let { it::class.simpleName } ?: labels["panel.unknownFailure"]
-                    restoreIfStill(labels.format("panel.saving", Scratch.FILE_NAME), before)
-                    reportNotice(labels.format("panel.scratchWriteFailed", reason))
-                    onDone(null, null)
-                    return@submit
-                }
-                tab.scratchPath = target
-                if (!scratchNoticeShown) {
-                    scratchNoticeShown = true
-                    console.appendNotice(labels.format("panel.scratchRunNotice", target.path))
-                }
-                onDone(target, source)
-            } finally {
-                if (scratchPending == 0) drainScratchDiscards()
-            }
-        }
-    }
-
     /** Test seam for the scratch write; the default is the user's `~/.kts-idle/temp.kts`. */
     internal var scratchProvider: (String) -> File = { source ->
         Scratch.write(source, File(System.getProperty("user.home")), labels)
     }
 
-    /**
-     * Deletes the scratch file [tab] borrowed, now that nothing on screen needs it (ADR-0033).
-     *
-     * One fixed path is what keeps an untitled document's session warm (ADR-0032), and it is
-     * the only thing a run leaves on disk. Deleting it while a run is in flight would pull the
-     * source out from under a compiler still reading it, so a busy panel leaves the file alone
-     * — the next run overwrites that same path anyway.
-     */
-    private fun discardScratch(tab: EditorTab) {
-        val path = tab.scratchPath ?: return
-        discardScratchFile(path, tab)
-    }
-
-    /**
-     * Deletes a shared scratch path only when nothing can still be reading it: no run in
-     * flight, no scratch write queued, and no other tab pointing at the same path. A path
-     * that cannot be deleted yet is remembered and retried when the panel becomes idle
-     * (ADR-0063), so a run that ends after its tab closed does not leave residue behind.
-     */
-    private fun discardScratchFile(path: File, owner: EditorTab) {
-        if (isBusy || scratchPending > 0 || scratchHeldBy(path, owner)) {
-            scratchDiscards += path
-            return
-        }
-        scratchDiscards -= path
-        discardScratchNow(path)
-    }
-
-    /**
-     * Retries deferred scratch discards once nothing can be reading them. A path still
-     * pointed at by a live tab stays queued until that last holder closes (ADR-0063).
-     */
-    private fun drainScratchDiscards() {
-        if (scratchDiscards.isEmpty() || isBusy || scratchPending > 0) return
-        val iterator = scratchDiscards.iterator()
-        while (iterator.hasNext()) {
-            val path = iterator.next()
-            if (scratchHeldBy(path)) continue
-            iterator.remove()
-            discardScratchNow(path)
-        }
-    }
-
-    /** Whether a live tab other than [owner] still points at the shared scratch [path]. */
-    private fun scratchHeldBy(path: File, owner: EditorTab? = null): Boolean =
-        tabSet.all().any { it !== owner && it.scratchPath == path }
-
-    private fun discardScratchNow(path: File) {
-        documentIo.submit({ Scratch.discard(path) }) { }
-    }
-
-    /** Scratch paths that could not be deleted yet; retried when the panel is idle. */
-    private val scratchDiscards = mutableSetOf<File>()
-
-    /** The scratch path is worth explaining once, not on every F5. */
-    private var scratchNoticeShown = false
-
-    /** Sequence and in-flight count for scratch writes: the path is shared by every untitled tab. */
-    private var scratchSequence = 0L
-    private var scratchPending = 0
 
     /** Test seam: what the status bar says about the live session. */
     internal fun sessionText(): String = sessionLabel.text
@@ -1762,9 +1234,9 @@ class KtsIdlePanel(
 
     internal fun callTipShown(): String? = tabSet.callTipOf(currentTab())?.shown
 
-    internal fun replCompletionVisible(): Boolean = replAidsReady && replCompletion.isOpen
+    internal fun replCompletionVisible(): Boolean = typing.replCompletionVisible()
 
-    internal fun replCallTipVisible(): Boolean = replAidsReady && replCallTip.isShowing
+    internal fun replCallTipVisible(): Boolean = typing.replCallTipVisible()
 
     // ---- test seams for modal dialogs ---------------------------------------
 
@@ -2151,12 +1623,12 @@ class KtsIdlePanel(
      * and on the REPL input, so the key works wherever the caret is.
      */
     val completionAction: Action = action(labels["action.showCompletion"], KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut)) {
-        activeCompletion()?.forceOpen()
+        typing.activeCompletion()?.forceOpen()
     }
     val callTipAction: Action = action(
         labels["action.showCallTip"],
         KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut)
-    ) { activeCallTip()?.forceOpen() }
+    ) { typing.activeCallTip()?.forceOpen() }
 
     /**
      * Trailing whitespace is stripped on save by default; the menu and the settings dialog can
@@ -2813,7 +2285,7 @@ class KtsIdlePanel(
             replHadFocus = replInput.hasFocus()
             // Completion and call tips must not outlive the caret freeze: a run greys the
             // input, and a list of names for a session that is about to be busy is stale.
-            closeTypingAids()
+            typing.closeTypingAids()
         }
         runAction.isEnabled = !running
         runWithArgumentsAction.isEnabled = !running

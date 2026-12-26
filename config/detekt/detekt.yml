@@ -35,13 +35,16 @@ complexity:
   # Collapsing them would erase the distinction the UI uses to decide between "reset the
   # session" and "tell the user".
 
-  # Swing panels are assembly points: KtsIdlePanel (133) wires menus, tabs, console and
-  # status bar; ScriptEditor (95) wires document listeners, actions and highlighting. The
-  # function count tracks the number of user-visible actions, not the number of
-  # responsibilities. ADR-0051 took the refactor as far as it goes without rewriting the
-  # window — it moved the find bar, the tab set and the palette out of the panel, and the
-  # panel still has 133 functions because every menu entry and key binding is one. What is
-  # left below are the only two exemptions of this kind; the test-file one is gone.
+  # Swing panels are assembly points, and the function count tracks the number of
+  # user-visible actions, not the number of responsibilities: every menu entry and key
+  # binding on the window is one function in `KtsIdlePanel`, and every editing action is
+  # one in `ScriptEditor`. ADR-0051 moved the find bar and the tab set out; ADR-0067 made
+  # "collaborators by state, not files" the standing rule and moved saving and external
+  # changes (`SaveController`), scratch cleanup (`ScratchKeeper`) and the completion
+  # wiring (`TypingAids`) out. What remains on the panel is assembly, facade and the
+  # action surface, so the exemption stays fixed for it. Measured 2026-12-27 in ticket 04:
+  # KtsIdlePanel has 137 functions against a threshold of 30. `ScriptEditor` keeps its
+  # exemption for the same reason; the test-file one is gone.
   TooManyFunctions:
     thresholdInClasses: 30
     # `Frames` is the protocol's serializer: one read/write pair per payload type, so the
@@ -56,11 +59,14 @@ complexity:
   # user-visible step, in order. Its size is the number of steps, and the file is read top to
   # bottom as the scenario runs. Splitting it would scatter one sequence across files, which
   # is why the same file is already excluded from `LongMethod` and `CyclomaticComplexMethod`.
-  # `KtsIdlePanel` is the window itself: 1,293 lines of code holding the menu tree, the key
-  # bindings and the assembly of every widget. ADR-0051 moved the collaborators out (2,306 →
-  # 2,047 lines) and what is left is the layout, which cannot leave without a rewrite. The
-  # test file that used to be listed here no longer exists: ADR-0051 split it into seven
-  # themed suites, and each of them clears the threshold on its own.
+  # `KtsIdlePanel` is the window itself: assembly, public facade and the action surface
+  # (menu tree and key bindings). ADR-0051 moved the find bar and tab set out; ADR-0067
+  # moved saving and external changes (`SaveController`), scratch cleanup
+  # (`ScratchKeeper`) and the completion wiring (`TypingAids`) out. What is left is
+  # wiring rather than a separable concept, so the exemption stays. Measured 2026-12-27
+  # in ticket 04: 1,439 lines of code against a threshold of 600 (file total 2,356 lines).
+  # The test file that used to be listed here no longer exists: ADR-0051 split it into
+  # seven themed suites, and each of them clears the threshold on its own.
   LargeClass:
     # ScriptEditor is the single text surface: it already carries the TooManyFunctions
     # exemption because every editing action is one function, and the listener cleanup that
