@@ -29,7 +29,7 @@
 - [0021 启动包由 jlink 运行时与类路径启动器组成](./0021-jlink-runtime-with-classpath-launcher.md)
 - [0022 启动包内置示例，验收在全新解压目录的净化环境里跑真实界面](./0022-shipped-examples-and-sanitized-acceptance.md)
 - [0023 执行拓扑为长活执行进程 + loopback 协议](./0023-subprocess-execution-topology.md)
-- [0024 运行上下文绑定执行进程](./0024-run-context-bound-to-execution-process.md)
+- [0024 运行上下文绑定执行进程](./0024-run-context-bound-to-execution-process.md) — 「不承诺 cwd」一条由 [0072](./0072-working-directory-follows-the-document.md) 修订（2026-12-28）
 - [0025 多文档为单窗口多标签](./0025-multi-tab-single-window.md)
 - [0026 预热只填空闲会话，永不重置](./0026-prewarm-never-resets.md)
 - [0027 请求不设读超时，I/O 失败先杀进程](./0027-no-request-read-timeout.md)
@@ -77,3 +77,5 @@
 - [0069 审查修复批（审计第八组）：关窗快照、输入线程归属、剪贴板兜底、补全/提示接线、保存交付、单实例监听与查找边界](./0069-audit-fixes-batch-8.md)
 - [0070 审查修复批（审计第九组）：动作兜底全覆盖、转发缺失留痕、清理与调度失败有收尾](./0070-audit-fixes-batch-9.md)
 - [0071 已知问题复核：等输入时子进程退出要释放读取，临时文件清理失败要留痕](./0071-known-issues-followup.md)
+- [0072 运行目录跟着文档走：已保存脚本用脚本所在目录，无名文档保持启动器目录](./0072-working-directory-follows-the-document.md)
+- [0073 feature 重启第一批（v15）：Find Again 重锚、正文粗体与三处失败边界](./0073-feature-restart-first-batch.md)

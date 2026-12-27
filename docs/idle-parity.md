@@ -42,7 +42,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Regular expression（查找面板的第三个勾选；替换与文件内查找共用同一套编译规则） | `searchbase.py:172-176`；`searchengine.py:84-101`：按原文编译模式、错误报到正确位置，与 Whole word 同用而模式含 `(?i)` 类全局前缀时给专门提示；`replace.py:108-118`：`m.expand` 展开 `\1`，非法替换表达式就地报错 | 查找条第三个勾选 `正则`（默认关，同 `revar`）；`Search.find` 捕获 `PatternSyntaxException` 并把偏移写进计数位；替换走 `Search.expand`（`\0` 整段、`\1..\9` 组、`\\` 一个反斜杠）；`SearchInFiles` 用同一套 `Search.compile` 包整词，编译失败写进对话框状态栏 | 对齐（v5 绿，2026-12-10；`SearchTest` +6、`SearchInFilesTest` +3、`PanelFindTest` +2）。**两处已知差异**：① `整词 + (?i)` 在 IDLE/Python 里报「global flags not at the start」，Java 允许模式中间出现内联标志，所以我们直接命中——这是我们多给的，不是缺口；② 引擎是 Java `Regex` 而非 Python `re`，`\Z`、占有量词等构造语义有出入 |
 | `Wrap around`（关掉它，到文件尾 / 头就停，不绕回） | `searchbase.py:178-179`（`needwrapbutton` 为真才出现该勾选）；`searchengine.py:32`（`wrapvar` 默认 `True`）、`:140-158`（`search_forward(..., wrap, ...)`） | 查找条第三个勾选 `环绕`（`FindBar`，默认选中，同 `wrapvar`），`Search.Options.wrap` 传到 `nextIndex` / `indexAfter`：关掉后到端点返回 -1，面板停住并写「已到文件尾／文件开头，未环绕」 | 对齐（v5 绿，2026-12-10）：`SearchTest` +3（关掉后两端各自停住、默认仍环绕）+ `FindBarTest` +1（默认选中、取消后 `options().wrap == false`）+ `PanelFindTest` +1（三处匹配、末处按 F3 光标不动且状态栏出提示） |
 | Find Previous 的起点（反向首次按下从光标往上找） | `searchengine.py:180`：`search_backward(text, prog, line, col, wrap, ok)` 从光标行列起算，接受条件是 `m.start() < col`（严格在起点之前） | `Search.indexBefore(matches, offset, wrap)`：最后一个 `first < offset` 的匹配；`findNext(forward=false)` 的首次分支用它，与正向的 `indexAfter` 对称 | 对齐（v5 绿，2026-12-10）：`SearchTest` +2（严格小于的四个端点、无上方匹配时按环绕设置）+ `PanelFindTest` +2（光标在第二处之后按 Shift+F3 选中第二处；环绕关且上方无匹配则不动并提示）。**未并进本行的第二处表现**见下一行 |
-| Find Again 的第二个起点问题（查找条开着、在编辑器里点别处，再按 F3） | `searchengine.py:140-158`、`:180`：`find_again` 每次从选区/插入点重算，没有跨次游标 | 仍从上次命中的 `index` 推进：`ensureMatches` 只看文本与查询变没变（`FindController.kt:172-177`），光标移动不使之失效，于是不看新插入点 | 延后（按需，无工单）：v5-03 的 `Q1` 选了只修「首次」那一层，这半明确留开（[v5-03](../.scratch/kts-idle-v5/issues/03-find-previous-from-caret.md) 的 Comments 写着「仍然开着，没有工单号」）。**触发条件**：有人抱怨点别处之后按 F3 仍接着上次的位置往下走，或要贴 IDLE 的「每次从插入点重算」。改法是让 `index` 只在「当前匹配仍被选中」时算数，否则退回从光标起算——会动连续 F3 的手感，得单独一轮验证 |
+| Find Again 的第二个起点问题（查找条开着、在编辑器里点别处，再按 F3） | `searchengine.py:140-158`、`:180`：`find_again` 每次从选区/插入点重算，没有跨次游标 | 仍从上次命中的 `index` 推进：`ensureMatches` 只看文本与查询变没变（`FindController.kt:172-177`），光标移动不使之失效，于是不看新插入点 | 补（v15-02）：2026-12-28 排入 v15（ADR-0073 决定 1）。`index` 只在当前选区恰好等于 `matches[index]` 时算数，否则从光标按 `indexAfter` / `indexBefore` 重锚；编辑器与控制台同走 `FindController`，替换沿用同一判定。会动连续 F3 的手感，交付时单独一轮验收并回填用例名 |
 | Replace… | `replace.py`（组展开见「Regular expression」行） | 替换条：单次 / 全部，整体一次撤销 | 对齐（不含 `\1` 组展开，见「Regular expression」行） |
 | Find in Files…（Alt+F3） | `grep.py` + `searchengine.py`：选目录、通配、结果列表可点 | `SearchInFiles` + `FindInFilesWindow`（编辑 → 查找在文件里… Alt+F3） | 对齐（A1 绿，2026-12-09；正则与编译报错见「Regular expression」行，v5 已补）：目录 + 通配 + 区分大小写/整词/正则，增量结果可双击跳转，上限 2000（`SearchInFilesTest` 22 + `PanelFindTest` 4 + `MenuBarTest` 1）。递归这一维见下一行 |
 | Find in Files 的 `Recurse down subdirectories` | `grep.py:102`（`recvar = BooleanVar(root)`，未赋初值 ⇒ 默认关）、`:130` 建勾选、`:177` 才把 `self.recvar.get()` 传进 `findfiles` | `FindInFilesWindow` 的「递归子目录」勾选 + `SearchInFiles.run(recurse = …)`（不勾只读所选目录这一层）；勾选经 `SearchPreferences` 记住（`find/in-files/recurse`），**默认关** | 对齐（v8-02 交付 2026-12-12：`SearchInFilesTest` 4——非递归只读本层并核对扫过文件数、递归读两层且仍按路径排序、隐藏目录两种模式都不进、勾选默认为关且被记住；`PanelFindTest` 1——上次勾上则下次种子为勾上）。与 IDLE 的差异只有「记住」这一处：IDLE 每次开窗都是未勾 |
@@ -64,7 +64,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | Format Paragraph（按 72 列折行） | `format.py` | 无 | 延后（按需）：它是为 PEP 8 段落文字写的，`.kts` 里收益低；有人提就加 |
 | New Indent Width（Alt+U） | `config` `[Indent]` | 「视图 → 设置…」三档下拉：2 / 4 / 8，默认 4（ADR-0045） | 对齐（A6 绿，2026-12-09）：唯一来源 `IndentStyle`，改动作用于下一次回车 / Tab / 退格，不重排已有代码（`TabStopsTest` 7 + `IndentationPolicyTest` 4 + `EditorPreferencesTest` 6 + `SettingsFormTest` 6 + `PanelViewTest` 6） |
 | Tabify / Untabify Region（Alt+5 / Alt+6） | `format.py` | 无 | 不做：Kotlin 官方风格禁止 tab 缩进；`.kts` 里出现 tab 是需要修的错误，不是要保留的风格 |
-| Toggle Tabs（把 tab 显示成箭头） | `Alt+T` | 无 | 延后（按需）：与「显示不可见字符」同族，等有人抱怨混入 tab 时一起做 |
+| Toggle Tabs（缩进改用字面 tab 字符，宽度固定 8） | `format.py:362` 的 `Indents.toggle_tabs_event`（`Alt+T`；确认框写 "Turn tabs on/off? Indent width remains at 8."） | 无：Tab 与自动缩进只插空格 | 延后（按需，2026-12-28 更正事实）：它是「以后缩进改用 tab 字符」的开关，不是把 tab 画成箭头（原行误记；IDLE 也没有「显示不可见字符」）。要做先得解决 ADR-0045 搁置的 tab 渲染列宽（Swing 默认 tab stop 未必等于 8 列），等有人抱怨混入 tab 时一起做 |
 
 ### 运行
 
@@ -101,7 +101,7 @@ v2 的覆盖矩阵上界是评估报告的表 1（八个维度）。它能回答
 | --- | --- | --- | --- |
 | Configure IDLE → Fonts/Tabs 的**字号 / 缩进宽度** | `configdialog.py` 的 `FontPage`（字号、字体面、粗体）与 `HighPage`/`TabPage` 的缩进 | 「视图 → 设置…」（Ctrl+,）：字号 / 缩进宽度（另两项行号、去尾空格是我们把 IDLE 分散在菜单里的开关收进来的，不是 Fonts/Tabs 的内容） | 对齐（A6 绿，2026-12-09）：字号 spinner 取 `TextSize` 同一区间；对话框不是唯一的门——菜单勾选、Ctrl+滚轮继续存在，且与对话框双向同步（`SettingsFormTest` 9，其中字体面 3 例见下一行 + `EditorPreferencesTest` 6 + `MenuBarTest` 1 + `PanelViewTest` 6）。**字号以外的字体属性见下面两行** |
 | 字体面（family） | `config-main.def:62-64` 的 `font= TkFixedFont` 可被自定义；`configdialog.FontPage` 提供族列表 | 设置对话框「字体」下拉；候选由 `MonoFonts` 从已装字体里筛等宽（`i` 与 `W` 等宽，`Monospaced` 始终在列作兜底）；`TextFace`（`ktsidle.app.ui`）与 `TextSize` 同寿命，编辑器 / 控制台 / 底栏 / 代码上下文条都读它，`CallTipView` / `CompletionView` 固定字号不动 | 对齐（v8-03 交付 2026-12-12：`TextFaceTest` 7——默认、下发、未装字体退回、落盘、坏监听不连坐；`MonoFontsTest` 4；`SettingsFormTest` +3；`PanelViewTest` 2——一处改字体三面一起变且字号不变）。已知偏差：图标字体（Wingdings 一类）每个字都是同一宽度，也满足等宽判据，会出现在下拉里——AWT 没有「这族没有字母」的信号，IDLE 的字体列表同样如此 |
-| 粗体（font-bold） | `config-main.def:64` 的 `font-bold= 0` 可开；FontPage 有勾选 | 固定：底栏提示行粗体（`ReplInput.kt:71`）；其余常规，唯一例外是字符串模板的 `${…}` 按 token 加粗 | 延后（按需）：**整篇**换粗体收益是纯偏好，且要与字体面一起做；按 token 加粗已用在模板上（v9-03）——量过 Monospaced 12/13/16/20 pt 加粗前后 `charWidth` 与 `getHeight` 一致，不动列宽与行高，见 [ADR-0054](./adr/0054-highlight-granularity-and-probe-forms.md) 附注 |
+| 粗体（font-bold） | `config-main.def:64` 的 `font-bold= 0` 可开；FontPage 有勾选 | 固定：底栏提示行粗体（`ReplInput.kt:71`）；其余常规，唯一例外是字符串模板的 `${…}` 按 token 加粗 | 补（v15-03）：2026-12-28 排入 v15（ADR-0073 决定 2）。共享值 `TextBold`（键 `text.bold`，默认关）+ 设置对话框「粗体」勾选，作用于编辑器正文、控制台与 REPL 正文，即时生效并记住；行号栏 / 上下文条 / 弹窗不动。按 token 加粗已用在模板上（v9-03）——量过 Monospaced 12/13/16/20 pt 加粗前后 `charWidth` 与 `getHeight` 一致，不动列宽与行高，见 [ADR-0054](./adr/0054-highlight-granularity-and-probe-forms.md) 附注 |
 | Configure IDLE → Highlighting（4 套主题 + 自定义） | `config-highlight.def` | 一套硬编码 | 延后：主题要重写整套 `KotlinSyntax` 的取色路径，收益偏观感，排在下个版本节点。**本条只管配色**；该文件里的 `DEFINITION` 一类见下一行，已单独拆出 |
 | 定义名单独配色（`DEFINITION` tag） | `config-highlight.def:15` 的 `definition-foreground`；`colorizer.py:373` 遇 `def` / `class` 就把紧随的标识符打上该 tag，每套主题都为它单列颜色 | 同左：声明关键字之后的名字单独上色，取 `#0000FF` | 对齐（v9-03 绿，2026-12-13）：`KotlinHighlighterTest` 7 条（含「连续 `applyTo` 两次结果不变」）。超出项同批落地：类型引用 `#267F99`、类型参数 `#7A3E9D`、字符串模板（同绿加粗）——IDLE 没有这三类，豁免理由见 [ADR-0054](./adr/0054-highlight-granularity-and-probe-forms.md) 决定 B |
 | Configure IDLE → Keys（4 套键位集） | `config-keys.def` | 硬编码 | 延后：同上；ADR-0043 之后字号已能落盘，键位是最后一块 |
@@ -194,7 +194,7 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | `tooltip.py`、`textview.py`、`scrolledlist.py`、`tree.py` | 悬浮提示、只读文本窗、滚动列表、树控件 | Swing 等价物（`JToolTip`、`JTextArea`、`JList`、`JTree`） | 对齐（零件，不逐一对齐） |
 | `browser.py`、`pathbrowser.py` | 类浏览器、路径浏览器 | 无 | 不做（见第 4 节） |
 | `debugger.py`、`debugger_r.py`、`debugobj.py`、`debugobj_r.py`、`stackviewer.py` | 调试器、远程对象树、栈查看器 | 无 | 延后 |
-| `config.py`、`config_key.py`、`configdialog.py`、`dynoption.py`、`delegator.py` | 配置读写、键位解析、设置对话框、选项联动、RPC 转发件 | `Settings`（字体面、字号、行号、代码上下文、缩进宽度、去尾空格）+ `SettingsDialog` | 部分对齐：A6 只取 `Fonts/Tabs` 一页的编辑器手感（字体面 v8-03 已交付，见第 1 节该行）；粗体延后（按需）；主题 / 键位 / 扩展 / 帮助源延后 |
+| `config.py`、`config_key.py`、`configdialog.py`、`dynoption.py`、`delegator.py` | 配置读写、键位解析、设置对话框、选项联动、RPC 转发件 | `Settings`（字体面、字号、行号、代码上下文、缩进宽度、去尾空格）+ `SettingsDialog` | 部分对齐：A6 只取 `Fonts/Tabs` 一页的编辑器手感（字体面 v8-03 已交付，见第 1 节该行）；粗体补（v15-03）；主题 / 键位 / 扩展 / 帮助源延后 |
 | `macosx.py` | macOS Aqua 菜单特例 | 无 | 不做：Tk/Aqua 专属 |
 | `rpc.py`、`run.py`、`redirector.py`、`multicall.py` | 执行模型：子进程 RPC、stdout 重定向、脚本执行、远程调用转发 | 协议 v7（v6 流式）+ `HostMain` + `ProcessSession` + `ChunkedStream` | 对齐（v6 流式，ADR-0046；`ChunkedStreamTest` 8 + `FramesTest` 20 + `ProcessSessionTest` 17 + `SessionControllerTest` 34） |
 | `runscript.py` | Run / Run Customized 的组装，含 autosave | `SessionController.runScript` | 对齐（不含 `Restart shell` 勾选，见第 1 节该行：不做，ADR-0005） |
@@ -223,9 +223,8 @@ IDLE 把「一个关注点一个模块」做得很彻底，模块名本身就是
 | 调试器 / 交互式栈树 | 下个版本节点；进之前先出 ADR：协议要加暂停/恢复与检查命令，与 ADR-0023 的原子请求模型正面冲突 |
 | 设置对话框（主题、键位、扩展、帮助源） | 主题与键位一起做；A6 已把字体 / 缩进 / 行号 / 去尾空格四项单独做掉 |
 | 扩展机制 | 远期；先有稳定的编辑器命令面 |
-| Format Paragraph、Toggle Tabs、Ctrl+C 中断、字体粗体 | 按需：有人提再评估，成本都不大，不值得排期（`center-insert` 原在这个名单里，v11-01 已收掉，见第 2 节该行） |
+| Format Paragraph、Toggle Tabs、Ctrl+C 中断 | 按需：有人提再评估，成本都不大，不值得排期（`center-insert` 原在这个名单里，v11-01 已收掉，见第 2 节该行；字体粗体已由 v15-03 收掉） |
 | 最近打开序号的键盘助记符 | 有人在展开的菜单里想用键盘选第 N 项；动手前先做 Windows LAF 实测——Swing 的 mnemonic 与 Tk 的 `underline` 触发方式不同，绑了按不出来比没绑更糟（第 1 节「Recent Files 序号的键盘助记符」行） |
-| Find Again 跟光标（第二轮） | 有人抱怨点别处之后再按 F3 仍从旧匹配往下走，或要贴「每次从插入点重算」；会动连续 F3 的手感，得单独一轮验证（第 1 节「Find Again 的第二个起点问题」行） |
 
 ## 维护方式
 
