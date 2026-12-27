@@ -1992,8 +1992,8 @@ class KtsIdlePanel(
     }
 
     /**
-     * Writes all five through the doors that already exist, so the menu checkboxes and the
-     * keyboard shortcuts show the change at once. One store, no second truth (ticket 06).
+     * Writes every setting through the doors that already exist, so the menu checkboxes and
+     * the keyboard shortcuts show the change at once. One store, no second truth (ticket 06).
      */
     fun applySettings(settings: EditorSettings) {
         val languageChanged = languagePreference.choice != settings.language
@@ -2004,7 +2004,7 @@ class KtsIdlePanel(
         setIndentWidth(settings.indentWidth)
         setLineNumbers(settings.lineNumbers)
         trimOnSave = settings.trimOnSave
-        // Last, so the four calls above cannot race for the same label and leave whichever
+        // Last, so the calls above cannot race for the same label and leave whichever
         // ran last on screen as if it were the only thing that changed.
         statusLabel.text = if (languageChanged) {
             labels["settings.languageSavedRestart"]
@@ -2066,7 +2066,7 @@ class KtsIdlePanel(
         val document = PrintDocument(
             text = tab.editor.text(),
             title = tab.file?.name ?: labels["print.untitled"],
-            font = tab.editor.textFont(),
+            font = tab.editor.textFont().deriveFont(Font.PLAIN),
             tabWidth = editorPreferences.indentWidth,
             labels = labels
         )

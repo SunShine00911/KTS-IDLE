@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.core.ScriptDiagnostic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -104,6 +105,34 @@ class ConsoleAppendQueueTest {
 
         assertEquals(text + "end\n", snapshot)
         assertEquals(32 * 1024, snapshot.count { it == 'a' }, "the first piece must not be written twice")
+    }
+
+    @Test
+    fun `a streamed chunk that fails mid line resumes without repeating written lines`() {
+        val console = ConsoleView()
+        onEdt { console.replaceDocumentForTest(FlakyDocument(failOnAttempt = 2)) }
+
+        val failure = onEdt { runCatching { console.appendOutput("alpha\nbeta\n") } }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException, "the second line's insert must reach the log: $failure")
+        onEdt { console.appendOutput("gamma\n") }
+        settle(console)
+
+        assertEquals("alpha\nbeta\ngamma\n", onEdt { console.text() })
+    }
+
+    @Test
+    fun `a diagnostic that fails between segments resumes from the next segment`() {
+        val console = ConsoleView()
+        onEdt { console.replaceDocumentForTest(FlakyDocument(failOnAttempt = 2)) }
+        val diagnostic = ScriptDiagnostic("boom", path = "demo.kts", line = 3, column = 5)
+        val line = DiagnosticText.render(diagnostic).single().text
+
+        val failure = onEdt { runCatching { console.appendDiagnostic(diagnostic) } }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException, "the second segment's insert must reach the log: $failure")
+        onEdt { console.appendNotice("end\n") }
+        settle(console)
+
+        assertEquals(line + "\nend\n", onEdt { console.text() })
     }
 
     private class FlakyDocument(private val failOnAttempt: Int) : javax.swing.text.DefaultStyledDocument() {

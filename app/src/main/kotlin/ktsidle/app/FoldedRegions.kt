@@ -116,7 +116,6 @@ internal class FoldedRegions(
      * so a prefix/suffix diff leaves one removal and a handful of inserts.
      */
     private fun sync(region: Region) {
-        val before = region.length
         if (!folding) region.buffer.expand()
         val shown = region.buffer.visible()
         val previous = region.rendered
@@ -136,19 +135,24 @@ internal class FoldedRegions(
 
         val removeFrom = region.start + previous.subList(0, prefix).sumOf { it.text.length }
         val removeCount = previous.subList(prefix, previous.size - suffix).sumOf { it.text.length }
-        if (removeCount > 0) document.remove(removeFrom, removeCount)
+        if (removeCount > 0) {
+            document.remove(removeFrom, removeCount)
+            // ADR-0073: state follows every successful document edit. If a later insert
+            // throws, the next sync sees exactly what is on screen and resumes from there
+            // instead of replaying the lines already written.
+            region.rendered = previous.subList(0, prefix) + previous.subList(previous.size - suffix, previous.size)
+            shiftFollowing(region, -removeCount)
+        }
         var at = removeFrom
-        shown.subList(prefix, shown.size - suffix).forEach { line ->
+        for (lineIndex in prefix until shown.size - suffix) {
+            val line = shown[lineIndex]
             document.insertString(at, line.text, attributes(line.style))
             at += line.text.length
+            region.rendered = region.rendered.toMutableList().apply { add(lineIndex, line) }
+            shiftFollowing(region, line.text.length)
         }
-        region.rendered = shown
 
         updatePending(region)
-        // Other regions hold absolute offsets too. A fold, expansion or squeeze changed this
-        // region's length, so everything after it moves by the same amount; otherwise the next
-        // sync would splice at a stale offset (and can throw BadLocationException).
-        shiftFollowing(region, region.length - before)
     }
 
     /**
@@ -162,12 +166,23 @@ internal class FoldedRegions(
         val base = region.start + region.renderedLength
         if (pendingNow.startsWith(old)) {
             val added = pendingNow.substring(old.length)
-            if (added.isNotEmpty()) document.insertString(base + old.length, added, attributes(region.pendingStyle))
+            if (added.isNotEmpty()) {
+                document.insertString(base + old.length, added, attributes(region.pendingStyle))
+                region.pendingShown = pendingNow
+                shiftFollowing(region, added.length)
+            }
         } else {
-            if (old.isNotEmpty()) document.remove(base, old.length)
-            if (pendingNow.isNotEmpty()) document.insertString(base, pendingNow, attributes(region.pendingStyle))
+            if (old.isNotEmpty()) {
+                document.remove(base, old.length)
+                region.pendingShown = ""
+                shiftFollowing(region, -old.length)
+            }
+            if (pendingNow.isNotEmpty()) {
+                document.insertString(base, pendingNow, attributes(region.pendingStyle))
+                region.pendingShown = pendingNow
+                shiftFollowing(region, pendingNow.length)
+            }
         }
-        region.pendingShown = pendingNow
     }
 
     private fun shiftFollowing(region: Region, delta: Int) {

@@ -66,6 +66,9 @@ class HelpTextTest {
         assertTrue("边跑边显示" in document, "streaming output has to be said out loud")
         assertTrue("已折叠" in document, "folding is the first thing a reader will notice")
         assertTrue("Esc" in document, "running stdin is only discoverable if it is written down")
+        assertTrue("脚本所在目录" in document, "saved scripts must resolve relative paths beside the document")
+        assertTrue("启动器" in document, "untitled documents still resolve against the launcher directory")
+        assertFalse("不是脚本目录" in document, "the help still claims relative paths ignore the script directory")
     }
 
     /** The console menu is described here because the offline help is the only offline map. */

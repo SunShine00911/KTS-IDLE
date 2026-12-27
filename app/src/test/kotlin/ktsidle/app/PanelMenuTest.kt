@@ -165,6 +165,20 @@ class PanelMenuTest : PanelFixture() {
         assertEquals("edit.kts", printed[0].title)
     }
 
+    /** ADR-0073: bold is a screen surface; paper stays regular even when the editor is bold. */
+    @Test
+    fun `bold in the editor does not make the printed page bold`() {
+        val panel = panelWithText("println(1)\n")
+        onEdt { panel.applySettings(EditorSettings(fontBold = true)) }
+        val printed = mutableListOf<PrintDocument>()
+        panel.printer = { FakePrinter(into = printed) }
+        panel.printRunner = { it() }
+
+        onEdt { panel.printDocument() }
+
+        assertTrue(printed.single().font.isPlain, "the printed page must stay regular")
+    }
+
     /** ADR-0032: the buffer is in memory, so there is nothing to save before printing it. */
     @Test
     fun `an untitled document prints too and says it has no file`() {

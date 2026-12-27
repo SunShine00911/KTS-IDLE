@@ -119,7 +119,7 @@ internal object PrintLayout {
 internal class PrintDocument(
     val text: String,
     val title: String,
-    private val font: Font,
+    val font: Font,
     private val tabWidth: Int = IndentStyle.DEFAULT,
     private val labels: AppText = UiText.current
 ) : Printable {

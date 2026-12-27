@@ -34,5 +34,6 @@ status: accepted
 
 - **行为变化（预期）**：已保存脚本的 `File("in.txt")`、`readText("data.csv")` 相对脚本所在目录解析；依赖「相对路径落在启动器目录」的脚本会换目录，写进发行说明。无名文档行为不变（仍是启动器目录）。
 - 同一路径的文档若工作目录不同（目前只出现在无名文档与保存后的真实路径之间）会触发一次会话重置并给出现有提示；同文档、同参数、同目录不重置。
-- 回归用例：`RunContextTest`（默认父目录、显式覆盖、同路径不同目录不 `sameAs`）；`ProcessSessionWorkingDirectoryTest`（`@Tag("process")`：已保存脚本的 `user.dir` 与相对读写落在脚本目录、显式覆盖生效、换工作目录触发重启）；`SelfTest` 期望改为临时文件父目录；界面转发见 `SessionControllerTest` / `PanelSessionTest` 的新用例。
+- 开发者注记：`:core:runScript` 调试入口走 `DefaultKtsSession`，不改 JVM 工作目录，相对路径仍是启动器目录；它不面向用户，与窗口行为的差别仅此。
+- 回归用例：`RunContextTest`（默认父目录、显式覆盖、同路径不同目录不 `sameAs`）；`ProcessSessionWorkingDirectoryTest`（`@Tag("process")`：已保存脚本的 `user.dir` 与相对读写落在脚本目录、显式覆盖生效、换工作目录触发重启）；`SelfTest` 期望改为临时文件父目录（cwd 比较走 `PathIdentity.same`，容忍符号链接路径）；界面转发见 `SessionControllerTest` / `PanelSessionTest` 的新用例；应用内帮助文案与 `HelpTextTest` 事实断言同步。
 - 验证（2026-12-28 实测）：`./gradlew detekt`、`:core:fastTest`、`:app:fastTest` 通过；`./gradlew build` 通过（含 `@Tag("process")` 全量测试）；`:distribution:checkBundle` 末行 `SELFTEST OK`，自检输出 `cwd=C:\Users\SUNSHI~1\AppData\Local\Temp`（即临时脚本所在目录）。新增用例 14 条：`RunContextTest` 4、`ProcessSessionWorkingDirectoryTest` 4（`@Tag("process")`）、`SessionControllerTest` 2、`PanelSessionTest` 4；`SelfTestTest` / `SelfTestProcessTest` 随新预期保持通过。另为 `ProcessSessionLifecycleTest` 的虚拟脚本路径补建父目录（cwd 现在按文档父目录解析，目录必须存在）。

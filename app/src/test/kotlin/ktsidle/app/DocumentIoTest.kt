@@ -110,6 +110,28 @@ class DocumentIoTest {
         assertTrue(io.isIdle(), "the in flight count must fall back after the failure is delivered")
     }
 
+    /** ADR-0073: a callback's own failure after the task started must not be delivered again. */
+    @Test
+    fun `an error thrown by the callback after the task started is rethrown once`() {
+        val io = DocumentIo(Executor { it.run() })
+        val error = AssertionError("callback failed")
+        var calls = 0
+        var thrown: Throwable? = null
+
+        SwingUtilities.invokeAndWait {
+            thrown = runCatching {
+                io.submit({ 1 }) {
+                    calls++
+                    if (calls == 1) throw error
+                }
+            }.exceptionOrNull()
+        }
+
+        assertEquals(error, thrown, "the callback failure must surface, not be redelivered")
+        assertEquals(1, calls, "the callback must run once")
+        assertTrue(io.isIdle(), "the in flight count must fall back after the callback failed")
+    }
+
     @Test
     fun `is idle only after the completion has been delivered`() {
         val manual = ManualExecutor()

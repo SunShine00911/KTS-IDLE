@@ -2,6 +2,7 @@ package ktsidle.app
 
 import java.nio.file.Files
 import ktsidle.core.KtsSession
+import ktsidle.core.PathIdentity
 import ktsidle.core.ProcessSession
 import ktsidle.core.ScriptDiagnostic
 
@@ -58,8 +59,11 @@ object SelfTest {
                 add("__FILE__ was '${lines.getOrNull(1)}', expected '$documentPath'")
             }
             if (lines.getOrNull(2) != "0") add("args.size was '${lines.getOrNull(2)}', expected 0")
-            if (lines.getOrNull(3) != workingDirectory) {
-                add("child user.dir was '${lines.getOrNull(3)}', expected '$workingDirectory'")
+            val reported = lines.getOrNull(3)
+            // ADR-0072: the child reports its resolved cwd, which may differ from the parent's
+            // spelling across symlinked temp dirs (e.g. /var → /private/var on macOS).
+            if (reported == null || !PathIdentity.same(reported, workingDirectory)) {
+                add("child user.dir was '$reported', expected '$workingDirectory'")
             }
             // Values cross the process boundary as text (ADR-0023), so compare strings.
             if (script.value != "42") add("script value was ${script.value} (${script.valueType})")

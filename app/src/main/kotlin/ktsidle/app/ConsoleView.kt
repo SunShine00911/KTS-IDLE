@@ -128,6 +128,7 @@ class ConsoleView(
     private class PendingAppend(
         val text: String,
         val style: SimpleAttributeSet,
+        /** Characters already consumed; for a diagnostic, segments already written. */
         val from: Int,
         /** Null for text that is written as it came; otherwise the stream it belongs to. */
         val stream: ConsoleLineStyle? = null,
@@ -274,9 +275,15 @@ class ConsoleView(
     /** Test seam: the caret offset, to prove streaming does not move a reader's selection. */
     internal fun caretPosition(): Int = textPane.caretPosition
 
-    /** Test seam: the current selection, or null when the caret is collapsed. */
-    internal fun selectionRange(): IntRange? =
-        if (textPane.selectionStart == textPane.selectionEnd) null else textPane.selectionStart until textPane.selectionEnd
+    /**
+     * Test seam: the current selection as a match range (inclusive end), or null when the
+     * caret is collapsed — the same convention as [ConsoleFind.selectionRange].
+     */
+    internal fun selectionRange(): IntRange? {
+        val start = textPane.selectionStart
+        val end = textPane.selectionEnd
+        return if (start >= end) null else start..(end - 1)
+    }
 
     /** Test seam: swap in a document that fails an insert, to observe a requeued chunk (ADR-0073). */
     internal fun replaceDocumentForTest(document: StyledDocument) {
@@ -397,14 +404,7 @@ class ConsoleView(
     private fun writeQueued(head: PendingAppend): Boolean {
         val diagnostic = head.diagnostic
         if (diagnostic != null) {
-            val follow = followingTail(textPane)
-            try {
-                folded.close()
-                insertDiagnosticLine(textPane, styles, diagnostic, follow)
-            } catch (failure: Throwable) {
-                pendingAppends.addFirst(head)
-                throw failure
-            }
+            writeDiagnostic(head, diagnostic)
             return false
         }
         val follow = followingTail(textPane)
@@ -429,6 +429,31 @@ class ConsoleView(
     private fun requeue(head: PendingAppend, from: Int) {
         if (from >= head.text.length) return
         pendingAppends.addFirst(PendingAppend(head.text, head.style, from, head.stream))
+    }
+
+    /**
+     * Writes one rendered diagnostic line, segment by segment.
+     *
+     * A segment insert can fail after earlier segments landed (ADR-0073), so the requeued
+     * item remembers how many segments are already on screen and resumes from there.
+     */
+    private fun writeDiagnostic(head: PendingAppend, diagnostic: DiagnosticLine) {
+        val follow = followingTail(textPane)
+        var next = head.from
+        try {
+            folded.close()
+            val document: StyledDocument = textPane.styledDocument
+            while (next < diagnostic.segments.size) {
+                val segment = diagnostic.segments[next]
+                document.insertString(document.length, segment.text, styles.forSegment(diagnostic, segment))
+                next++
+            }
+            document.insertString(document.length, "\n", styles.base(diagnostic))
+            restoreTail(textPane, follow)
+        } catch (failure: Throwable) {
+            pendingAppends.addFirst(PendingAppend("", head.style, next, diagnostic = diagnostic))
+            throw failure
+        }
     }
 
     /** Writes [piece] through the stream fold or as a plain insert, per [head]'s kind. */
@@ -535,12 +560,3 @@ private fun ConsoleView.writeClipboard(text: String) {
     }
 }
 
-/** One rendered diagnostic line; every segment may carry its own link. Runs on the EDT. */
-private fun insertDiagnosticLine(pane: JTextPane, styles: ConsoleStyles, line: DiagnosticLine, follow: Boolean) {
-    val document: StyledDocument = pane.styledDocument
-    line.segments.forEach { segment ->
-        document.insertString(document.length, segment.text, styles.forSegment(line, segment))
-    }
-    document.insertString(document.length, "\n", styles.base(line))
-    restoreTail(pane, follow)
-}

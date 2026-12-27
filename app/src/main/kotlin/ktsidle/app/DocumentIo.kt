@@ -2,6 +2,7 @@ package ktsidle.app
 
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 
@@ -30,10 +31,13 @@ class DocumentIo(
     /**
      * Schedules [work] on the IO thread and delivers its outcome to [onDone] on the event
      * thread. A failure to even schedule the task (executor shut down) is delivered as a
-     * failed result instead of being dropped.
+     * failed result instead of being dropped. An exception that escapes after the task has
+     * started — an inline executor rethrowing the callback's own failure — is rethrown:
+     * delivering it as a scheduling failure would run [onDone] a second time.
      */
     fun <T> submit(work: () -> T, onDone: (Result<T>) -> Unit) {
         val caller = Thread.currentThread()
+        val started = AtomicBoolean(false)
         inFlight.incrementAndGet()
         val deliver: (Result<T>) -> Unit = { outcome ->
             try {
@@ -44,12 +48,14 @@ class DocumentIo(
         }
         try {
             io.execute {
+                started.set(true)
                 val outcome = runCatching(work)
                 if (Thread.currentThread() === caller) deliver(outcome) else runOnEdt { deliver(outcome) }
             }
         } catch (failed: Throwable) {
             // ADR-0073: also an Error from the executor. Catching only RuntimeException left
             // the in-flight count stuck after an AssertionError, so the window looked busy forever.
+            if (started.get()) throw failed
             if (SwingUtilities.isEventDispatchThread()) deliver(Result.failure(failed))
             else runOnEdt { deliver(Result.failure(failed)) }
         }
