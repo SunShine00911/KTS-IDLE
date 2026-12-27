@@ -12,12 +12,14 @@ import ktsidle.core.protocol.OutputChannel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -266,6 +268,68 @@ class SessionControllerTest {
         controller.prepare("doc.kts")
 
         assertTrue(failures.isEmpty(), "a stop already told the user; it is not a warm-up failure: $failures")
+    }
+
+    @Test
+    fun `an execution failure that races a stop is still logged`() {
+        val console = RecordingConsole()
+        lateinit var controller: SessionController
+        val session = FakeSession().apply {
+            interact = { controller.stop() }
+            executeFailure = IllegalStateException("late boom")
+        }
+        controller = SessionController(session, console, direct)
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        controller.reportBackgroundFailure = { what, failure -> failures += what to failure }
+
+        controller.runScript("println(1)", path = "doc.kts")
+
+        assertEquals(listOf("execution failed after stop"), failures.map { it.first })
+        assertEquals("late boom", failures.single().second.message)
+        assertFalse(console.text.contains("late boom"), "the stopped screen must not receive the old failure")
+    }
+
+    @Test
+    fun `rejected warm-up and lookup submissions are reported and still settle their callbacks`() {
+        val controller = SessionController(
+            FakeSession(),
+            RecordingConsole(),
+            Executor { throw RejectedExecutionException("closed") }
+        )
+        val failures = mutableListOf<String>()
+        controller.reportBackgroundFailure = { what, _ -> failures += what }
+
+        controller.prepare("doc.kts")
+        var names: List<String>? = null
+        controller.complete("greet") { names = it }
+        var tip: String? = "sentinel"
+        controller.callTip("greet") { tip = it }
+
+        assertEquals(
+            listOf("session warm-up failed", "completion lookup failed", "call tip lookup failed"),
+            failures
+        )
+        assertEquals(emptyList<String>(), names)
+        assertNull(tip)
+    }
+
+    @Test
+    fun `a callback that throws is not mistaken for a rejected lookup`() {
+        val session = FakeSession().apply { completionNames = listOf("greeting") }
+        val controller = SessionController(session, RecordingConsole(), direct)
+        val failures = mutableListOf<String>()
+        controller.reportBackgroundFailure = { what, _ -> failures += what }
+        var calls = 0
+
+        assertThrows(IllegalStateException::class.java) {
+            controller.complete("gre") {
+                calls++
+                error("callback boom")
+            }
+        }
+
+        assertEquals(1, calls, "the fallback delivery must not run after an inline callback failure")
+        assertTrue(failures.isEmpty(), "a callback bug is not a rejected lookup: $failures")
     }
 
     @Test

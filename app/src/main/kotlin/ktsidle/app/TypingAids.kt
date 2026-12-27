@@ -95,12 +95,15 @@ internal class TypingAids(
     }
 
     private fun closeCompletions() {
-        tabSet.closeAids()
+        // Called when a call tip opens: dismiss completion lists, but never the call tip that
+        // triggered this — closing it would clear its pending callee before accept() records
+        // it, so a later comma could no longer refresh the tip (ADR-0069).
+        tabSet.closeCompletions()
         if (replAidsReady) replCompletion.close()
     }
 
     private fun closeCallTips() {
-        tabSet.closeAids()
+        tabSet.closeCallTips()
         if (replAidsReady) replCallTip.close()
     }
 

@@ -300,6 +300,18 @@ class PanelMenuTest : PanelFixture() {
     }
 
     @Test
+    fun `an editor clipboard failure is reported in the window`() {
+        val panel = panelWithScript()
+        val notices = mutableListOf<String>()
+        panel.reportNotice = { notices += it }
+
+        onEdt { panel.editorView().onClipboardFailed(IllegalStateException("clipboard busy")) }
+
+        assertEquals(1, notices.size, notices.toString())
+        assertTrue("剪贴板" in notices.single(), notices.single())
+    }
+
+    @Test
     fun `edit copy in the console without a selection writes nothing`() {        val panel = panelWithScript()
         onEdt { panel.editorView().selectAll() }
         val written = mutableListOf<String>()

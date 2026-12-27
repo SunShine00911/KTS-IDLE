@@ -142,6 +142,23 @@ class CompletionControllerTest {
     }
 
     @Test
+    fun `a separator closes the list instead of asking for the root namespace`() {
+        onEdt {
+            field.text = "p."
+            field.caretPosition = 2
+            controller.forceOpen()
+        }
+        onEdt { queue.answer(listOf("name", "age")) }
+        assertTrue(controller.isOpen)
+
+        type(" ")
+
+        assertEquals(1, queue.calls.size, "a space is not a new identifier query")
+        assertFalse(controller.isOpen, "typing a separator ends the member list")
+        assertFalse(view.visible)
+    }
+
+    @Test
     fun `an empty answer closes the popup`() {
         onEdt {
             field.text = "zz"

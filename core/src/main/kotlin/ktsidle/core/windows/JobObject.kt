@@ -173,14 +173,19 @@ object ChildJob {
      * touching any other execution process. Null when the job is unavailable or Windows
      * refuses a second (nested) job — the shared job still protects against a parent crash.
      */
-    fun isolate(process: Process): JobObject? {
+    fun isolate(process: Process, log: (String) -> Unit = {}): JobObject? {
         val own = JobObject.create() ?: return null
-        return if (runCatching { own.assign(process.pid()) }.getOrDefault(false)) {
-            own
-        } else {
-            own.close()
-            null
-        }
+        val assigned = runCatching { own.assign(process.pid()) }
+        if (assigned.getOrDefault(false)) return own
+        val reason = assigned.exceptionOrNull()?.let {
+            "${it.javaClass.simpleName}: ${it.message}"
+        } ?: "AssignProcessToJobObject returned false"
+        log(
+            "[session] could not isolate execution process ${process.pid()}; " +
+                "Stop/restart will not terminate its descendants: $reason"
+        )
+        own.close()
+        return null
     }
 
     /** @return true when the process is now protected; false means only the old defenses apply. */

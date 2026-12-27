@@ -157,7 +157,10 @@ internal class FindController(
         val result = try {
             if (nextQuery.isEmpty()) Search.Result() else surface.find(nextQuery, bar.options())
         } catch (failure: Throwable) {
-            Search.Result(error = labels.format("search.patternError", failure.message ?: failure::class.java.simpleName))
+            // Search.find already turns bad patterns, timeouts and regex stack overflows into a
+            // result; anything reaching here is an unexpected failure, not a user pattern error.
+            AppLog.report("find refresh failed", failure)
+            Search.Result(error = labels.format("files.searchFailed", failure.message ?: failure::class.java.simpleName))
         }
         query = nextQuery
         matches = result.ranges

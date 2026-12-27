@@ -129,11 +129,13 @@ internal class TabSet(val pane: JTabbedPane, private val labels: AppText = UiTex
         order.forEach(::syncTitle)
     }
 
-    /** Every typing aid the tabs hold, for the run/stop paths that clear them all. */
-    fun closeAids() {
-        extras.values.forEach { held ->
-            held.completion?.close()
-            held.callTip?.close()
-        }
+    /** Every completion list the tabs hold, for the sibling-aid and run/stop paths. */
+    fun closeCompletions() {
+        extras.values.forEach { held -> held.completion?.close() }
+    }
+
+    /** Every call tip the tabs hold, for the sibling-aid and run/stop paths. */
+    fun closeCallTips() {
+        extras.values.forEach { held -> held.callTip?.close() }
     }
 }

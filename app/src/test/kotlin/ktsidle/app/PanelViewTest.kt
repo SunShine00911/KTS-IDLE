@@ -263,6 +263,22 @@ class PanelViewTest : PanelFixture() {
         assertFalse(panel.callTipVisible())
     }
 
+    @Test
+    fun `a comma after an editor call tip asks for the signature again`() {
+        val fake = session().apply { callTipAnswer = "fun greet(name: String, age: Int)" }
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
+        onEdt { panel.setScriptText("greet(") }
+        onEdt { panel.editorView().placeCaret(6) }
+        onEdt { panel.callTipAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "tip")) }
+        assertTrue(panel.callTipVisible())
+
+        onEdt { panel.editorView().type(",") }
+        drainEdt()
+
+        assertEquals(listOf("greet", "greet"), fake.callTipRequests, "the comma must refresh, not silently stop")
+        assertTrue(panel.callTipVisible())
+    }
+
     /** The two popups sit on the same caret, so opening one has to close the other. */
     @Test
     fun `opening a call tip closes the completion list`() {

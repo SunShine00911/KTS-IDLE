@@ -6,6 +6,8 @@ import ktsidle.app.i18n.UiText
 import ktsidle.app.editor.Search
 import ktsidle.app.ui.action
 import ktsidle.app.ui.bindKey
+import ktsidle.app.ui.guardClipboardActions
+import ktsidle.core.Log
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
@@ -52,11 +54,18 @@ class FindBar(private val labels: AppText = UiText.current) : JPanel(BorderLayou
     var onReplaceAll: () -> Unit = {}
     var onClose: () -> Unit = {}
 
+    /** Where a clipboard action the system refuses is reported (ADR-0069). */
+    internal var onClipboardFailed: (Throwable) -> Unit = { failure ->
+        Log.write("[find] clipboard action failed: ${failure.javaClass.name}: ${failure.message}")
+    }
+
     private val findRow = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0))
 
     init {
         border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
         counter.font = counter.font.deriveFont(Font.PLAIN, 11f)
+        queryField.guardClipboardActions { onClipboardFailed(it) }
+        replaceField.guardClipboardActions { onClipboardFailed(it) }
 
         findRow.add(JLabel(labels["find.find"]).apply { labelFor = queryField })
         findRow.add(queryField)

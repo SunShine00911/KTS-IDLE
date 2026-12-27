@@ -11,7 +11,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.SocketException
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
 import java.nio.charset.StandardCharsets.UTF_8
@@ -57,12 +56,21 @@ internal class Instance private constructor(
         while (open) {
             val peer = try {
                 server.accept()
-            } catch (_: SocketException) {
-                // Not an error: `close()` shuts the mailbox down by closing the socket,
-                // which is the only way an accept loop is supposed to end.
-                return
+            } catch (failure: IOException) {
+                // `close()` shuts the mailbox down by closing the socket. Any other accept
+                // failure leaves the holder alive but deaf, so it is logged and the loop
+                // keeps serving instead of treating a transient RST as the shutdown signal
+                // (ADR-0069).
+                if (!open || server.isClosed) return
+                AppLog.report("instance listener failed", failure)
+                continue
             }
-            peer.use { answer(it) }
+            try {
+                peer.use { answer(it) }
+            } catch (failure: IOException) {
+                if (!open) return
+                AppLog.report("instance reply failed", failure)
+            }
         }
     }
 
@@ -81,7 +89,7 @@ internal class Instance private constructor(
                 flush()
             }
             if (known) onCommand(line)
-        }
+        }.onFailure { failure -> AppLog.report("instance request failed", failure) }
     }
 
     override fun close() {
@@ -173,7 +181,7 @@ internal class Instance private constructor(
                     }
                     BufferedReader(InputStreamReader(peer.getInputStream(), UTF_8)).readLine() == ACCEPTED
                 }
-            }.getOrDefault(false)
+            }.onFailure { failure -> AppLog.report("instance hand-over failed", failure) }.getOrDefault(false)
         }
 
         /** The note on an existing lock file, or null when there is no readable note. */
@@ -255,7 +263,7 @@ internal class Instance private constructor(
                     val length = reader.read(buffer)
                     if (length <= 0) "" else String(buffer, 0, length, UTF_8)
                 }
-            }.getOrNull() ?: return null
+            }.onFailure { failure -> AppLog.report("instance note read failed", failure) }.getOrNull() ?: return null
             return text.lineSequence()
                 .map { it.trim() }
                 .filter { it.contains('=') }

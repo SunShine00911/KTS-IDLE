@@ -163,6 +163,18 @@ class SearchInFilesTest {
     }
 
     @Test
+    fun `a directory that vanished before listing is counted as skipped`() {
+        val vanished = File(dir, "vanished").apply { mkdirs() }
+        write("good.kts", "needle")
+        vanished.deleteRecursively()
+
+        val outcome = SearchInFiles().run(vanished, "*.kts", "needle", true, false, recurse = false)
+
+        assertTrue(outcome.hits.isEmpty())
+        assertEquals(1, outcome.skippedFiles, "a directory that could not be listed must not read as empty")
+    }
+
+    @Test
     fun `hits stop at the limit and say so`() {
         write("a.kts", (1..5).joinToString("\n") { "needle $it" })
 

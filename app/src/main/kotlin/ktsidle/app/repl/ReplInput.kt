@@ -24,6 +24,8 @@ import javax.swing.text.DefaultEditorKit
 import javax.swing.undo.UndoManager
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.bindKey
+import ktsidle.app.ui.guardClipboardActions
+import ktsidle.core.Log
 
 /**
  * The `>>>` line at the foot of the console (ADR-0019): Enter submits, Shift+Enter inserts a
@@ -62,6 +64,11 @@ class ReplInput(
     var onCompleteRequested: () -> Unit = {}
 
     var onCallTipRequested: () -> Unit = {}
+
+    /** Where a clipboard action the system refuses is reported (ADR-0069). */
+    internal var onClipboardFailed: (Throwable) -> Unit = { failure ->
+        Log.write("[repl] clipboard action failed: ${failure.javaClass.name}: ${failure.message}")
+    }
 
     /** Test seam for the typing-aid controllers. */
     internal fun textComponent(): JTextArea = field
@@ -106,6 +113,7 @@ class ReplInput(
         add(scroller, BorderLayout.CENTER)
 
         field.document.addUndoableEditListener(undo)
+        field.guardClipboardActions { onClipboardFailed(it) }
         field.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent) = syncRows()
             override fun removeUpdate(e: DocumentEvent) = syncRows()

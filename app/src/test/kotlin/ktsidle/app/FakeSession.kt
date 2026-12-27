@@ -31,6 +31,8 @@ internal class FakeSession(
     var prepareFailure: Exception? = null
     var completeFailure: Exception? = null
     var callTipFailure: Exception? = null
+    /** Lets a run fail after its [interact] hook, so a Stop can race a real execution failure. */
+    var executeFailure: Exception? = null
     var resets = 0
     var stops = 0
     var currentState: SessionState = SessionState.Ready
@@ -57,6 +59,7 @@ internal class FakeSession(
         lastArgs = args
         lastStdin = stdin
         interact?.invoke(streams)
+        executeFailure?.let { throw it }
         return scriptResult
     }
 

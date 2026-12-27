@@ -98,10 +98,18 @@ internal class SearchInFiles(
         if (query.isBlank()) return SearchOutcome()
         return when (val prepared = prepare(glob, query, caseSensitive, wholeWord, regex, labels)) {
             is Prepared.Failed -> prepared.outcome
-            is Prepared.Ready -> collect(
-                candidates(root, prepared.matcher, recurse),
-                prepared.pattern, cancel, onBatch, labels
-            )
+            is Prepared.Ready -> {
+                var unreadableDirs = 0
+                val files = candidates(root, prepared.matcher, recurse) { directory, failure ->
+                    unreadableDirs += 1
+                    Log.write("[find] skipped directory ${directory.absolutePath}: ${failure?.message ?: "cannot list"}")
+                }
+                val outcome = collect(files, prepared.pattern, cancel, onBatch, labels)
+                // A directory that cannot be listed used to look like an empty one, so the
+                // dialog said "no matches" while files it never saw could match. Count it
+                // beside unreadable files: a skipped file count is the user's receipt (ADR-0069).
+                outcome.copy(skippedFiles = outcome.skippedFiles + unreadableDirs)
+            }
         }
     }
 
@@ -304,20 +312,33 @@ internal class SearchInFiles(
      * `findfiles(..., False)` builds with `os.listdir`. Dot-files are read in both modes: the
      * dot rule above is about directories, and a `.kts` next to the code is still code.
      */
-    private fun candidates(root: File, matcher: PathMatcher?, recurse: Boolean): Sequence<File> {
+    private fun candidates(
+        root: File,
+        matcher: PathMatcher?,
+        recurse: Boolean,
+        onUnreadable: (File, Throwable?) -> Unit = { _, _ -> }
+    ): Sequence<File> {
         val files = if (recurse) {
             // Junctions on Windows are not `isSymbolicLink`, so a link loop can still be
             // walked forever. A set of canonical directory paths stops both: a directory whose
             // real path was already entered is never entered twice (ADR-0061).
             val seen = mutableSetOf<String>()
-            root.walkTopDown().onEnter { dir ->
-                if (!dir.isDirectory) return@onEnter false
-                val real = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
-                if (!seen.add(real)) return@onEnter false
-                dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath()))
-            }
+            root.walkTopDown()
+                .onFail { directory, failure -> onUnreadable(directory, failure) }
+                .onEnter { dir ->
+                    if (!dir.isDirectory) return@onEnter false
+                    val real = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
+                    if (!seen.add(real)) return@onEnter false
+                    dir == root || (!dir.name.startsWith(".") && !Files.isSymbolicLink(dir.toPath()))
+                }
         } else {
-            root.listFiles()?.asSequence() ?: emptySequence()
+            val listed = root.listFiles()
+            if (listed == null) {
+                onUnreadable(root, null)
+                emptySequence()
+            } else {
+                listed.asSequence()
+            }
         }
         return files.filter { it.isFile && (matcher == null || matcher.matches(it.toPath().fileName)) }
     }

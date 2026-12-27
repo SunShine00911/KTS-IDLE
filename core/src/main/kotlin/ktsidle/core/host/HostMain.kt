@@ -300,7 +300,7 @@ private class ParentInbox(input: DataInputStream) {
 
     private sealed interface Event {
         data class Request(val request: EvalRequest) : Event
-        data class Failure(val failure: Exception) : Event
+        data class Failure(val failure: Throwable) : Event
         data object End : Event
     }
 
@@ -326,7 +326,10 @@ private class ParentInbox(input: DataInputStream) {
                 }
             }
             events.put(Event.End)
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
+            // An Error — an oversized frame allocation is the realistic one — must still close
+            // the request queue, or the serve thread waits on events.take() forever while the
+            // parent waits on a reply that can never come (ADR-0069).
             events.put(Event.Failure(failure))
         } finally {
             val waiter = synchronized(lock) {

@@ -116,7 +116,11 @@ internal class CompletionController(
             close()
             // Typing narrower while the list is open re-asks immediately; only the dot has
             // to wait, because members are not known until the receiver is finished.
-            if (!typed.endsWith(".")) {
+            // A separator (space, parenthesis, comma…) ends the identifier instead: an empty
+            // query there would resolve to the whole root namespace and pop the list back up
+            // with every keyword (ADR-0069).
+            val continuesIdentifier = typed.isNotEmpty() && typed.all { it.isLetterOrDigit() || it == '_' }
+            if (continuesIdentifier) {
                 CompletionText.completionAt(field.text, caretAfter)?.let { ask(it, force = true) }
             }
         } else {

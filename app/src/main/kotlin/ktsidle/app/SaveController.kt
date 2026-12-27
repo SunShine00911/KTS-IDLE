@@ -24,7 +24,9 @@ private data class PendingWrite(
     val target: File,
     val encoding: ScriptEncoding,
     val original: String,
-    val diskText: String
+    val diskText: String,
+    val previousStatus: String,
+    val savingStatus: String
 )
 
 /**
@@ -153,8 +155,9 @@ internal class SaveController(
         val diskText = if (original.endsWith("\n")) original else original + "\n"
         val eol = tab.eol
         val request = nextWriteRequest(tab)
-        status(labels.format("panel.saving", target.name))
-        val pending = PendingWrite(tab, request, target, encoding, original, diskText)
+        val saving = labels.format("panel.saving", target.name)
+        val pending = PendingWrite(tab, request, target, encoding, original, diskText, statusNow(), saving)
+        status(saving)
         writesInFlight[tab] = (writesInFlight[tab] ?: 0) + 1
         documentIo.submit({
             val outcome = ScriptFiles.writeAtomically(target, diskText, eol, encoding, labels)
@@ -172,30 +175,50 @@ internal class SaveController(
         // completion delivers every continuation, so waiting callers never hang. Read tokens
         // are separate, so a reload during a save cannot make the save look superseded.
         if (tab.writeRequest != pending.request) return
+        val done = result.getOrNull()
         if (tabs.indexOf(tab) < 0) {
+            // The user closed the tab while its write was landing. A success just leaves the
+            // old status; a failure must not disappear because there is no tab left to attach
+            // it to — record it and put a visible reason in the status bar (ADR-0069).
+            if (done == null) {
+                val failure = asFailure(result)
+                AppLog.report("save failed after tab closed", failure)
+                status(
+                    labels.format("panel.writeFailed", labels["panel.saveVerb"], failure.message ?: labels["panel.unknownFailure"])
+                )
+            } else {
+                restoreIfStill(pending.savingStatus, pending.previousStatus)
+            }
             deliverSave(tab, WriteResult.CANCELLED, null)
             return
         }
-        val done = result.getOrNull()
         if (done == null) {
-            reportWriteFailure(labels["panel.saveVerb"], labels["panel.saveVerb"], target, asFailure(result))
-            deliverSave(tab, WriteResult.CANCELLED, null)
+            try {
+                reportWriteFailure(labels["panel.saveVerb"], labels["panel.saveVerb"], target, asFailure(result))
+            } finally {
+                deliverSave(tab, WriteResult.CANCELLED, null)
+            }
             return
         }
         // Asked before the write binds the tab to `target`: a first save or a Save As moves
         // the document to a new path, and its argument line has to move with it (ADR-0030).
         val rebinding = !tab.isBoundTo(target)
-        val unchanged = tab.editor.text() == pending.original
-        if (pending.diskText != pending.original && unchanged) tab.editor.ensureTrailingNewline()
-        tab.file = target
-        tab.encoding = pending.encoding
-        tab.savedText = pending.diskText
-        tab.lastKnown = done.stamp
-        refreshChrome()
-        status(wrote(labels["panel.saved"], target, done.outcome))
-        rememberRecent(target)
-        armSession(tab, target, rebinding)
-        deliverSave(tab, WriteResult.WRITTEN, pending.diskText)
+        try {
+            val unchanged = tab.editor.text() == pending.original
+            if (pending.diskText != pending.original && unchanged) tab.editor.ensureTrailingNewline()
+            tab.file = target
+            tab.encoding = pending.encoding
+            tab.savedText = pending.diskText
+            tab.lastKnown = done.stamp
+            refreshChrome()
+            status(wrote(labels["panel.saved"], target, done.outcome))
+            rememberRecent(target)
+            armSession(tab, target, rebinding)
+        } finally {
+            // A failure in a side effect above must not strand every continuation waiting on
+            // this save (run/check/close/new): the file did land, so they still get the result.
+            deliverSave(tab, WriteResult.WRITTEN, pending.diskText)
+        }
     }
 
     private fun endWrite(tab: EditorTab) {
@@ -206,7 +229,13 @@ internal class SaveController(
     /** Hands the one landed result to every continuation waiting on [tab]'s latest save. */
     private fun deliverSave(tab: EditorTab, outcome: WriteResult, snapshot: String?) {
         val delivery = SaveDelivery(outcome, snapshot)
-        saveCallbacks.remove(tab)?.forEach { it(delivery) }
+        saveCallbacks.remove(tab)?.forEach { callback ->
+            // One broken continuation is a bug in that action, not a reason to abandon the
+            // other actions that were waiting on the same save (ADR-0069).
+            runCatching { callback(delivery) }.onFailure { failure ->
+                AppLog.report("save continuation failed", failure)
+            }
+        }
     }
 
     private fun asFailure(result: Result<*>): Exception {

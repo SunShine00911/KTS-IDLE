@@ -55,7 +55,8 @@ internal class ScratchKeeper(
         val request = ++sequence
         tab.scratchRequest = request
         pending++
-        status(labels.format("panel.saving", Scratch.FILE_NAME))
+        val saving = labels.format("panel.saving", Scratch.FILE_NAME)
+        status(saving)
         documentIo.submit({ writeScratch(source) }) { result ->
             pending--
             try {
@@ -66,13 +67,13 @@ internal class ScratchKeeper(
                     // The tab closed, or the window is already going away, while the scratch
                     // write was in flight: clean up only when no newer run or live tab is
                     // using the shared path any more (ADR-0033), and never start a run.
-                    if (target != null) discardFile(target, tab)
+                    finishClosed(tab, target, result, saving, before)
                     return@submit
                 }
                 if (target == null) {
                     val failure = result.exceptionOrNull()
                     val reason = failure?.message ?: failure?.let { it::class.simpleName } ?: labels["panel.unknownFailure"]
-                    restoreIfStill(labels.format("panel.saving", Scratch.FILE_NAME), before)
+                    restoreIfStill(saving, before)
                     reportNotice(labels.format("panel.scratchWriteFailed", reason))
                     onDone(null, null)
                     return@submit
@@ -87,6 +88,19 @@ internal class ScratchKeeper(
                 if (pending == 0) drain()
             }
         }
+    }
+
+    /** A scratch write whose tab is gone still finishes its failure report and cleanup (ADR-0069). */
+    private fun finishClosed(tab: EditorTab, target: File?, result: Result<File>, saving: String, before: String) {
+        if (target == null) {
+            val failure = result.exceptionOrNull()
+            val reason = failure?.message ?: failure?.let { it::class.simpleName } ?: labels["panel.unknownFailure"]
+            AppLog.report("scratch write failed after tab closed", failure ?: IllegalStateException(reason))
+            status(labels.format("panel.writeFailed", labels["panel.saveVerb"], reason))
+            return
+        }
+        restoreIfStill(saving, before)
+        discardFile(target, tab)
     }
 
     /**

@@ -128,11 +128,20 @@ class SessionController(
      * last used arguments here would only move when the context switches, not whether.
      */
     fun prepare(path: String, args: List<String> = emptyList()) {
-        executor.execute {
-            runCatching { session.prepare(path, args) }.onFailure { failure ->
-                // A stop or context change cancels a warm-up by design; only a real failure is news.
-                if (failure !is SessionReplacedException) reportBackgroundFailure("session warm-up failed", failure)
+        var started = false
+        try {
+            executor.execute {
+                started = true
+                runCatching { session.prepare(path, args) }.onFailure { failure ->
+                    // A stop or context change cancels a warm-up by design; only a real failure is news.
+                    if (failure !is SessionReplacedException) reportBackgroundFailure("session warm-up failed", failure)
+                }
             }
+        } catch (rejected: RuntimeException) {
+            // A closed executor must not make opening a document throw out of the EDT; the
+            // warm-up is optional, so losing it is reported and nothing else changes.
+            if (started) throw rejected
+            reportBackgroundFailure("session warm-up failed", rejected)
         }
     }
 
@@ -201,23 +210,35 @@ class SessionController(
      */
     fun complete(qualifier: String, onResult: (List<String>) -> Unit) {
         if (sessionState != SessionState.Ready || isBusy) return
-        executor.execute {
-            val answer = runCatching { session.complete(qualifier) }
-            answer.exceptionOrNull()?.takeUnless { it is SessionReplacedException }?.let {
-                reportBackgroundFailure("completion lookup failed", it)
-            }
-            onResult(answer.getOrDefault(emptyList()))
-        }
+        submitLookup("completion lookup failed", emptyList(), onResult) { runCatching { session.complete(qualifier) } }
     }
 
     fun callTip(callee: String, onResult: (String?) -> Unit) {
         if (sessionState != SessionState.Ready || isBusy) return
-        executor.execute {
-            val answer = runCatching { session.callTip(callee) }
-            answer.exceptionOrNull()?.takeUnless { it is SessionReplacedException }?.let {
-                reportBackgroundFailure("call tip lookup failed", it)
+        submitLookup<String?>("call tip lookup failed", null, onResult) { runCatching { session.callTip(callee) } }
+    }
+
+    /**
+     * Runs a lookup off the event thread and still settles its callback if the executor refuses
+     * it (ADR-0069). `started` separates a genuine rejection from an exception thrown by a
+     * task that an inline executor ran before returning; the latter must propagate, not be
+     * mistaken for a second rejection and delivered twice.
+     */
+    private fun <T> submitLookup(what: String, fallback: T, onResult: (T) -> Unit, work: () -> Result<T>) {
+        var started = false
+        try {
+            executor.execute {
+                started = true
+                val answer = work()
+                answer.exceptionOrNull()?.takeUnless { it is SessionReplacedException }?.let {
+                    reportBackgroundFailure(what, it)
+                }
+                onResult(answer.getOrDefault(fallback))
             }
-            onResult(answer.getOrNull())
+        } catch (rejected: RuntimeException) {
+            if (started) throw rejected
+            reportBackgroundFailure(what, rejected)
+            onResult(fallback)
         }
     }
 
@@ -301,6 +322,10 @@ class SessionController(
                     if (generation.get() == queuedUnder) {
                         reportFailure(exception)
                         console.appendNotice(RunBlocks.ended(elapsedSince(startedAt), labels))
+                    } else {
+                        // Stop/Restart already changed the screen, but a real execution failure
+                        // that raced it is still a fact worth keeping in the log.
+                        reportBackgroundFailure("execution failed after stop", exception)
                     }
                 } finally {
                     // A run that ended without being answered must not leave the window

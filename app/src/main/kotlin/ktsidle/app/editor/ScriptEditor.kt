@@ -38,7 +38,9 @@ import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
+import ktsidle.app.ui.guardClipboardActions
 import ktsidle.core.ScriptDiagnostic
+import ktsidle.core.Log
 
 /**
  * The script editor pane: syntax highlighting, auto-indent, line numbers and undo.
@@ -165,6 +167,14 @@ class ScriptEditor(
 
     var onCallTipRequested: () -> Unit = {}
 
+    /**
+     * A clipboard action the system refused. The panel replaces this to also tell the user;
+     * the default keeps a standalone editor's failure in the log (ADR-0069).
+     */
+    internal var onClipboardFailed: (Throwable) -> Unit = { failure ->
+        Log.write("[editor] clipboard action failed: ${failure.javaClass.name}: ${failure.message}")
+    }
+
     /** Current point size; Ctrl+wheel changes it, the gutter follows (ADR-0043). */
     val fontSize: Int get() = textSize.size
 
@@ -266,6 +276,11 @@ class ScriptEditor(
         add(contextStrip, BorderLayout.NORTH)
         add(scrollPane, BorderLayout.CENTER)
         refreshCodeContext()
+
+        // Ctrl+C/X/V, the context menu and the panel's edit verbs all look actions up in this
+        // map; guarding the entries here catches the clipboard's IllegalStateException before
+        // it reaches the event thread (ADR-0069).
+        textPane.guardClipboardActions { onClipboardFailed(it) }
 
         textPane.document.addUndoableEditListener(undoListener)
         textPane.document.addDocumentListener(object : DocumentListener {

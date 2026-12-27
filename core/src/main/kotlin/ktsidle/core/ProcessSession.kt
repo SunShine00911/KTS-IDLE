@@ -503,6 +503,7 @@ class ProcessSession(
 
     private fun openChild(initial: Boolean, context: RunContext?) {
         val gen = synchronized(stateLock) { generation }
+        if (closed) throw SessionReplacedException(CoreText["core.process.replaced"])
         // On the way up the old context is still in the field, so this is also the document
         // whose variables the replacement is about to discard (ADR-0039).
         setState(
@@ -557,13 +558,18 @@ class ProcessSession(
 
     /** One recovery attempt at a time; the executor is single-threaded, so they queue. */
     private fun submitRecovery() {
-        runCatching { lifecycle.execute { recover() } }
+        runCatching { lifecycle.execute { recover() } }.onFailure { failure ->
+            if (!closed) {
+                log("[session] recovery could not be scheduled: " + failure.javaClass.name + ": " + failure.message)
+            }
+        }
     }
 
     private fun recover() {
         if (closed) return
         try {
             requestLock.withLock {
+                if (closed) return
                 if (child?.isAlive == true) return
                 openChild(initial = false, context = currentContext)
             }
@@ -643,7 +649,7 @@ class ProcessSession(
             }
             // A second, per-child job lets Stop terminate the process tree this run started
             // without touching any other execution process (ADR-0061).
-            val job = ChildJob.isolate(started)
+            val job = ChildJob.isolate(started, log)
             treeJob = job
             drainChildError(started)
             drainChildOutput(started, log)

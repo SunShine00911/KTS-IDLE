@@ -1,10 +1,8 @@
 package ktsidle.core
 
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 /**
@@ -100,32 +98,28 @@ class StdinChannelTest {
     }
 
     /**
-     * A script that starts a thread reading `System.in` would otherwise leave two requests in
-     * flight, and the window has no way to say which one an answer belongs to. Here both
-     * readers take a byte of the *same* line: one question, served twice, rather than two
-     * questions where the second answer could have overtaken the first.
+     * A thread the script left behind may resolve the process-wide `System.in` after a later
+     * run installed a fresh channel. It must get EOF without asking the window or marking
+     * that run's stream ended; otherwise the real reader silently loses its first answer
+     * (ADR-0069). Only the thread that opened this channel may draw from it.
      */
     @Test
-    fun `only one question is outstanding at a time`() {
+    fun `a foreign thread gets EOF without consuming the owner's next line`() {
+        val owner = Thread.currentThread()
         val asked = AtomicInteger()
-        val inFlight = AtomicInteger()
-        val overlapped = AtomicBoolean(false)
-
         val stream = StdinChannel("", { _ ->
             asked.incrementAndGet()
-            if (inFlight.incrementAndGet() > 1) overlapped.set(true)
-            Thread.sleep(30)
-            inFlight.decrementAndGet()
-            if (asked.get() == 1) InputLine("first") else InputLine.EOF
+            if (Thread.currentThread() === owner && asked.get() == 1) InputLine("first") else InputLine.EOF
         })
 
-        val results = CopyOnWriteArrayList<Int>()
-        val readers = List(2) { Thread { results += stream.read() } }
-        readers.forEach { it.start() }
-        readers.forEach { it.join(3_000) }
+        val foreignResult = AtomicInteger(0)
+        val foreign = Thread { foreignResult.set(stream.read()) }
+        foreign.start()
+        foreign.join(3_000)
 
-        assertFalse(overlapped.get(), "two reads were in flight at the same time")
-        assertEquals(1, asked.get(), "the unread tail of a line must not trigger a second question")
-        assertEquals(listOf('f'.code, 'i'.code).sorted(), results.toList().sorted())
+        assertEquals(-1, foreignResult.get(), "a thread that does not own the run must get EOF")
+        assertEquals(0, asked.get(), "a foreign read must not reach the window")
+        assertEquals("first\n", drained(stream), "the owner's stream must still have its line")
+        assertEquals(2, asked.get(), "the owner asked for its line and then for EOF")
     }
 }

@@ -310,6 +310,14 @@ class StdinChannel(
     private val flushOutput: () -> Unit = {}
 ) : InputStream() {
 
+    /**
+     * The request's own thread. A thread the script left behind may still hold this stream
+     * after a later run has installed a fresh [System.in]; its read is answered with EOF
+     * without consuming a line and — crucially — without marking the owner's stream ended
+     * (ADR-0069). Only the thread that opened the channel may ask the window for input.
+     */
+    private val owner = Thread.currentThread()
+
     private val preset = ByteArrayInputStream(preset.toByteArray(Charsets.UTF_8))
     private var line = ByteArray(0)
     private var offset = 0
@@ -317,12 +325,14 @@ class StdinChannel(
 
     @Synchronized
     override fun read(): Int {
+        if (Thread.currentThread() !== owner) return -1
         if (!ensureBuffered()) return -1
         return line[offset++].toInt() and 0xFF
     }
 
     @Synchronized
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (Thread.currentThread() !== owner) return -1
         if (len == 0) return 0
         if (!ensureBuffered()) return -1
         val count = minOf(len, line.size - offset)
@@ -332,7 +342,8 @@ class StdinChannel(
     }
 
     @Synchronized
-    override fun available(): Int = line.size - offset + preset.available()
+    override fun available(): Int =
+        if (Thread.currentThread() === owner) line.size - offset + preset.available() else 0
 
     /** True when at least one unread byte is in hand; false at the end of the stream. */
     private fun ensureBuffered(): Boolean {

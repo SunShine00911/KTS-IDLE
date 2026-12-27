@@ -46,11 +46,13 @@ import javax.swing.JTabbedPane
 import javax.swing.JToolBar
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
+import javax.swing.text.DefaultEditorKit
 import javax.swing.text.JTextComponent
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.action
 import ktsidle.app.ui.askChoice
 import ktsidle.app.ui.bindWindowKey
+import ktsidle.app.ui.runClipboardAction
 
 /** What the user decided when asked about a tab with unsaved edits. */
 internal enum class CloseChoice { SAVE, DISCARD, CANCEL }
@@ -417,10 +419,9 @@ class KtsIdlePanel(
         console.onJumpRequested = ::revealInEditor
         console.onSaveRequested = ::saveConsoleAs
         // A copy the system clipboard refuses is said in the window, not only logged (ADR-0068).
-        console.onCopyFailed = { failure ->
-            Log.write("[clipboard] ${failure.javaClass.name}: ${failure.message}")
-            reportNotice(labels["console.copyFailed"])
-        }
+        console.onCopyFailed = { failure -> reportClipboardFailure(failure) }
+        replInput.onClipboardFailed = { failure -> reportClipboardFailure(failure) }
+        find.bar.onClipboardFailed = { failure -> reportClipboardFailure(failure) }
 
         addTab()
         refreshEncodingStatus()
@@ -446,6 +447,7 @@ class KtsIdlePanel(
             labels
         )
         tab.editor.onModified = { tabEdited(tab) }
+        tab.editor.onClipboardFailed = { failure -> reportClipboardFailure(failure) }
         // Both callbacks read the *current* tab at fire time rather than capturing this one:
         // a background document still emits caret events after the user switched away, and
         // the status bar must describe what is on screen, not what emits the event.
@@ -694,9 +696,32 @@ class KtsIdlePanel(
 
     private fun closeAll(onClosed: (Boolean) -> Unit) {
         val generation = ++closeGeneration
-        val tabs = tabSet.all().asReversed()
-        saveTabsForClose(tabs, 0) { closed ->
+        // Tabs the user explicitly chose not to save are remembered with the edit revision
+        // they discarded, so a second pass asks only about text that is still at risk (ADR-0069).
+        closeLiveTabs(generation, mutableMapOf(), onClosed)
+    }
+
+    /**
+     * Runs the close flow over the tabs that exist now. A list captured once would go stale
+     * while a slow save is in flight: closing a tab shifts the indices and a newly created
+     * dirty tab is missing from it, so the snapshot is taken per pass and re-taken whenever
+     * the tab set changed (ADR-0069).
+     */
+    private fun closeLiveTabs(
+        generation: Long,
+        discarded: MutableMap<EditorTab, Long>,
+        onClosed: (Boolean) -> Unit
+    ) {
+        if (generation != closeGeneration) return
+        val tabs = tabSet.all().toList().asReversed()
+        saveTabsForClose(tabs, 0, generation, discarded) { closed ->
             if (generation != closeGeneration) return@saveTabsForClose
+            // A tab created, or made dirty, during a save was not in that snapshot. Ask about
+            // it before closing so no unsaved buffer slips out behind the dialog.
+            if (closed && tabSet.all().any { it.isDirty && discarded[it] != it.editRevision }) {
+                closeLiveTabs(generation, discarded, onClosed)
+                return@saveTabsForClose
+            }
             // The window is going away and nothing will run from these again, so the
             // scratch file does not outlive the session that needed it (ADR-0033). A run
             // still busy defers the deletion until it ends; the shutdown hook also cleans
@@ -709,27 +734,43 @@ class KtsIdlePanel(
         }
     }
 
-    private fun saveTabsForClose(tabs: List<EditorTab>, index: Int, onClosed: (Boolean) -> Unit) {
+    private fun saveTabsForClose(
+        tabs: List<EditorTab>,
+        index: Int,
+        generation: Long,
+        discarded: MutableMap<EditorTab, Long>,
+        onClosed: (Boolean) -> Unit
+    ) {
+        if (generation != closeGeneration) return
         if (index >= tabs.size) {
             onClosed(true)
             return
         }
         val tab = tabs[index]
-        if (!tab.isDirty) {
-            saveTabsForClose(tabs, index + 1, onClosed)
+        if (tabSet.indexOf(tab) < 0) {
+            // The user already closed this tab from another entry point; its editor has its
+            // own prompt, so the window close has nothing left to ask here.
+            saveTabsForClose(tabs, index + 1, generation, discarded, onClosed)
+            return
+        }
+        if (!tab.isDirty || discarded[tab] == tab.editRevision) {
+            saveTabsForClose(tabs, index + 1, generation, discarded, onClosed)
             return
         }
         when (confirmClosePrompt(tab)) {
             CloseChoice.CANCEL -> onClosed(false)
-            CloseChoice.DISCARD -> saveTabsForClose(tabs, index + 1, onClosed)
+            CloseChoice.DISCARD -> {
+                discarded[tab] = tab.editRevision
+                saveTabsForClose(tabs, index + 1, generation, discarded, onClosed)
+            }
             CloseChoice.SAVE -> {
                 select(tab)
                 save.saveDocument(tab) { saved ->
                     when {
                         saved.outcome == WriteResult.CANCELLED -> onClosed(false)
                         // Typed into during the write: ask again rather than dropping it.
-                        tab.isDirty -> saveTabsForClose(tabs, index, onClosed)
-                        else -> saveTabsForClose(tabs, index + 1, onClosed)
+                        tab.isDirty -> saveTabsForClose(tabs, index, generation, discarded, onClosed)
+                        else -> saveTabsForClose(tabs, index + 1, generation, discarded, onClosed)
                     }
                 }
             }
@@ -2076,7 +2117,7 @@ class KtsIdlePanel(
         when {
             target == null -> currentTab().editor.cut()
             console.find.holdsKeyboard(target) -> Unit
-            else -> target.cut()
+            else -> target.runClipboardAction(DefaultEditorKit.cutAction)
         }
     }
 
@@ -2088,7 +2129,7 @@ class KtsIdlePanel(
                 val text = console.menu().selectedCopyText()
                 if (text.isNotEmpty()) copyToClipboardOrReport(text)
             }
-            else -> target.copy()
+            else -> target.runClipboardAction(DefaultEditorKit.copyAction)
         }
     }
 
@@ -2097,9 +2138,14 @@ class KtsIdlePanel(
         try {
             writeClipboard(text)
         } catch (failure: Exception) {
-            Log.write("[clipboard] ${failure.javaClass.name}: ${failure.message}")
-            reportNotice(labels["console.copyFailed"])
+            reportClipboardFailure(failure)
         }
+    }
+
+    /** Every text surface's clipboard refusal lands here: one log line, one sentence in the window. */
+    private fun reportClipboardFailure(failure: Throwable) {
+        Log.write("[clipboard] ${failure.javaClass.name}: ${failure.message}")
+        reportNotice(labels["console.copyFailed"])
     }
 
     private fun editPaste() {
@@ -2107,7 +2153,7 @@ class KtsIdlePanel(
         when {
             target == null -> currentTab().editor.paste()
             console.find.holdsKeyboard(target) -> Unit
-            else -> target.paste()
+            else -> target.runClipboardAction(DefaultEditorKit.pasteAction)
         }
     }
 

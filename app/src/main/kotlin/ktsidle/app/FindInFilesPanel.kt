@@ -79,6 +79,8 @@ internal class FindInFilesPanel(
      * window keeps its panel until the window is disposed).
      */
     private var worker: ExecutorService? = null
+    /** Written on the EDT, read by the search worker's cancel predicate: must be volatile. */
+    @Volatile
     private var searchGeneration = 0
 
     private var searching = false
