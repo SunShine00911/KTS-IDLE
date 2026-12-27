@@ -6,6 +6,7 @@ import ktsidle.core.RunStreams
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.ScriptFrame
 import ktsidle.core.SessionEvent
+import ktsidle.core.SessionReplacedException
 import ktsidle.core.SessionState
 import ktsidle.core.protocol.OutputChannel
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -224,6 +225,47 @@ class SessionControllerTest {
 
         assertTrue(console.text.contains("执行失败"))
         assertTrue(console.text.contains("boom"))
+    }
+
+    // ---- background failures leave a trace (ADR-0068) -----------------------
+
+    @Test
+    fun `warm-up and lookup failures are recorded and still answer empty`() {
+        val session = FakeSession().apply {
+            prepareFailure = IllegalStateException("warm boom")
+            completeFailure = IllegalStateException("complete boom")
+            callTipFailure = IllegalStateException("tip boom")
+        }
+        val controller = controller(session, RecordingConsole())
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        controller.reportBackgroundFailure = { what, failure -> failures += what to failure }
+
+        controller.prepare("doc.kts")
+        var names: List<String>? = null
+        controller.complete("greet") { names = it }
+        var tip: String? = "sentinel"
+        controller.callTip("greet") { tip = it }
+
+        assertEquals(
+            listOf("session warm-up failed", "completion lookup failed", "call tip lookup failed"),
+            failures.map { it.first }
+        )
+        assertTrue(failures.all { it.second is IllegalStateException }, failures.toString())
+        assertNull(session.prepared, "a failed warm-up must not look like it succeeded")
+        assertEquals(emptyList<String>(), names)
+        assertNull(tip)
+    }
+
+    @Test
+    fun `a warm-up cancelled by a stop is not reported as a failure`() {
+        val session = FakeSession().apply { prepareFailure = SessionReplacedException("stopped") }
+        val controller = controller(session, RecordingConsole())
+        val failures = mutableListOf<String>()
+        controller.reportBackgroundFailure = { what, _ -> failures += what }
+
+        controller.prepare("doc.kts")
+
+        assertTrue(failures.isEmpty(), "a stop already told the user; it is not a warm-up failure: $failures")
     }
 
     @Test

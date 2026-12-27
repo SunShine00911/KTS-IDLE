@@ -1,5 +1,6 @@
 package ktsidle.app.ui
 
+import ktsidle.app.AppLog
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
 import javax.swing.Action
@@ -17,6 +18,17 @@ import javax.swing.KeyStroke
  * component repeats only the keys that act on its own text. These are the mechanics.
  */
 
+/**
+ * Where an action body that throws leaves its trace (ADR-0068). The body runs on the event
+ * thread; an escaping exception would end the dispatch with a stack that never says which
+ * command the user invoked. Logging the action name here keeps that context, and still prints
+ * to stderr so a `--console` run shows it. Tests replace this seam to observe the failure.
+ */
+internal var actionFailed: (String, Throwable) -> Unit = { name, error ->
+    AppLog.report("action '$name' failed", error)
+    error.printStackTrace()
+}
+
 /** A named action whose body is [body]; [accelerator] is shown by the menu that hosts it. */
 internal fun action(name: String, accelerator: KeyStroke? = null, body: () -> Unit): Action =
     object : AbstractAction(name) {
@@ -24,7 +36,13 @@ internal fun action(name: String, accelerator: KeyStroke? = null, body: () -> Un
             if (accelerator != null) putValue(ACCELERATOR_KEY, accelerator)
         }
 
-        override fun actionPerformed(event: ActionEvent) = body()
+        override fun actionPerformed(event: ActionEvent) {
+            try {
+                body()
+            } catch (error: Exception) {
+                actionFailed(name, error)
+            }
+        }
     }
 
 /**

@@ -266,8 +266,41 @@ class PanelMenuTest : PanelFixture() {
     }
 
     @Test
-    fun `edit copy in the console without a selection writes nothing`() {
+    fun `a console context-menu copy the clipboard refuses is said in the window`() {
         val panel = panelWithScript()
+        val notices = mutableListOf<String>()
+        panel.reportNotice = { notices += it }
+        val console = panel.consoleView()
+        onEdt { console.appendOutput("output\n") }
+        settle(console)
+        console.clipboardWriter = { throw IllegalStateException("clipboard busy") }
+
+        assertTrue(onEdt { console.menu().click("复制全部（含折叠内容）") })
+
+        assertEquals(1, notices.size, notices.toString())
+        assertTrue("剪贴板" in notices.single(), notices.single())
+    }
+
+    @Test
+    fun `edit copy in the console reports a clipboard that refuses the text`() {
+        val panel = panelWithScript()
+        val notices = mutableListOf<String>()
+        panel.reportNotice = { notices += it }
+        panel.writeClipboard = { throw IllegalStateException("clipboard busy") }
+        consoleFocus(panel)
+        val console = panel.consoleView()
+        onEdt { console.appendOutput("output\n") }
+        val shown = settle(console)
+        onEdt { console.selectRange(0, shown.length) }
+
+        clickEdit(panel, "复制")
+
+        assertEquals(1, notices.size, notices.toString())
+        assertTrue("剪贴板" in notices.single(), notices.single())
+    }
+
+    @Test
+    fun `edit copy in the console without a selection writes nothing`() {        val panel = panelWithScript()
         onEdt { panel.editorView().selectAll() }
         val written = mutableListOf<String>()
         panel.writeClipboard = { written += it }

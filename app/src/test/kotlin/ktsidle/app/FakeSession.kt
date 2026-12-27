@@ -27,6 +27,10 @@ internal class FakeSession(
     var lastArgs: List<String> = emptyList()
     var lastStdin: String = ""
     var prepared: Pair<String, List<String>>? = null
+    /** Failure injection for the background paths (ADR-0068); null means succeed. */
+    var prepareFailure: Exception? = null
+    var completeFailure: Exception? = null
+    var callTipFailure: Exception? = null
     var resets = 0
     var stops = 0
     var currentState: SessionState = SessionState.Ready
@@ -63,15 +67,18 @@ internal class FakeSession(
 
     override fun complete(qualifier: String): List<String> {
         completions += qualifier
+        completeFailure?.let { throw it }
         return completionNames
     }
 
     override fun callTip(callee: String): String? {
         callTipRequests += callee
+        callTipFailure?.let { throw it }
         return callTipAnswer
     }
 
     override fun prepare(path: String, args: List<String>) {
+        prepareFailure?.let { throw it }
         prepared = path to args
     }
 

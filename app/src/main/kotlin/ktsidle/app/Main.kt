@@ -122,6 +122,7 @@ private fun reportStartupFailure(error: Throwable, text: AppText) {
  */
 private fun startWindow(args: List<String>, text: AppText) {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+        .onFailure { AppLog.report("look and feel failed", it) }
 
     val session = ProcessSession()
     val home = File(System.getProperty("user.home"))
@@ -152,7 +153,10 @@ private fun startWindow(args: List<String>, text: AppText) {
     // discarded by the first real run.
     val frame = IdleFrame(session)
     window = frame
-    args.firstOrNull()?.let { path -> File(path).takeIf { it.isFile }?.let(frame::open) }
+    // Any path reaches the panel's own open path: a typo'd or unreadable argument must
+    // produce the same status line and dialog as opening it from the menu (ADR-0068), not
+    // an empty window that silently ignored what the user asked for.
+    args.firstOrNull()?.let { path -> frame.open(File(path)) }
     frame.isVisible = true
 }
 

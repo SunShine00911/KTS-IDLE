@@ -31,6 +31,22 @@ class PanelDocumentsTest : PanelFixture() {
     }
 
     @Test
+    fun `opening a path that does not exist says so and keeps the blank tab`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        val errors = mutableListOf<String>()
+        panel.reportError = { errors += it }
+        val tabsBefore = panel.tabCount()
+
+        panel.loadScript(File(dir, "missing.kts"))
+
+        assertEquals(tabsBefore, panel.tabCount())
+        assertEquals(1, errors.size, errors.toString())
+        assertTrue("missing.kts" in errors.single(), errors.single())
+        assertTrue("missing.kts" in panel.statusText(), panel.statusText())
+        assertEquals("", panel.scriptText())
+    }
+
+    @Test
     fun `an untitled document runs through the scratch file instead of asking for a name`() {
         val fake = session(stdout = "ok\n")
         val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))

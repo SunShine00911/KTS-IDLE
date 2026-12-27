@@ -416,6 +416,11 @@ class KtsIdlePanel(
         // Clicking a `file:line` frame reveals that line in whichever tab owns the file.
         console.onJumpRequested = ::revealInEditor
         console.onSaveRequested = ::saveConsoleAs
+        // A copy the system clipboard refuses is said in the window, not only logged (ADR-0068).
+        console.onCopyFailed = { failure ->
+            Log.write("[clipboard] ${failure.javaClass.name}: ${failure.message}")
+            reportNotice(labels["console.copyFailed"])
+        }
 
         addTab()
         refreshEncodingStatus()
@@ -2081,9 +2086,19 @@ class KtsIdlePanel(
             target == null -> currentTab().editor.copy()
             console.find.holdsKeyboard(target) -> {
                 val text = console.menu().selectedCopyText()
-                if (text.isNotEmpty()) writeClipboard(text)
+                if (text.isNotEmpty()) copyToClipboardOrReport(text)
             }
             else -> target.copy()
+        }
+    }
+
+    /** The edit menu's console copy: a clipboard the system refuses is reported, not thrown (ADR-0068). */
+    private fun copyToClipboardOrReport(text: String) {
+        try {
+            writeClipboard(text)
+        } catch (failure: Exception) {
+            Log.write("[clipboard] ${failure.javaClass.name}: ${failure.message}")
+            reportNotice(labels["console.copyFailed"])
         }
     }
 

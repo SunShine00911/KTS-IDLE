@@ -86,6 +86,15 @@ class SessionController(
     @Volatile
     private var currentInput: ConsoleInput? = null
 
+    /**
+     * Where a background failure that has no console line to appear on is recorded (ADR-0068):
+     * a warm-up the next Run will retry, or a completion answer that simply stays empty. Tests
+     * replace this seam instead of writing into the real log.
+     */
+    internal var reportBackgroundFailure: (String, Throwable) -> Unit = { what, failure ->
+        AppLog.report(what, failure)
+    }
+
     init {
         session.addListener { event ->
             when (event) {
@@ -119,7 +128,12 @@ class SessionController(
      * last used arguments here would only move when the context switches, not whether.
      */
     fun prepare(path: String, args: List<String> = emptyList()) {
-        executor.execute { runCatching { session.prepare(path, args) } }
+        executor.execute {
+            runCatching { session.prepare(path, args) }.onFailure { failure ->
+                // A stop or context change cancels a warm-up by design; only a real failure is news.
+                if (failure !is SessionReplacedException) reportBackgroundFailure("session warm-up failed", failure)
+            }
+        }
     }
 
     fun runScript(
@@ -188,14 +202,22 @@ class SessionController(
     fun complete(qualifier: String, onResult: (List<String>) -> Unit) {
         if (sessionState != SessionState.Ready || isBusy) return
         executor.execute {
-            onResult(runCatching { session.complete(qualifier) }.getOrDefault(emptyList()))
+            val answer = runCatching { session.complete(qualifier) }
+            answer.exceptionOrNull()?.takeUnless { it is SessionReplacedException }?.let {
+                reportBackgroundFailure("completion lookup failed", it)
+            }
+            onResult(answer.getOrDefault(emptyList()))
         }
     }
 
     fun callTip(callee: String, onResult: (String?) -> Unit) {
         if (sessionState != SessionState.Ready || isBusy) return
         executor.execute {
-            onResult(runCatching { session.callTip(callee) }.getOrNull())
+            val answer = runCatching { session.callTip(callee) }
+            answer.exceptionOrNull()?.takeUnless { it is SessionReplacedException }?.let {
+                reportBackgroundFailure("call tip lookup failed", it)
+            }
+            onResult(answer.getOrNull())
         }
     }
 

@@ -404,6 +404,20 @@ class ConsoleViewTest {
     }
 
     @Test
+    fun `a clipboard that refuses the text reports the failure instead of throwing`() {
+        val console = ConsoleView()
+        val failures = mutableListOf<Throwable>()
+        console.clipboardWriter = { throw IllegalStateException("clipboard busy") }
+        console.onCopyFailed = { failures += it }
+        onEdt { console.appendOutput("hello\n") }
+
+        assertTrue(onEdt { console.menu().click("复制全部（含折叠内容）") })
+
+        assertEquals(1, failures.size, failures.toString())
+        assertTrue(failures.single() is IllegalStateException, failures.single().toString())
+    }
+
+    @Test
     fun `the jump item follows the file and line under the click`() {
         val console = ConsoleView()
         var asked: JumpTarget? = null

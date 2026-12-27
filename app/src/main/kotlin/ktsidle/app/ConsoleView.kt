@@ -5,6 +5,7 @@ import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
+import ktsidle.core.Log
 import ktsidle.core.ScriptDiagnostic
 import java.awt.BorderLayout
 import java.awt.Component
@@ -59,6 +60,23 @@ class ConsoleView(
      */
     var onSaveRequested: (() -> Unit)? = null
 
+    /**
+     * The one place a console copy reaches the system clipboard (ADR-0068). Writing it is not
+     * guaranteed: another program can hold the clipboard open, and a headless runtime has no
+     * clipboard at all. Tests replace this seam to exercise the failure path.
+     */
+    internal var clipboardWriter: (String) -> Unit = { text ->
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+    }
+
+    /**
+     * Where a failed copy is reported. The default keeps a `--console` run readable; the
+     * panel replaces it to also say so in the window.
+     */
+    internal var onCopyFailed: (Throwable) -> Unit = { failure ->
+        Log.write("[console] clipboard write failed: ${failure.javaClass.name}: ${failure.message}")
+    }
+
     private val textPane = JTextPane().apply {
         isEditable = false
         font = Font(textFace.family, Font.PLAIN, textSize.secondary)
@@ -98,7 +116,7 @@ class ConsoleView(
     private val menu = ConsoleMenu(
         pane = textPane,
         folded = folded,
-        copyToClipboard = { text -> copyToClipboard(text) },
+        copyToClipboard = { text -> writeClipboard(text) },
         onJump = { target -> onJumpRequested?.invoke(target) },
         onSave = { onSaveRequested?.invoke() },
         strings = labels
@@ -457,8 +475,13 @@ private fun chunkEnd(text: String, from: Int): Int {
     return end
 }
 
-private fun copyToClipboard(text: String) {
-    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+/** A copy that the clipboard refuses is reported, never thrown into the event thread (ADR-0068). */
+private fun ConsoleView.writeClipboard(text: String) {
+    try {
+        clipboardWriter(text)
+    } catch (failure: Exception) {
+        onCopyFailed(failure)
+    }
 }
 
 /** One rendered diagnostic line; every segment may carry its own link. Runs on the EDT. */
