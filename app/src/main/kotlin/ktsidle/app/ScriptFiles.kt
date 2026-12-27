@@ -147,7 +147,11 @@ object ScriptFiles {
                 SaveOutcome(atomic = false)
             }
         } finally {
-            if (temp.exists()) temp.delete()
+            // A temp that survives the rename is residue of a failed save; leaving it behind
+            // without a word would hide the failure to clean up (ADR-0071).
+            if (temp.exists() && !temp.delete()) {
+                AppLog.write("[files] could not delete temp file ${temp.path}")
+            }
         }
     }
 
@@ -165,7 +169,13 @@ object ScriptFiles {
         val stale = directory.listFiles().orEmpty().filter { file ->
             file.isFile && isTempFile(file.name, prefix) && file.lastModified() <= cutoff
         }
-        return stale.count { it.delete() }
+        return stale.count { file ->
+            if (file.delete()) return@count true
+            // A file that vanished on its own is not a failed cleanup; one that is still
+            // there after a refused delete is, and must not be silent (ADR-0071).
+            if (file.exists()) AppLog.write("[files] could not delete temp file ${file.path}")
+            false
+        }
     }
 
     private fun isTempFile(name: String, prefix: String?): Boolean {

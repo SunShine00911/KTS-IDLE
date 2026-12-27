@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 class ScriptFilesTest {
@@ -100,6 +101,29 @@ class ScriptFilesTest {
 
         assertEquals("new", file.readText())
         assertFalse(stale.exists(), "a stale temp of the same target must be swept")
+    }
+
+    @Test
+    fun `a stale temp that cannot be deleted leaves a log line`() {
+        val log = AppLog.install(File(dir, "home"), redirectStderr = false)
+        try {
+            assertNotNull(log, "the log has to be creatable in a writable home")
+            val locked = File(dir, "locked.kts.tmp-0123abcd").apply { writeText("half") }
+            assertTrue(locked.setLastModified(System.currentTimeMillis() - 2 * ScriptFiles.STALE_TEMP_MS))
+            // An open handle keeps Windows from deleting the file; the sweep must say so
+            // instead of dropping the failed delete on the floor (ADR-0071).
+            FileOutputStream(locked).use { stream ->
+                stream.write(1)
+                stream.flush()
+                assertEquals(0, ScriptFiles.sweepTemps(dir, minAgeMs = 0, targetName = "locked.kts"))
+            }
+
+            assertTrue(locked.exists(), "the open file cannot be deleted")
+            val text = log!!.readText()
+            assertTrue("[files]" in text && locked.name in text, text)
+        } finally {
+            AppLog.close()
+        }
     }
 
     @Test

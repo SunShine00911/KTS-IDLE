@@ -897,6 +897,47 @@ class SessionControllerTest {
     }
 
     /**
+     * The execution process dies while the script sits on `readLine()`: the replacement
+     * cannot take `requestLock` until the worker leaves the read, so the session's Restarting
+     * transition has to end the input the same way Stop does — otherwise the window stays in
+     * restarting/waiting-for-input until the user types a line into a dead run or presses Stop.
+     */
+    @Test
+    fun `a restart while the script waits for input releases the read instead of hanging`() {
+        val session = FakeSession()
+        val console = RecordingConsole()
+        val worker = Executors.newSingleThreadExecutor()
+        val waiting = CopyOnWriteArrayList<Boolean>()
+        val asked = CountDownLatch(1)
+        var parked = false
+        session.interact = { streams ->
+            if (!parked) {
+                parked = true
+                asked.countDown()
+                val line = streams.input?.read(null)
+                streams.output?.accept(OutputChannel.Stdout, "got: ${line?.text ?: "eof"}\n")
+            }
+        }
+        try {
+            val controller = SessionController(session, console, worker, onWaitingForInput = { waiting += it })
+            controller.runScript("readLine()", "/tmp/demo.kts", emptyList(), "demo.kts")
+            assertTrue(asked.await(5, TimeUnit.SECONDS), "the run never asked for input")
+            assertTrue(awaitWaiting(waiting), "the window was never told that the script is waiting")
+
+            // The session reports the crash the way the real core does: Restarting, while
+            // the old run still owns requestLock inside the blocked read.
+            session.emit(SessionEvent.StateChanged(SessionState.Restarting))
+
+            assertFalse(controller.sendInput("late"), "a dead run must not accept another line")
+            assertTrue(awaitConsole(console, "got: eof"), "the read was never released: ${console.text}")
+            awaitIdle(controller)
+            assertFalse(waiting.last(), "the window still believes the script is waiting: $waiting")
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    /**
      * An empty line is a line — the one answer a user cannot otherwise give, and the one that
      * must not be mistaken for end-of-input.
      */

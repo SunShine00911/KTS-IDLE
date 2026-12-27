@@ -104,6 +104,12 @@ class SessionController(
                     // context change all reach this one transition, and a future fifth path
                     // gets the banner for free.
                     if (event.state == SessionState.Restarting) {
+                        // A child that dies while the script waits on readLine() leaves the
+                        // worker parked in ConsoleInput.read holding requestLock, and the
+                        // replacement cannot start until that read ends: release it here,
+                        // the same way stop() does, instead of waiting for a line or Stop
+                        // (ADR-0071).
+                        currentInput?.end()
                         console.appendNotice(RunBlocks.restart(event.discarded, text = labels))
                     }
                     onStateChanged(event.state)
@@ -419,6 +425,9 @@ class SessionController(
         }
 
         fun end() {
+            // No further line belongs to a read that is being ended: a late answer must be
+            // refused rather than queued behind the EOF (ADR-0071).
+            synchronized(lock) { awaitingLine = false }
             pending.put(InputLine.EOF)
         }
     }
