@@ -4,6 +4,7 @@ import ktsidle.app.AppLog
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
 import javax.swing.Action
+import javax.swing.ActionMap
 import javax.swing.JComponent
 import javax.swing.KeyStroke
 
@@ -69,3 +70,23 @@ internal fun JComponent.bindWindowKey(key: KeyStroke, name: String, body: () -> 
 /** The modifier mask the platform uses for menu accelerators (`Ctrl` or `Cmd`). */
 internal val menuShortcutMask: Int
     get() = java.awt.Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
+
+/**
+ * Runs [name]'s action from [map] on behalf of a gesture labelled [label] (ADR-0070).
+ *
+ * A missing delegate is a wiring bug, not a no-op: report it under the label the user saw, so a
+ * dead context-menu item leaves a log line instead of nothing. A delegate that throws is also
+ * reported under that label, the same way [action] treats its own body.
+ */
+internal fun dispatchAction(map: ActionMap, name: String, label: String, event: ActionEvent) {
+    val delegate = map.get(name)
+    if (delegate == null) {
+        actionFailed(label, IllegalStateException("no action named '$name'"))
+        return
+    }
+    try {
+        delegate.actionPerformed(event)
+    } catch (error: Exception) {
+        actionFailed(label, error)
+    }
+}

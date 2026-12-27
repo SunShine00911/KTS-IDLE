@@ -5,9 +5,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.Executors
 import javax.accessibility.AccessibleRole
 import javax.swing.JLabel
 import javax.swing.SwingUtilities
@@ -83,6 +85,30 @@ class FindInFilesPanelTest {
                 tree.require(AccessibleRole.CHECK_BOX, box)
             }
             assertNotNull(tree.all(AccessibleRole.LABEL).firstOrNull { it.name == " " }, "状态栏标签应在树里")
+        } finally {
+            onEdt { panel.close() }
+        }
+    }
+
+    @Test
+    fun `a rejected search worker resets the button and status and logs`() {
+        val rejected = Executors.newSingleThreadExecutor().apply { shutdownNow() }
+        val lines = mutableListOf<String>()
+        val panel = onEdt {
+            FindInFilesPanel(
+                FindInFilesWindow.FindInFilesRequest(dir, "*.kts", "needle"),
+                SearchPreferences(MemorySettings()),
+                {},
+                workerFactory = { rejected },
+                log = { lines += it }
+            )
+        }
+        try {
+            onEdt { panel.searchButton.doClick() }
+
+            assertTrue("搜索失败" in panel.status(), panel.status())
+            assertEquals("搜索", panel.searchButton.text)
+            assertTrue(lines.any { "[find] search could not be scheduled" in it }, lines.toString())
         } finally {
             onEdt { panel.close() }
         }

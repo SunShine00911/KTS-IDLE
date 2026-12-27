@@ -24,6 +24,7 @@ import javax.swing.text.DefaultEditorKit
 import javax.swing.undo.UndoManager
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.bindKey
+import ktsidle.app.ui.dispatchAction
 import ktsidle.app.ui.guardClipboardActions
 import ktsidle.core.Log
 
@@ -357,7 +358,12 @@ class ReplInput(
 private fun rowHeight(field: JTextArea): Int = field.getFontMetrics(field.font)?.height ?: 16
 
 private fun runAction(target: JTextArea, actionName: String) {
-    target.actionMap.get(actionName)?.actionPerformed(ActionEvent(target, ActionEvent.ACTION_PERFORMED, actionName))
+    dispatchAction(
+        target.actionMap,
+        actionName,
+        actionName,
+        ActionEvent(target, ActionEvent.ACTION_PERFORMED, actionName)
+    )
 }
 
 /**

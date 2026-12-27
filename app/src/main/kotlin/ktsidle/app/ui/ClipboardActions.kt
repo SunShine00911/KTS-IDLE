@@ -36,5 +36,5 @@ internal fun JTextComponent.guardClipboardActions(onFailure: (Throwable) -> Unit
  * find fields because `JTextComponent.copy()` bypasses the action map and would not be guarded.
  */
 internal fun JTextComponent.runClipboardAction(name: String) {
-    actionMap.get(name)?.actionPerformed(ActionEvent(this, ActionEvent.ACTION_PERFORMED, name))
+    dispatchAction(actionMap, name, name, ActionEvent(this, ActionEvent.ACTION_PERFORMED, name))
 }

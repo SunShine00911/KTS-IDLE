@@ -522,7 +522,9 @@ class ProcessSession(
         }
         // Registered after the child is in the field, so a later stop() can reach it.
         spawned.process.onExit().thenAccept { exited ->
-            onChildExit(spawned, runCatching { exited.exitValue() }.getOrDefault(-1))
+            guardExitCallback(log) {
+                onChildExit(spawned, runCatching { exited.exitValue() }.getOrDefault(-1))
+            }
         }
         try {
             warmUp(spawned)
@@ -907,3 +909,21 @@ private class Reply(val response: EvalResponse, val stdout: String, val stderr: 
         incomplete = response.status == ResponseStatus.Incomplete
     )
 }
+
+/**
+ * Last-resort guard for the child's `onExit` callback (ADR-0070).
+ *
+ * The callback runs on the process-exit completion thread, where a thrown exception is
+ * swallowed by the future and the session is left stuck in Restarting with no recovery
+ * and no log line. Whatever goes wrong inside it — even an [Error] — is written to [log].
+ */
+internal fun guardExitCallback(log: (String) -> Unit, body: () -> Unit) {
+    try {
+        body()
+    } catch (failure: Throwable) {
+        log("[session] child exit handler failed: ${failure.javaClass.name}: ${failure.message}")
+        failure.stackTrace.take(EXIT_HANDLER_LOG_FRAMES).forEach { frame -> log("[session]     at $frame") }
+    }
+}
+
+private const val EXIT_HANDLER_LOG_FRAMES = 12

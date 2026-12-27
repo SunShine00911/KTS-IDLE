@@ -59,15 +59,22 @@ internal object Scratch {
      * where a locked file or a read-only home must not turn into a dialog nobody can act on.
      *
      * The directory check is by name, not by "is it empty": a `.kts-idle` holding anything else
-     * is somebody else's, and the file itself is deleted either way.
+     * is somebody else's, and the file itself is deleted either way. A file or directory that
+     * refuses to go — or a failure while asking — leaves a log line (ADR-0070) and nothing else.
      */
     fun discard(file: File) {
-        runCatching {
-            if (file.isFile) file.delete()
+        try {
+            if (file.isFile && !file.delete() && file.exists()) {
+                AppLog.write("[scratch] could not delete ${file.path}")
+            }
             val parent = file.parentFile
             if (parent != null && parent.name == DIRECTORY && parent.list()?.isEmpty() == true) {
-                parent.delete()
+                if (!parent.delete() && parent.exists()) {
+                    AppLog.write("[scratch] could not delete ${parent.path}")
+                }
             }
+        } catch (failure: Throwable) {
+            AppLog.report("scratch cleanup failed", failure)
         }
     }
 }

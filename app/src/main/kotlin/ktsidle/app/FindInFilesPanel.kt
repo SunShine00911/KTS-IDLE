@@ -42,7 +42,14 @@ internal class FindInFilesPanel(
     seed: FindInFilesWindow.FindInFilesRequest,
     private val preferences: SearchPreferences,
     private val onOpen: (FileHit) -> Unit,
-    private val labels: AppText = UiText.current
+    private val labels: AppText = UiText.current,
+    /** One search thread, created on first use; a test can hand in a shut-down one (ADR-0070). */
+    private val workerFactory: () -> ExecutorService = {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "kts-find-in-files").apply { isDaemon = true }
+        }
+    },
+    private val log: (String) -> Unit = { line -> Log.write(line) }
 ) : JPanel(BorderLayout()) {
 
     private val directoryField = JTextField(seed.directory.absolutePath, 28).apply {
@@ -156,9 +163,7 @@ internal class FindInFilesPanel(
     }
 
     private fun worker(): ExecutorService = worker ?: synchronized(workerLock) {
-        worker ?: Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "kts-find-in-files").apply { isDaemon = true }
-        }.also { worker = it }
+        worker ?: workerFactory().also { worker = it }
     }
 
     /** Test seam: whether a search has started the one worker thread yet. */
@@ -234,7 +239,7 @@ internal class FindInFilesPanel(
         val wholeWord = wordBox.isSelected
         val regex = regexBox.isSelected
         val recurse = recurseBox.isSelected
-        worker().execute {
+        val task = {
             // Every way out of the search — including a malformed glob or an Error — must reach
             // finish(): an exception that kills the worker leaves the button stuck on "Cancel"
             // and the window saying "Searching…" forever (ADR-0061).
@@ -250,10 +255,18 @@ internal class FindInFilesPanel(
                     labels = labels
                 )
             } catch (failure: Throwable) {
-                Log.write("[find] search failed: ${failure::class.java.name}: ${failure.message}")
+                log("[find] search failed: ${failure::class.java.name}: ${failure.message}")
                 SearchOutcome(error = labels.format("files.searchFailed", failure.message ?: failure::class.java.simpleName))
             }
             SwingUtilities.invokeLater { if (generation == searchGeneration) finish(outcome) }
+        }
+        try {
+            worker().execute(task)
+        } catch (rejected: RuntimeException) {
+            // A closed worker (dialog disposed while the click was queued) must not leave the
+            // button saying "Cancel" and the status saying "Searching…" after the refusal (ADR-0070).
+            log("[find] search could not be scheduled: ${rejected.javaClass.name}: ${rejected.message}")
+            finish(SearchOutcome(error = labels.format("files.searchFailed", rejected.message ?: rejected.javaClass.simpleName)))
         }
     }
 

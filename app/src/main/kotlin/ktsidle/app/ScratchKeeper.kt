@@ -163,7 +163,9 @@ internal class ScratchKeeper(
         liveTabs().any { it !== owner && it.scratchPath == path }
 
     private fun discardNow(path: File) {
-        documentIo.submit({ Scratch.discard(path) }) { }
+        documentIo.submit({ Scratch.discard(path) }) { outcome ->
+            outcome.onFailure { AppLog.report("scratch cleanup failed", it) }
+        }
     }
 
     /** Leaves a status line set by another action alone; only an abandoned "saving" is undone. */

@@ -1,12 +1,16 @@
 package ktsidle.app
 
+import ktsidle.app.ui.actionFailed
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.HeadlessException
 import java.awt.event.ActionEvent
 import java.awt.print.PrinterException
+import javax.swing.JMenu
+import javax.swing.JMenuBar
 import javax.swing.JMenuItem
 
 /**
@@ -423,6 +427,45 @@ class PanelMenuTest : PanelFixture() {
 
         assertEquals("val keep = 1\n", panel.editorView().selectedText())
     }
+
+    @Test
+    fun `a failing view checkbox is reported under its label`() {
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        val previous = actionFailed
+        actionFailed = { name, error -> failures += name to error }
+        try {
+            val refusing = object : Settings by MemorySettings() {
+                override fun put(key: String, value: String) = error("prefs are read-only")
+            }
+            val panel = KtsIdlePanel(
+                session(),
+                direct,
+                editorPreferences = EditorPreferences(refusing),
+                documentIo = DocumentIo(direct)
+            )
+            val item = menuItemNamed(panel.menuBar, "显示行号")
+            assertNotNull(item, "the view menu must hold the line-number checkbox")
+
+            onEdt { item!!.doClick() }
+        } finally {
+            actionFailed = previous
+        }
+
+        assertEquals(listOf("显示行号"), failures.map { it.first }, failures.toString())
+    }
+}
+
+private fun menuItemNamed(menuBar: JMenuBar, text: String): JMenuItem? {
+    fun search(menu: JMenu): JMenuItem? {
+        for (index in 0 until menu.menuComponentCount) {
+            val component = menu.getMenuComponent(index)
+            if (component is JMenu) search(component)?.let { return it }
+            if (component is JMenuItem && component.text == text) return component
+        }
+        return null
+    }
+    for (index in 0 until menuBar.menuCount) search(menuBar.getMenu(index))?.let { return it }
+    return null
 }
 
 /** Stands in for the printer: no dialog, no paper, but it records what it was given. */

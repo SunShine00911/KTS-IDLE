@@ -40,4 +40,22 @@ class ClipboardActionsTest {
         assertEquals(1, failures.size, failures.toString())
         assertTrue(failures.single() is IllegalStateException)
     }
+
+    @Test
+    fun `a missing clipboard action is reported instead of doing nothing`() {
+        val reported = mutableListOf<Pair<String, Throwable>>()
+        val previous = actionFailed
+        actionFailed = { name, error -> reported += name to error }
+        try {
+            val pane = JTextPane()
+
+            SwingUtilities.invokeAndWait { pane.runClipboardAction("no-such-action") }
+        } finally {
+            actionFailed = previous
+        }
+
+        assertEquals(1, reported.size, reported.toString())
+        assertEquals("no-such-action", reported.single().first)
+        assertTrue(reported.single().second is IllegalStateException)
+    }
 }

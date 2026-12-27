@@ -1,6 +1,7 @@
 package ktsidle.app.editor
 
 import ktsidle.app.ui.TextSize
+import ktsidle.app.ui.actionFailed
 import ktsidle.core.ScriptDiagnostic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -8,7 +9,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.event.KeyEvent
+import javax.swing.ActionMap
 import javax.swing.JScrollPane
+import javax.swing.JTextPane
 import javax.swing.SwingUtilities
 
 /** Ticket 04: revealing a line and marking the diagnostics of a run. */
@@ -396,5 +399,59 @@ class ScriptEditorTest {
         editor.showMatches((0 until 5_000).map { it..it })
 
         assertEquals(2_000, editor.matchRanges().size)
+    }
+
+    // ---- ADR-0070: every editor action reports under its name --------------
+
+    private fun captureActionFailures(block: () -> Unit): List<Pair<String, Throwable>> {
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        val previous = actionFailed
+        actionFailed = { name, error -> failures += name to error }
+        try {
+            block()
+        } finally {
+            actionFailed = previous
+        }
+        return failures
+    }
+
+    @Test
+    fun `a failing bound key action is reported under its action name`() {
+        val editor = ScriptEditor()
+        editor.onCompleteRequested = { error("boom") }
+
+        val failures = captureActionFailures {
+            onEdt { editor.pressKeyCode(KeyEvent.VK_SPACE, control = true) }
+        }
+
+        assertEquals(listOf("ktsidle.complete"), failures.map { it.first }, failures.toString())
+    }
+
+    @Test
+    fun `a failing go-to-line menu item is reported under its label`() {
+        val editor = ScriptEditor()
+        editor.onGoToLine = { error("boom") }
+
+        val failures = captureActionFailures {
+            assertTrue(onEdtGet { editor.clickContextMenuItem("转到行…") })
+        }
+
+        assertEquals(listOf("转到行…"), failures.map { it.first }, failures.toString())
+    }
+
+    @Test
+    fun `context menu forwarding reports a missing target action`() {
+        val editor = ScriptEditor()
+        val pane = onEdtGet {
+            editor.components.filterIsInstance<JScrollPane>().first().viewport.view as JTextPane
+        }
+        onEdt { pane.actionMap = ActionMap() }
+
+        val failures = captureActionFailures {
+            assertTrue(onEdtGet { editor.clickContextMenuItem("复制") })
+        }
+
+        assertEquals(listOf("复制"), failures.map { it.first }, failures.toString())
+        assertTrue(failures.single().second is IllegalStateException)
     }
 }

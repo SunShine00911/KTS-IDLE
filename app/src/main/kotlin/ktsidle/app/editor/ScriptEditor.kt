@@ -9,7 +9,6 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
-import javax.swing.AbstractAction
 import javax.swing.BorderFactory
 import javax.swing.JMenuItem
 import javax.swing.JPanel
@@ -38,6 +37,9 @@ import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.Palette
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
+import ktsidle.app.ui.action
+import ktsidle.app.ui.bindKey
+import ktsidle.app.ui.dispatchAction
 import ktsidle.app.ui.guardClipboardActions
 import ktsidle.core.ScriptDiagnostic
 import ktsidle.core.Log
@@ -847,19 +849,21 @@ class ScriptEditor(
 
     /**
      * Cut/Copy/Paste delegate to the text pane's own actions instead of re-implementing
-     * clipboard handling, and Go to Line goes through the panel. They are plain items with a
-     * listener rather than `JMenuItem(action)` because Swing's actions carry English names and
-     * mutating those would rename the menu everywhere they are reused.
+     * clipboard handling, and Go to Line goes through the panel.
+     *
+     * The items are built from [action] (ADR-0070) and forwarding goes through
+     * [dispatchAction], so a failure — or a missing target action — is logged under the
+     * label the user clicked instead of vanishing into the event thread or doing nothing.
      */
     private fun installContextMenu() {
         fun forward(source: String, label: String) = JMenuItem(label).apply {
-            addActionListener { textPane.actionMap.get(source)?.actionPerformed(event()) }
+            addActionListener { event -> dispatchAction(textPane.actionMap, source, label, event) }
         }
         contextMenu.add(forward(DefaultEditorKit.cutAction, labels["editor.cut"]))
         contextMenu.add(forward(DefaultEditorKit.copyAction, labels["editor.copy"]))
         contextMenu.add(forward(DefaultEditorKit.pasteAction, labels["editor.paste"]))
         contextMenu.addSeparator()
-        contextMenu.add(JMenuItem(labels["editor.goToLine"]).apply { addActionListener { onGoToLine() } })
+        contextMenu.add(JMenuItem(action(labels["editor.goToLine"]) { onGoToLine() }))
         textPane.componentPopupMenu = contextMenu
     }
 
@@ -917,40 +921,29 @@ class ScriptEditor(
     }
 
     private fun bindKeys() {
-        val inputMap = textPane.inputMap
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "ktsidle.newline") {
+            val indent = IndentationPolicy.indentAfterNewline(textPane.text, textPane.caretPosition, indentStyle)
+            textPane.replaceSelection("\n$indent")
+        }
 
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "ktsidle.newline")
-        textPane.actionMap.put("ktsidle.newline", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                val indent = IndentationPolicy.indentAfterNewline(textPane.text, textPane.caretPosition, indentStyle)
-                textPane.replaceSelection("\n$indent")
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "ktsidle.indent") {
+            // A selection indents every line it touches; a bare caret is either inside the
+            // line's text or in its leading whitespace, and IDLE treats those differently
+            // (ticket v5-08): inside the text Tab fills to the next tab stop, after nothing
+            // but whitespace it adds one level, because there it is setting the indent.
+            if (textPane.selectionStart != textPane.selectionEnd) {
+                indentSelection()
+            } else {
+                val prefix = linePrefixBeforeCaret()
+                val insertion = if (prefix.isBlank()) indentStyle.unit else TabStops.padTo(prefix, indentStyle.width)
+                textPane.replaceSelection(insertion)
             }
-        })
+        }
 
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "ktsidle.indent")
-        textPane.actionMap.put("ktsidle.indent", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                // A selection indents every line it touches; a bare caret is either inside the
-                // line's text or in its leading whitespace, and IDLE treats those differently
-                // (ticket v5-08): inside the text Tab fills to the next tab stop, after nothing
-                // but whitespace it adds one level, because there it is setting the indent.
-                if (textPane.selectionStart != textPane.selectionEnd) {
-                    indentSelection()
-                } else {
-                    val prefix = linePrefixBeforeCaret()
-                    val insertion = if (prefix.isBlank()) indentStyle.unit else TabStops.padTo(prefix, indentStyle.width)
-                    textPane.replaceSelection(insertion)
-                }
-            }
-        })
-
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.outdent")
-        textPane.actionMap.put("ktsidle.outdent", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                if (textPane.selectionStart != textPane.selectionEnd) outdentSelection()
-                else outdentCurrentLine()
-            }
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.outdent") {
+            if (textPane.selectionStart != textPane.selectionEnd) outdentSelection()
+            else outdentCurrentLine()
+        }
 
         // A closer at the start of a line belongs to the block it closes, not one level
         // inside it (ticket 35). Only the three characters that can close a bracket are
@@ -960,65 +953,56 @@ class ScriptEditor(
         // Home toggles between the first non-blank column and the line start (ticket 42),
         // and Backspace backs out one indent level (ticket 43). Ctrl+Home is left alone: it
         // means "start of document" and Swing's default binding is already right.
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0), "ktsidle.home")
-        textPane.actionMap.put("ktsidle.home", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = moveHome(extend = false)
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0), "ktsidle.home") {
+            moveHome(extend = false)
+        }
 
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.homeExtend")
-        textPane.actionMap.put("ktsidle.homeExtend", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = moveHome(extend = true)
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, KeyEvent.SHIFT_DOWN_MASK), "ktsidle.homeExtend") {
+            moveHome(extend = true)
+        }
 
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "ktsidle.backspace")
-        textPane.actionMap.put("ktsidle.backspace", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                // Everything this rule does not cover has to reach Swing's own action, or
-                // intercepting the key would silently break "delete one character".
-                if (!backspaceIndent()) {
-                    textPane.actionMap.get(DefaultEditorKit.deletePrevCharAction)?.actionPerformed(event())
-                }
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "ktsidle.backspace") {
+            // Everything this rule does not cover has to reach Swing's own action, or
+            // intercepting the key would silently break "delete one character".
+            if (!backspaceIndent()) {
+                dispatchAction(
+                    textPane.actionMap,
+                    DefaultEditorKit.deletePrevCharAction,
+                    "ktsidle.backspace",
+                    event()
+                )
             }
-        })
+        }
 
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, InputEvent.ALT_DOWN_MASK), "ktsidle.expandWord")
-        textPane.actionMap.put("ktsidle.expandWord", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                expandWord()
-            }
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, InputEvent.ALT_DOWN_MASK), "ktsidle.expandWord") {
+            expandWord()
+        }
 
         // ADR-0031: the menu is the only registry, and the editor repeats only the keys that
         // act on its own text. Both are offered right here so the caret does not have to
         // leave the document for the menu to work (tickets v6-02/03).
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut), "ktsidle.complete")
-        textPane.actionMap.put("ktsidle.complete", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = onCompleteRequested()
-        })
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut), "ktsidle.callTip")
-        textPane.actionMap.put("ktsidle.callTip", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = onCallTipRequested()
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, menuShortcut), "ktsidle.complete") {
+            onCompleteRequested()
+        }
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SLASH, menuShortcut), "ktsidle.callTip") {
+            onCallTipRequested()
+        }
 
         // IDLE's remove-selection is Esc (config-keys.def:34). Swing binds nothing to the key,
         // so before this the only way to drop a selection was to click somewhere else
         // (ticket v5-07). Collapsing onto the caret — not the selection anchor — is what Tk
         // does when the `sel` tag goes away: the insert mark has not moved.
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.clearSelection")
-        textPane.actionMap.put("ktsidle.clearSelection", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                val caret = textPane.caretPosition
-                textPane.select(caret, caret)
-            }
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "ktsidle.clearSelection") {
+            val caret = textPane.caretPosition
+            textPane.select(caret, caret)
+        }
 
         // IDLE's center-insert (config-keys.def:15). Like Esc above it is a key with no menu
         // item behind it — IDLE has none in `menudefs` either — so it is also carried in the
         // reference's no-menu rows (ADR-0031, ticket v11-01).
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_L, menuShortcut), "ktsidle.centerInsert")
-        textPane.actionMap.put("ktsidle.centerInsert", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) = centerInsert()
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_L, menuShortcut), "ktsidle.centerInsert") {
+            centerInsert()
+        }
     }
 
     /**
@@ -1101,13 +1085,9 @@ class ScriptEditor(
     internal fun visibleLines(): IntRange? = viewportScroll.visibleLines()
 
     private fun bindCloser(closer: Char) {
-        val action = "ktsidle.close$closer"
-        textPane.inputMap.put(KeyStroke.getKeyStroke(closer), action)
-        textPane.actionMap.put(action, object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent) {
-                insertCloser(closer)
-            }
-        })
+        textPane.bindKey(KeyStroke.getKeyStroke(closer), "ktsidle.close$closer") {
+            insertCloser(closer)
+        }
     }
 
     /**

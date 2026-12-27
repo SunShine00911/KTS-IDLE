@@ -2,6 +2,7 @@ package ktsidle.app
 
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
+import ktsidle.app.ui.action
 
 import java.awt.event.MouseEvent
 import javax.swing.JCheckBoxMenuItem
@@ -34,7 +35,7 @@ internal class ConsoleMenu(
     /** The context-menu switch; its label says what is folded, its state says whether. */
     private val foldItem: JCheckBoxMenuItem = JCheckBoxMenuItem(strings["console.menu.foldLong"]).apply {
         isSelected = folded.folding
-        addActionListener { setFolding(!isSelected) }
+        addActionListener(action(strings["console.menu.foldLong"]) { setFolding(!isSelected) })
     }
 
     /** Copy of the selection only, folded middles spliced back. */
@@ -126,9 +127,7 @@ internal class ConsoleMenu(
 
     private fun fullText(): String = folded.fullText(shownText())
 
-    private fun item(label: String, body: () -> Unit) = JMenuItem(label).apply {
-        addActionListener { body() }
-    }
+    private fun item(label: String, body: () -> Unit) = JMenuItem(action(label, body = body))
 
     // ---- test seams ----------------------------------------------------------
 

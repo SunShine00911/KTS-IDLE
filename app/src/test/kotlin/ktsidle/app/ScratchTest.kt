@@ -3,10 +3,12 @@ package ktsidle.app
 import ktsidle.core.PathIdentity
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.FileOutputStream
 
 class ScratchTest {
 
@@ -87,6 +89,27 @@ class ScratchTest {
         assertFalse(leftover.exists())
         assertFalse(staleTemp.exists())
         assertTrue(lock.exists())
+    }
+
+    @Test
+    fun `a scratch file that cannot be deleted leaves a log line`() {
+        val log = AppLog.install(home, redirectStderr = false)
+        try {
+            assertNotNull(log, "the log has to be creatable in a writable home")
+            val target = Scratch.write("val a = 1", home)
+            // An open handle keeps Windows from deleting the file; cleanup must say so.
+            FileOutputStream(target).use { stream ->
+                stream.write(1)
+                stream.flush()
+                Scratch.discard(target)
+            }
+
+            assertTrue(target.exists(), "the open file cannot be deleted")
+            val text = log!!.readText()
+            assertTrue("[scratch]" in text && target.name in text, text)
+        } finally {
+            AppLog.close()
+        }
     }
 
 }

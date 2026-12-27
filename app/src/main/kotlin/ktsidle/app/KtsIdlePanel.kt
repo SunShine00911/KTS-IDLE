@@ -1886,7 +1886,7 @@ class KtsIdlePanel(
 
     /** A view switch's menu box: built ticked from the stored preference, wired to its door. */
     private fun viewCheckBox(label: String, initial: Boolean, onToggle: (Boolean) -> Unit): JCheckBoxMenuItem =
-        JCheckBoxMenuItem(label, initial).apply { addActionListener { onToggle(isSelected) } }
+        JCheckBoxMenuItem(label, initial).apply { addActionListener(action(label) { onToggle(isSelected) }) }
 
     private fun codeContextMenuItem(): JCheckBoxMenuItem =
         viewCheckBox(labels["mainMenu.codeContext"], editorPreferences.codeContext, ::setCodeContext).also { codeContextItem = it }
@@ -2230,7 +2230,7 @@ class KtsIdlePanel(
             add(item(rstripAction))
             addSeparator()
             add(JCheckBoxMenuItem(labels["mainMenu.trimOnSave"], trimOnSave).apply {
-                addActionListener { trimOnSave = isSelected }
+                addActionListener(action(labels["mainMenu.trimOnSave"]) { trimOnSave = isSelected })
                 trimOnSaveItem = this
             })
         }

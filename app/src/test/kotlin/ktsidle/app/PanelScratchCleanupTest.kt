@@ -115,4 +115,28 @@ class PanelScratchCleanupTest : PanelFixture() {
 
         assertFalse(scratch.exists(), "closing the last holder deletes the file")
     }
+
+    @Test
+    fun `a rejected cleanup job is logged instead of disappearing`() {
+        val logHome = File(dir, "log-home").apply { mkdirs() }
+        val log = AppLog.install(logHome, redirectStderr = false)
+        try {
+            assertTrue(log != null, "the log has to be creatable in a writable home")
+            val io = ManualExecutor()
+            io.rejectAll()
+            val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(io))
+            val scratch = File(dir, "rejected-cleanup.kts").apply { writeText("x") }
+
+            onEdt {
+                panel.currentTab().scratchPath = scratch
+                panel.closeTab(panel.currentTab())
+            }
+
+            val text = log!!.readText()
+            assertTrue("scratch cleanup failed" in text, text)
+            assertTrue("RejectedExecutionException" in text, text)
+        } finally {
+            AppLog.close()
+        }
+    }
 }
