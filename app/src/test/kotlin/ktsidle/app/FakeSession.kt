@@ -26,6 +26,9 @@ internal class FakeSession(
     var lastPath: String? = null
     var lastArgs: List<String> = emptyList()
     var lastStdin: String = ""
+    /** ADR-0072: the directory each Run and each warm-up carried; null means "the core derives it". */
+    var lastWorkingDirectory: String? = null
+    var preparedWorkingDirectory: String? = null
     var prepared: Pair<String, List<String>>? = null
     /** Failure injection for the background paths (ADR-0068); null means succeed. */
     var prepareFailure: Exception? = null
@@ -52,12 +55,14 @@ internal class FakeSession(
         path: String?,
         args: List<String>,
         stdin: String,
-        streams: RunStreams
+        streams: RunStreams,
+        workingDirectory: String?
     ): ExecutionResult {
         scripts += source
         lastPath = path
         lastArgs = args
         lastStdin = stdin
+        lastWorkingDirectory = workingDirectory
         interact?.invoke(streams)
         executeFailure?.let { throw it }
         return scriptResult
@@ -80,9 +85,10 @@ internal class FakeSession(
         return callTipAnswer
     }
 
-    override fun prepare(path: String, args: List<String>) {
+    override fun prepare(path: String, args: List<String>, workingDirectory: String?) {
         prepareFailure?.let { throw it }
         prepared = path to args
+        preparedWorkingDirectory = workingDirectory
     }
 
     override fun evaluate(

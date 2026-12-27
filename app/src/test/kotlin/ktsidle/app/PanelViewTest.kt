@@ -1,5 +1,6 @@
 package ktsidle.app
 
+import ktsidle.app.ui.TextBold
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -134,6 +135,72 @@ class PanelViewTest : PanelFixture() {
         assertEquals("Serif", panel.consoleFontFamily())
         assertEquals("Serif", panel.replFontFamily())
         assertEquals(14, panel.editorView().fontSize, "a new face must not resize the text")
+    }
+
+    // ---- body text weight (ADR-0073) ---------------------------------------
+
+    @Test
+    fun `body text is regular by default`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+
+        assertFalse(panel.editorView().fontBold())
+        assertFalse(panel.consoleView().fontBold())
+        assertFalse(panel.replFontBold())
+    }
+
+    @Test
+    fun `changing bold reaches the editor, the console and the shell without resizing`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        withFile(panel)
+
+        onEdt { panel.applySettings(EditorSettings(fontBold = true)) }
+
+        assertTrue(panel.editorView().fontBold())
+        assertTrue(panel.consoleView().fontBold())
+        assertTrue(panel.replFontBold())
+        assertEquals(14, panel.editorView().fontSize, "bold must not resize the text")
+        assertEquals(13, panel.consoleFontSize())
+    }
+
+    @Test
+    fun `a tab opened later opens bold and turning it off restores plain text`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        withFile(panel)
+        onEdt { panel.applySettings(EditorSettings(fontBold = true)) }
+
+        onEdt { panel.newScript() }
+        assertTrue(panel.editorView().fontBold(), "a new tab inherits the window's weight")
+
+        onEdt { panel.applySettings(EditorSettings(fontBold = false)) }
+
+        assertFalse(panel.editorView().fontBold())
+        assertFalse(panel.consoleView().fontBold())
+        assertFalse(panel.replFontBold())
+    }
+
+    @Test
+    fun `a stored bold is applied to the tab and the console it opens with`() {
+        val stored = TextBold(MemorySettings(mapOf(TextBold.KEY to "true")))
+        val panel = KtsIdlePanel(session(), direct, textBold = stored, documentIo = DocumentIo(direct))
+
+        assertTrue(panel.editorView().fontBold())
+        assertTrue(panel.consoleView().fontBold())
+        assertTrue(panel.replFontBold())
+    }
+
+    @Test
+    fun `the dialog shows the bold setting in force`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        onEdt { panel.applySettings(EditorSettings(fontBold = true)) }
+        var seen: EditorSettings? = null
+        panel.editSettings = { current ->
+            seen = current
+            null
+        }
+
+        onEdt { panel.openSettings() }
+
+        assertEquals(true, seen?.fontBold)
     }
 
     @Test

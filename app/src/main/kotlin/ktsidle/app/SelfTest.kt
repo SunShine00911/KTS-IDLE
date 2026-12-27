@@ -19,9 +19,9 @@ object SelfTest {
 
     /**
      * Script + expression together cover compile, run, value extraction and session reuse.
-     * The last three lines prove ADR-0024 end to end: `__FILE__` must be the real document,
-     * `args` must arrive as one array (not as N constructor parameters), and the execution
-     * process must not have been given a different working directory.
+     * The last three lines prove ADR-0024 and ADR-0072 end to end: `__FILE__` must be the
+     * real document, `args` must arrive as one array (not as N constructor parameters), and
+     * the execution process must have been spawned in the document's own folder.
      */
     private const val SCRIPT = """
         val greeting = "kts-idle"
@@ -51,7 +51,7 @@ object SelfTest {
         if (script.errors.isNotEmpty()) return fail(out, script.errors.map(::describe))
 
         val lines = script.stdout.trim().lines()
-        val workingDirectory = System.getProperty("user.dir")
+        val workingDirectory = scriptFile.parentFile.absolutePath
         val problems = buildList {
             if (lines.getOrNull(0) != "KTS-IDLE") add("stdout was '${lines.getOrNull(0)}'")
             if (lines.getOrNull(1) != documentPath) {

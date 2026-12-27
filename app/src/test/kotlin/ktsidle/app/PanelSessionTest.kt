@@ -4,6 +4,7 @@ import ktsidle.core.SessionEvent
 import ktsidle.core.SessionState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.event.ActionEvent
@@ -108,6 +109,60 @@ class PanelSessionTest : PanelFixture() {
 
         assertEquals(listOf("println(\"ok\")"), fake.scripts)
         assertTrue(panel.consoleText().contains("ok"), "console showed '${panel.consoleText()}'")
+    }
+
+    // ---- ADR-0072: the working directory a Run asks for ------------------
+
+    @Test
+    fun `running an untitled document passes the launcher directory to the session`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
+        panel.scratchProvider = { source -> File(dir, "scratch.kts").apply { writeText(source) } }
+        panel.setScriptText("println(1)")
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertEquals(System.getProperty("user.dir"), fake.lastWorkingDirectory)
+    }
+
+    @Test
+    fun `running a saved document leaves the working directory to the core`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
+        panel.setScriptText("println(1)")
+        withFile(panel, "saved.kts")
+
+        panel.runCurrentScript()
+        drainEdt()
+
+        assertNull(fake.lastWorkingDirectory, "the core derives the folder from the saved path")
+    }
+
+    @Test
+    fun `opening a saved document warms the session without forcing a directory`() {
+        val fake = session()
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
+        val file = File(dir, "warm.kts").apply { writeText("val a = 1") }
+
+        onEdt { panel.loadScript(file) }
+
+        assertEquals(file.absolutePath, fake.prepared?.first)
+        assertNull(fake.preparedWorkingDirectory)
+    }
+
+    @Test
+    fun `saving a document arms the session with the core-derived directory`() {
+        val fake = session()
+        val target = File(dir, "armed.kts")
+        val panel = KtsIdlePanel(fake, direct, documentIo = DocumentIo(direct))
+        panel.setScriptText("val a = 1")
+        panel.chooseSaveTarget = { target }
+
+        onEdt { panel.saveScript() }
+
+        assertEquals(target.absolutePath, fake.prepared?.first)
+        assertNull(fake.preparedWorkingDirectory)
     }
 
     @Test

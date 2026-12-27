@@ -131,11 +131,12 @@ internal class FindController(
         ensureMatches()
         if (matches.isEmpty()) return
         val wrap = bar.options().wrap
-        val target = if (index !in matches.indices) {
+        val current = currentIndex()
+        val target = if (current < 0) {
             val caret = surface().caret()
             if (forward) Search.indexAfter(matches, caret, wrap) else Search.indexBefore(matches, caret, wrap)
         } else {
-            Search.nextIndex(matches, index, forward, wrap)
+            Search.nextIndex(matches, current, forward, wrap)
         }
         if (target < 0) {
             // Nothing moved, so the counter still says where the caret is. Saying it out loud is
@@ -175,6 +176,15 @@ internal class FindController(
         updateCounter()
     }
 
+    /**
+     * The index of the match the user is actually sitting on, or -1 when there is none
+     * (ADR-0073). [index] alone is only a memory of the last step: after a click, a caret
+     * move or a selection of other text it is stale, and stepping from it would ignore the
+     * place the user just pointed at. The match still counts only while it is the selection.
+     */
+    private fun currentIndex(): Int =
+        if (index in matches.indices && surface().selectionRange() == matches[index]) index else -1
+
     /** Ranges go stale as soon as the text changes, so F3 re-runs the search when needed. */
     private fun ensureMatches() {
         if (matches.isEmpty() || query != bar.query() || surface().text() != foundIn) {
@@ -209,11 +219,12 @@ internal class FindController(
             return
         }
         ensureMatches()
-        if (index !in matches.indices) {
+        val current = currentIndex()
+        if (current < 0) {
             next(forward = true)
             return
         }
-        val range = matches[index]
+        val range = matches[current]
         val replacement = Search.expandAt(currentEditor().text(), compiled, range, bar.replacement())
         currentEditor().replace(range, replacement)
         refresh()

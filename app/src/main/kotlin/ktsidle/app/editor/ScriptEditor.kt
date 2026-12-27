@@ -35,6 +35,7 @@ import javax.swing.undo.UndoableEdit
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.Palette
+import ktsidle.app.ui.TextBold
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.app.ui.action
@@ -52,12 +53,14 @@ import ktsidle.core.Log
  * The font size is not the editor's own: [textSize] is shared with the console, the REPL
  * input and every other tab, so a zoom is a window-wide setting rather than a property of
  * whichever editor happened to have the focus (ADR-0043). [textFace] is shared the same way
- * and for the same reason: a family chosen once is the window's (v8-03).
+ * and for the same reason: a family chosen once is the window's (v8-03). [textBold] is the
+ * third of the set (ADR-0073): it weights the body text only, never the gutter or the strip.
  */
 class ScriptEditor(
     private val textSize: TextSize = TextSize(),
     private val textFace: TextFace = TextFace(),
-    private val labels: AppText = UiText.current
+    private val labels: AppText = UiText.current,
+    private val textBold: TextBold = TextBold()
 ) : JPanel(BorderLayout()) {
 
     private val textPane = object : JTextPane() {
@@ -72,7 +75,7 @@ class ScriptEditor(
             return preferred
         }
     }.apply {
-        font = Font(textFace.family, Font.PLAIN, textSize.size)
+        font = Font(textFace.family, textWeight(), textSize.size)
         background = Palette.SURFACE_EDITOR
         caretColor = Palette.INK
         border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
@@ -304,6 +307,7 @@ class ScriptEditor(
         // here too, otherwise the tabs would drift apart one Ctrl+wheel at a time.
         unsubscribers += textSize.onChange { applyTextFont() }
         unsubscribers += textFace.onChange { applyTextFont() }
+        unsubscribers += textBold.onChange { applyTextFont() }
         // The revealed line is a hint, not a state: the moment the user goes back to editing
         // or moves the mouse over the text, it has served its purpose.
         textPane.addMouseMotionListener(object : MouseAdapter() {
@@ -805,13 +809,19 @@ class ScriptEditor(
      */
     private fun applyTextFont() {
         val size = textSize.size
-        textPane.font = Font(textFace.family, Font.PLAIN, size)
+        textPane.font = Font(textFace.family, textWeight(), size)
         gutter.followFont(textPane.font)
         contextStrip.font = Font(textFace.family, Font.PLAIN, (size - 1).coerceAtLeast(1))
         refreshCodeContext()
         textPane.revalidate()
         textPane.repaint()
     }
+
+    /** ADR-0073: the body text takes the shared weight; the gutter and strip stay plain. */
+    private fun textWeight(): Int = if (textBold.enabled) Font.BOLD else Font.PLAIN
+
+    /** Test seam: whether the text pane is actually drawn bold. */
+    internal fun fontBold(): Boolean = textPane.font.isBold
 
     internal fun hasContextMenuItem(label: String): Boolean =
         contextMenu.components.any { (it as? JMenuItem)?.text == label }
@@ -1333,6 +1343,17 @@ class ScriptEditor(
 
     /** Test seam: text currently selected, so a caller can prove which region was revealed. */
     internal fun selectedText(): String = textPane.selectedText ?: ""
+
+    /**
+     * The selection in match form (inclusive end), or null when the caret is collapsed.
+     * ADR-0073 uses it to decide whether the controller's remembered match is still the
+     * selection on screen.
+     */
+    internal fun selectionRange(): IntRange? {
+        val start = textPane.selectionStart
+        val end = textPane.selectionEnd
+        return if (start >= end) null else start..(end - 1)
+    }
 
     /**
      * Test seam: the size the first run is *drawn* at, not the component's font. A zoom has

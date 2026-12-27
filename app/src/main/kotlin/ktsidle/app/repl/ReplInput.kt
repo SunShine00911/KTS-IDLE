@@ -2,6 +2,7 @@ package ktsidle.app.repl
 
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
+import ktsidle.app.ui.TextBold
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import java.awt.BorderLayout
@@ -43,7 +44,8 @@ import ktsidle.core.Log
 class ReplInput(
     private val textSize: TextSize = TextSize(),
     private val textFace: TextFace = TextFace(),
-    private val labels: AppText = UiText.current
+    private val labels: AppText = UiText.current,
+    private val textBold: TextBold = TextBold()
 ) : JPanel(BorderLayout()) {
 
     /** Called with the submission; return true when it was accepted, false to keep the text. */
@@ -82,7 +84,7 @@ class ReplInput(
     }
 
     private val field = JTextArea().apply {
-        font = Font(textFace.family, Font.PLAIN, textSize.secondary)
+        font = Font(textFace.family, inputWeight(), textSize.secondary)
         lineWrap = true
         wrapStyleWord = false
         rows = 1
@@ -153,6 +155,8 @@ class ReplInput(
         // zooms too, so the gesture behaves the same wherever the pointer happens to be.
         textSize.onChange { applyTextSize() }
         textFace.onChange { applyTextSize() }
+        // ADR-0073: the input line follows the window's bold switch; the prompt stays bold regardless.
+        textBold.onChange { applyTextSize() }
         field.addMouseWheelListener { event ->
             if (!event.isControlDown) return@addMouseWheelListener
             event.consume()
@@ -169,10 +173,16 @@ class ReplInput(
     private fun applyTextSize() {
         val size = textSize.secondary
         prompt.font = Font(textFace.family, Font.BOLD, size)
-        field.font = Font(textFace.family, Font.PLAIN, size)
+        field.font = Font(textFace.family, inputWeight(), size)
         field.revalidate()
         syncRows()
     }
+
+    /** ADR-0073: the body of the input line takes the shared weight; the prompt is always bold. */
+    private fun inputWeight(): Int = if (textBold.enabled) Font.BOLD else Font.PLAIN
+
+    /** Test seam: whether the input line itself is drawn bold. */
+    internal fun fontBold(): Boolean = field.font.isBold
 
     /**
      * Switches the line between "the shell" and "the script is asking" (ADR-0046 §5).

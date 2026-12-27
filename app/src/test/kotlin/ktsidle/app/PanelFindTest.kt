@@ -95,6 +95,83 @@ class PanelFindTest : PanelFixture() {
         assertEquals("已到文件开头，未环绕", panel.statusText())
     }
 
+    // ---- ADR-0073: F3 re-anchors on the caret once the match is no longer selected ----
+
+    @Test
+    fun `f3 after clicking elsewhere starts after the new caret, not after the old match`() {
+        val panel = panelWithText("foo a\nfoo b\nfoo c\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals(1, panel.editorView().selectionLine())
+
+        onEdt { panel.editorView().placeCaret("foo a\nfoo b\n".length) } // start of the third line
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+
+        assertEquals(3, panel.editorView().selectionLine(), "the third match, not the one after the stale index")
+        assertEquals("3/3", panel.findBarView().counterText())
+    }
+
+    @Test
+    fun `shift-f3 after clicking elsewhere starts before the new caret`() {
+        val panel = panelWithText("foo a\nfoo b\nfoo c\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals(1, panel.editorView().selectionLine())
+
+        onEdt { panel.editorView().placeCaret("foo a\nfoo b\n".length) }
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "p"))
+
+        assertEquals(2, panel.editorView().selectionLine(), "the second match, directly above the new caret")
+    }
+
+    @Test
+    fun `f3 after selecting text that is not the current match re-anchors on the caret`() {
+        val panel = panelWithText("foo one foo two foo three\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        repeat(3) { panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n")) }
+        assertEquals("3/3", panel.findBarView().counterText())
+
+        onEdt { panel.editorView().select(4..6) } // "one", before the first match's successor
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+
+        assertEquals("2/3", panel.findBarView().counterText(), "the next match after the selection, not a wrap from match 3")
+    }
+
+    @Test
+    fun `consecutive shift-f3 keeps walking while the match stays selected`() {
+        val panel = panelWithText("foo a\nfoo b\nfoo c\n")
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("foo")
+        onEdt { panel.editorView().placeCaret("foo a\nfoo b\nfoo c\n".length) }
+
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "p"))
+        assertEquals(3, panel.editorView().selectionLine(), "the first press anchors on the caret")
+        panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "p"))
+
+        assertEquals(2, panel.editorView().selectionLine(), "the selection still counts as the current match")
+        assertEquals("2/3", panel.findBarView().counterText())
+    }
+
+    @Test
+    fun `replace after the selection moved jumps to the next match instead of replacing the stale one`() {
+        val panel = panelWithText("foo bar\nfoo baz\n")
+        panel.showFind(replacing = true)
+        panel.findBarView().setQuery("foo")
+        panel.findBarView().setReplacement("qux")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals(1, panel.editorView().selectionLine())
+
+        onEdt { panel.editorView().placeCaret(4) } // just after the first "foo", nothing selected
+        panel.findBarView().onReplace()
+
+        assertEquals("foo bar\nfoo baz\n", panel.scriptText(), "the stale index must not be replaced")
+        assertEquals(2, panel.editorView().selectionLine(), "replace first jumps to the next match")
+        assertEquals("2/2", panel.findBarView().counterText())
+    }
+
     @Test
     fun `replace one rewrites the current match and undoes in one step`() {
         val panel = panelWithText("foo bar\n")
@@ -213,6 +290,22 @@ class PanelFindTest : PanelFixture() {
 
         panel.findPreviousAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "p"))
         assertEquals("1/2", panel.findBarView().counterText())
+    }
+
+    @Test
+    fun `f3 in the console follows the caret after it moves`() {
+        val panel = KtsIdlePanel(session(), direct, documentIo = DocumentIo(direct))
+        panel.consoleHasFocus = { true }
+        onEdt { panel.consoleView().appendOutput("hit 1\nhit 2\nhit 3\n") }
+        panel.showFind(replacing = false)
+        panel.findBarView().setQuery("hit")
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+        assertEquals("1/3", panel.findBarView().counterText())
+
+        onEdt { panel.consoleView().find.pane.caretPosition = "hit 1\nhit 2\n".length }
+        panel.findNextAction.actionPerformed(ActionEvent(panel, ActionEvent.ACTION_PERFORMED, "n"))
+
+        assertEquals("3/3", panel.findBarView().counterText(), "the console's own caret decides where F3 resumes")
     }
 
     @Test

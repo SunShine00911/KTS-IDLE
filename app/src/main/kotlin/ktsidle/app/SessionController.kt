@@ -132,13 +132,16 @@ class SessionController(
      * No `args` are passed on purpose: they only matter while the session is empty, and at
      * that moment the window does not yet know what the next Run will ask for. Carrying the
      * last used arguments here would only move when the context switches, not whether.
+     *
+     * [workingDirectory] is the warm-up's cwd (ADR-0072); `null` lets the core derive the
+     * document's folder, the panel supplies the launcher directory only for untitled runs.
      */
-    fun prepare(path: String, args: List<String> = emptyList()) {
+    fun prepare(path: String, args: List<String> = emptyList(), workingDirectory: String? = null) {
         var started = false
         try {
             executor.execute {
                 started = true
-                runCatching { session.prepare(path, args) }.onFailure { failure ->
+                runCatching { session.prepare(path, args, workingDirectory) }.onFailure { failure ->
                     // A stop or context change cancels a warm-up by design; only a real failure is news.
                     if (failure !is SessionReplacedException) reportBackgroundFailure("session warm-up failed", failure)
                 }
@@ -157,9 +160,10 @@ class SessionController(
         args: List<String> = emptyList(),
         documentName: String = labels["tab.untitled"],
         stdin: String = "",
+        workingDirectory: String? = null,
         onResult: (ExecutionResult) -> Unit = {}
     ) = submit(
-        { streams -> session.executeScript(source, path, args, stdin, streams) },
+        { streams -> session.executeScript(source, path, args, stdin, streams, workingDirectory) },
         onResult,
         blockName = documentName,
         blockArgs = args

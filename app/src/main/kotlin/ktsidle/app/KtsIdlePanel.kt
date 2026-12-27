@@ -7,6 +7,7 @@ import ktsidle.app.editor.IndentStyle
 import ktsidle.app.editor.ScriptEditor
 import ktsidle.app.editor.Words
 import ktsidle.app.repl.ReplInput
+import ktsidle.app.ui.TextBold
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
@@ -86,6 +87,11 @@ class KtsIdlePanel(
      */
     private val textFace: TextFace = TextFace(),
     /**
+     * The body font weight, shared with the same surfaces as [textSize] (ADR-0073). Also an
+     * in-memory default here; `IdleFrame` passes the stored one.
+     */
+    private val textBold: TextBold = TextBold(),
+    /**
      * Window-level editor appearance (ticket 04): remembered across restarts, applied to every
      * tab including the ones opened later. In-memory by default so tests never touch the user's
      * registry; `IdleFrame` passes the stored one.
@@ -108,7 +114,7 @@ class KtsIdlePanel(
     private val documentIo: DocumentIo = DocumentIo()
 ) : JPanel(BorderLayout()) {
 
-    private val console = ConsoleView(textSize, textFace, labels)
+    private val console = ConsoleView(textSize, textFace, labels, textBold)
     private val controller: SessionController = SessionController(
         session,
         console,
@@ -124,7 +130,7 @@ class KtsIdlePanel(
         onWaitingForInput = { waiting -> runOnEdt { waitingForInput(waiting) } },
         labels = labels
     )
-    private val replInput = ReplInput(textSize, textFace, labels).apply {
+    private val replInput = ReplInput(textSize, textFace, labels, textBold).apply {
         onSubmit = { submitRepl(it) }
         onEndInput = { endScriptInput() }
     }
@@ -196,7 +202,7 @@ class KtsIdlePanel(
                 runArguments.remember(target, tab.runArguments)
                 standardInput.remember(target, tab.stdin)
             }
-            controller.prepare(target.absolutePath, Arguments.parse(tab.runArguments))
+            controller.prepare(target.absolutePath, Arguments.parse(tab.runArguments), workingDirectoryFor(tab))
         },
         closeTab = { tab -> closeTab(tab) },
         select = { tab -> select(tab) },
@@ -439,7 +445,7 @@ class KtsIdlePanel(
 
     private fun addTab(): EditorTab {
         val tab = EditorTab(
-            ScriptEditor(textSize, textFace, labels).apply {
+            ScriptEditor(textSize, textFace, labels, textBold).apply {
                 setLineNumbersVisible(editorPreferences.lineNumbers)
                 setCodeContextVisible(editorPreferences.codeContext)
                 setIndentWidth(editorPreferences.indentWidth)
@@ -919,7 +925,7 @@ class KtsIdlePanel(
         // a file must never move the session away from the document that last ran.
         // Prewarm with the arguments the document will actually run with; warming with an
         // empty line made the first Run rebuild the process and print a false reset banner.
-        controller.prepare(file.absolutePath, Arguments.parse(tab.runArguments))
+        controller.prepare(file.absolutePath, Arguments.parse(tab.runArguments), workingDirectoryFor(tab))
         // ADR-0038 promised a note when a file mixes CRLF and LF, because the next save
         // rewrites every line: the status bar is where the user can still decide not to.
         statusLabel.text = openedStatus(file, loaded)
@@ -1116,10 +1122,20 @@ class KtsIdlePanel(
 
     private fun startRun(tab: EditorTab, target: File, source: String, args: List<String>, stdin: String?) {
         rememberSession(tab, target, args)
-        controller.runScript(source, target.absolutePath, args, tab.displayName, stdin ?: tab.stdin) { result ->
+        controller.runScript(
+            source, target.absolutePath, args, tab.displayName, stdin ?: tab.stdin, workingDirectoryFor(tab)
+        ) { result ->
             runOnEdt { tab.editor.showDiagnostics(result.errors) }
         }
     }
+
+    /**
+     * ADR-0072: a saved document runs in its own folder (the core derives it from the path);
+     * an untitled document runs from the scratch file, whose folder is an internal cleanup
+     * area — so it keeps the launcher's directory instead. One rule for Run and both warm-ups.
+     */
+    private fun workingDirectoryFor(tab: EditorTab): String? =
+        if (tab.file == null) System.getProperty("user.dir") else null
 
     /**
      * The session outlives tabs, so the panel — not the tab — is what remembers who the
@@ -1840,6 +1856,9 @@ class KtsIdlePanel(
 
     internal fun replFontFamily(): String = replInput.fontFamily()
 
+    /** Test seam: whether the shell input line is drawn bold (ADR-0073). */
+    internal fun replFontBold(): Boolean = replInput.fontBold()
+
     // ---- view options (ticket 04) -------------------------------------------
 
     /** The live checkbox, once the menu bar exists; kept in step with [setLineNumbers]. */
@@ -1948,7 +1967,8 @@ class KtsIdlePanel(
         indentWidth = editorPreferences.indentWidth,
         lineNumbers = editorPreferences.lineNumbers,
         trimOnSave = editorPreferences.trimOnSave,
-        language = languagePreference.choice
+        language = languagePreference.choice,
+        fontBold = textBold.enabled
     )
 
     /**
@@ -1980,6 +2000,7 @@ class KtsIdlePanel(
         languagePreference.choice = settings.language
         textSize.set(settings.fontSize)
         textFace.set(settings.fontFamily)
+        textBold.set(settings.fontBold)
         setIndentWidth(settings.indentWidth)
         setLineNumbers(settings.lineNumbers)
         trimOnSave = settings.trimOnSave

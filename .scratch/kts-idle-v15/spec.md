@@ -1,6 +1,6 @@
 # KTS IDLE v15 — 规格：feature 重启第一批（运行目录、Find Again 重锚、正文粗体、三处边界）
 
-**Status:** 已决策（2026-12-28），待实现。版本落点：`0.2.1-rc.1`（预留，择机发；本轮不动 `build.gradle.kts`、不写发行说明）
+**Status:** 已交付（2026-12-28）；版本落点：`0.2.1-rc.1`（未发，预留；升版本号、发行说明与打标待发版时做）
 **Decision:** [ADR-0072](../../docs/adr/0072-working-directory-follows-the-document.md)（运行目录）、[ADR-0073](../../docs/adr/0073-feature-restart-first-batch.md)（其余四项）
 **Tracker:** local markdown（见 `docs/agents/issue-tracker.md`）
 

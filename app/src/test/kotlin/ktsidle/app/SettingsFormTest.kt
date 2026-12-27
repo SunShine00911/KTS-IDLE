@@ -36,7 +36,7 @@ class SettingsFormTest {
         )
 
         assertEquals(
-            EditorSettings(18, "Courier New", 8, false, false),
+            EditorSettings(18, "Courier New", 8, false, false, fontBold = false),
             form.current()
         )
     }
@@ -110,6 +110,21 @@ class SettingsFormTest {
         assertTrue(on.trimOnSaveBox.isSelected)
     }
 
+    /** ADR-0073: the bold box shows the stored weight and comes back out of the form. */
+    @Test
+    fun `the bold box starts where the settings are and comes back out`() {
+        val off = SettingsForm(EditorSettings())
+        assertFalse(off.fontBoldBox.isSelected)
+
+        off.fontBoldBox.isSelected = true
+        assertTrue(off.current().fontBold)
+
+        val on = SettingsForm(EditorSettings(fontBold = true))
+        assertTrue(on.fontBoldBox.isSelected)
+        on.fontBoldBox.isSelected = false
+        assertFalse(on.current().fontBold)
+    }
+
     /** v13-03（ADR-0056）：字段带名，标签分别指向自己的控件，微调框里的编辑框也有名。 */
     @Test
     fun `the form's controls are named and its labels point at them`() = onEdt {
@@ -132,5 +147,6 @@ class SettingsFormTest {
         assertNotNull(tree.find(AccessibleRole.TEXT, "字号"), "微调框里的编辑框也该有名字")
         tree.require(AccessibleRole.CHECK_BOX, "显示行号")
         tree.require(AccessibleRole.CHECK_BOX, "保存时去除行尾空白")
+        tree.require(AccessibleRole.CHECK_BOX, "粗体")
     }
 }

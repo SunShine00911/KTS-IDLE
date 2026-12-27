@@ -3,6 +3,7 @@ package ktsidle.app
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.UiText
 import ktsidle.app.ui.Palette
+import ktsidle.app.ui.TextBold
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.Log
@@ -42,7 +43,8 @@ import javax.swing.text.StyledDocument
 class ConsoleView(
     private val textSize: TextSize = TextSize(),
     private val textFace: TextFace = TextFace(),
-    private val labels: AppText = UiText.current
+    private val labels: AppText = UiText.current,
+    private val textBold: TextBold = TextBold()
 ) : JPanel(BorderLayout()), StructuredConsoleSink {
 
     /**
@@ -79,7 +81,7 @@ class ConsoleView(
 
     private val textPane = JTextPane().apply {
         isEditable = false
-        font = Font(textFace.family, Font.PLAIN, textSize.secondary)
+        font = Font(textFace.family, bodyWeight(), textSize.secondary)
         background = Palette.SURFACE
         border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
         // ADR-0056: read through AccessibleText; named so tests and screen readers can tell
@@ -156,6 +158,8 @@ class ConsoleView(
         // grows while the output it produced stays at 13 pt is the split this fixes (ADR-0043).
         textSize.onChange { applyTextSize() }
         textFace.onChange { applyTextSize() }
+        // ADR-0073: the output follows the window's bold switch like the editor does.
+        textBold.onChange { applyTextSize() }
         textPane.addMouseWheelListener { event ->
             if (!event.isControlDown) return@addMouseWheelListener
             event.consume()
@@ -274,6 +278,12 @@ class ConsoleView(
     internal fun selectionRange(): IntRange? =
         if (textPane.selectionStart == textPane.selectionEnd) null else textPane.selectionStart until textPane.selectionEnd
 
+    /** Test seam: swap in a document that fails an insert, to observe a requeued chunk (ADR-0073). */
+    internal fun replaceDocumentForTest(document: StyledDocument) {
+        textPane.document = document
+        folded.replaceDocument(document)
+    }
+
     /** Test seam: the switch the user would click, so the menu item's state moves too. */
     internal fun setFoldingForTest(enabled: Boolean) = menu.setFoldingForTest(enabled)
 
@@ -362,41 +372,76 @@ class ConsoleView(
                     draining = false
                     return
                 }
-                val diagnostic = head.diagnostic
-                if (diagnostic != null) {
-                    val follow = followingTail(textPane)
-                    folded.close()
-                    insertDiagnosticLine(textPane, styles, diagnostic, follow)
-                    continue
-                }
-                val follow = followingTail(textPane)
-                val end = chunkEnd(head.text, head.from)
-                val piece = head.text.substring(head.from, end)
-                if (head.stream != null) {
-                    // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
-                    // in the same way, and pending text that never gets a newline is the worst case
-                    // for both the layout and the old remove-and-reinsert sync (ADR-0061).
-                    folded.append(piece, head.stream)
-                } else {
-                    folded.close()
-                    val document: StyledDocument = textPane.styledDocument
-                    document.insertString(document.length, piece, head.style)
-                }
-                restoreTail(textPane, follow)
-                if (end < head.text.length) {
-                    pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
-                    // One piece per turn: this is the yield that lets the window repaint, scroll and
-                    // notice Stop while a huge run is still being written.
-                    SwingUtilities.invokeLater { appendNextChunk() }
-                    scheduled = true
-                    return
-                }
-                // Nothing left of this one; the loop takes the next queued append.
+                if (!writeQueued(head)) continue
+                // One piece per turn: this is the yield that lets the window repaint, scroll and
+                // notice Stop while a huge run is still being written.
+                SwingUtilities.invokeLater { appendNextChunk() }
+                scheduled = true
+                return
             }
         } finally {
             // An exception must not leave the drain gate closed: the remaining queue waits for
             // the next enqueue to pick it up instead of stranding every future append.
             if (!scheduled) draining = false
+        }
+    }
+
+    /**
+     * Writes one chunk of [head]; returns true when text remains for a later turn.
+     *
+     * A failed write puts the item back at the front of [pendingAppends] from its unconsumed
+     * offset and rethrows (ADR-0073): the caller's `finally` reopens the gate, and the next
+     * enqueue retries the remainder in order instead of losing it until something else prints.
+     * Nothing is retried here — an event thread that keeps failing would loop forever.
+     */
+    private fun writeQueued(head: PendingAppend): Boolean {
+        val diagnostic = head.diagnostic
+        if (diagnostic != null) {
+            val follow = followingTail(textPane)
+            try {
+                folded.close()
+                insertDiagnosticLine(textPane, styles, diagnostic, follow)
+            } catch (failure: Throwable) {
+                pendingAppends.addFirst(head)
+                throw failure
+            }
+            return false
+        }
+        val follow = followingTail(textPane)
+        val end = chunkEnd(head.text, head.from)
+        val piece = head.text.substring(head.from, end)
+        try {
+            writePiece(head, piece)
+        } catch (failure: Throwable) {
+            // A stream piece is already absorbed into the fold model before its document sync
+            // can fail, so it is consumed: resume after it and let the next sync write it once.
+            // A plain piece never reached the document, so all of it is still owed.
+            requeue(head, if (head.stream != null) end else head.from)
+            throw failure
+        }
+        restoreTail(textPane, follow)
+        if (end >= head.text.length) return false
+        pendingAppends.addFirst(PendingAppend(head.text, head.style, end, head.stream))
+        return true
+    }
+
+    /** Puts the unconsumed remainder of [head] back at the front of the queue, if any. */
+    private fun requeue(head: PendingAppend, from: Int) {
+        if (from >= head.text.length) return
+        pendingAppends.addFirst(PendingAppend(head.text, head.style, from, head.stream))
+    }
+
+    /** Writes [piece] through the stream fold or as a plain insert, per [head]'s kind. */
+    private fun writePiece(head: PendingAppend, piece: String) {
+        if (head.stream != null) {
+            // Stream pieces are chunked like plain text: one huge chunk would freeze the EDT
+            // in the same way, and pending text that never gets a newline is the worst case
+            // for both the layout and the old remove-and-reinsert sync (ADR-0061).
+            folded.append(piece, head.stream)
+        } else {
+            folded.close()
+            val document: StyledDocument = textPane.styledDocument
+            document.insertString(document.length, piece, head.style)
         }
     }
 
@@ -439,10 +484,16 @@ class ConsoleView(
     }
 
     private fun applyTextSize() {
-        textPane.font = Font(textFace.family, Font.PLAIN, textSize.secondary)
+        textPane.font = Font(textFace.family, bodyWeight(), textSize.secondary)
         textPane.revalidate()
         textPane.repaint()
     }
+
+    /** ADR-0073: the output text takes the shared weight. */
+    private fun bodyWeight(): Int = if (textBold.enabled) Font.BOLD else Font.PLAIN
+
+    /** Test seam: whether the output text is actually drawn bold. */
+    internal fun fontBold(): Boolean = textPane.font.isBold
 
     private companion object {
         /** Echo prefix for a submitted shell line; continuation lines use `...` and are skipped. */

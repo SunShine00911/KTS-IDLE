@@ -32,11 +32,11 @@ status: accepted
 
 ## 决定 5：控制台分块追加抛错后，未消费的余量放回队首
 
-- `ConsoleView.appendNextChunk` 在出队后记录当前项：插入（普通文本或折叠流）或诊断行抛异常时，把尚未消费的余量（普通/流式项从当前 `head.from` 起的剩余文本；诊断项原样）放回 `pendingAppends` 队首，不重复入队已经在队列里的后续项，`draining` 仍按既有 `finally` 复位为 `false`。异常继续向上交给事件线程日志，不吞。
+- `ConsoleView.appendNextChunk` 在出队后记录当前项：插入（普通文本或折叠流）或诊断行抛异常时，把尚未消费的余量放回 `pendingAppends` 队首（诊断项原样；普通项从当前 `head.from` 起，因为尚未写入文档；流式项已被折叠模型吸收，从本次片段末尾 `end` 起，下一次同步再把模型补写到文档），不重复入队已经在队列里的后续项，`draining` 仍按既有 `finally` 复位为 `false`。异常继续向上交给事件线程日志，不吞。
 - 下一次 `enqueue` 唤醒排水时从被放回的那段文本继续，不丢字、不重复；不自动立即重试，避免文档持续失败时形成死循环。
 
 ## Consequences
 
 - 回归用例：`PanelFindTest`（编辑器点别处后 F3 / Shift+F3 从新光标起算、控制台同样跟光标、连续 F3 仍顺序推进、失效后替换先跳下一处）；`TextBoldTest`、`SettingsFormTest`、`PanelViewTest`（三处正文随开关变粗/变回常规、新标签继承、默认关、勾选往返）、`LanguageTest` 英文表单无障碍名同步；`DocumentIoTest`（执行器抛 `Error` 仍交付失败并释放 `inFlight`）；`FramesTest`（1–3 字节前缀截断抛 `FrameTruncatedException`、0 字节仍是干净 EOF）、`ProtocolErrorNoticeTest`（新测试夹具截断前缀后断开，失败与通知写「帧被截断」而不是执行进程退出）；`ConsoleViewTest`（文档首次插入抛错后下一次排水补回该段且不重复、不卡死 `draining`）。
 - 文档：README 原第 2 节（工作目录）删除并顺移小节号、「能做什么」补上工作目录 / 粗体 / F3 锚点规则；第 10 节删去本批修掉的三条（帧长度前缀、控制台重排队、`DocumentIo.submit`）并同步节首两类划分；台账 Find Again 与粗体两行由 `补（v15-02/03）` 翻 `对齐` 并附用例名；`Toggle Tabs` 行的描述改对（真实语义是「缩进改用字面 tab、宽度固定 8」，不是画箭头）并留在延后。
-- 验证：待实现后回填（v15-07）。
+- 验证（2026-12-28 实测）：`./gradlew detekt`、`:core:fastTest`、`:app:fastTest` 通过；`./gradlew build` 通过（含 `@Tag("process")` 全量测试）；`:distribution:checkBundle` 末行 `SELFTEST OK`。本批新增用例 24 条（22 个方法，`FramesTest` 参数化 3 取值）：`PanelFindTest` 6、`TextBoldTest` 5、`SettingsFormTest` 1、`PanelViewTest` 5、`DocumentIoTest` 1、`FramesTest` 参数化 1（3 条）、`ProtocolErrorNoticeTest` 1、`ConsoleAppendQueueTest` 2（`ConsoleViewTest` 原有的分块 / 清空 / 折叠用例整组迁入）。`detekt` 配置因 `ConsoleView`（35）与 `ReplInput`（31）越过类函数上限而加入豁免，`ConsoleViewTest` 拆分后回到 `LargeClass` 阈值内。

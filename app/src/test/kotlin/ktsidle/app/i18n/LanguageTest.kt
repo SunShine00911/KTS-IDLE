@@ -119,6 +119,7 @@ class LanguageTest {
         tree.require(AccessibleRole.COMBO_BOX, "Indent width")
         tree.require(AccessibleRole.CHECK_BOX, "Show line numbers")
         tree.require(AccessibleRole.CHECK_BOX, "Strip trailing whitespace on save")
+        tree.require(AccessibleRole.CHECK_BOX, "Bold")
         assertNotNull(language.component, "the language combo must be in the tree")
     }
 

@@ -4,6 +4,7 @@ import ktsidle.core.i18n.AppLanguage
 import ktsidle.app.i18n.AppText
 import ktsidle.app.i18n.LanguagePreference
 import ktsidle.core.i18n.CoreText
+import ktsidle.app.ui.TextBold
 import ktsidle.app.ui.TextFace
 import ktsidle.app.ui.TextSize
 import ktsidle.core.KtsSession
@@ -38,6 +39,7 @@ class IdleFrame(session: KtsSession, settings: Settings = PrefsSettings) : JFram
         recentFiles = RecentFiles(settings),
         textSize = TextSize(settings),
         textFace = TextFace(settings),
+        textBold = TextBold(settings),
         editorPreferences = EditorPreferences(settings),
         searchPreferences = SearchPreferences(settings),
         dialogDirectories = DialogDirectories(settings),

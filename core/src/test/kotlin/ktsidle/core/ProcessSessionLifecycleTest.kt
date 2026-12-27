@@ -33,6 +33,9 @@ class ProcessSessionLifecycleTest {
 
     @BeforeEach
     fun setUp() {
+        // ADR-0072: the child's working directory is the document's parent, so the phantom
+        // script path below must at least have an existing directory behind it.
+        java.io.File(scriptPath).parentFile.mkdirs()
         session.start()
         // The rest of this class only ever pays for *rebuilds*; the cold start measured here
         // is the yardstick they are compared against, so the budget follows the machine

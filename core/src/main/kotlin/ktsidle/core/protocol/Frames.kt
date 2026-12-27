@@ -240,6 +240,13 @@ open class ProtocolException(message: String) : IOException(message)
 /** A frame whose declared size exceeds [MAX_FRAME_BYTES]; the reason differs from other protocol errors. */
 class FrameTooLargeException(message: String) : ProtocolException(message)
 
+/**
+ * The stream ended in the middle of a frame: inside its 4-byte length prefix (1–3 bytes
+ * before the peer closed) or inside the payload the prefix declared (ADR-0073). A
+ * [ProtocolException] on purpose — the parent reports a protocol failure, not a clean exit.
+ */
+class FrameTruncatedException(message: String) : ProtocolException(message)
+
 object Frames {
 
     /** Arguments are bounded so a corrupt frame cannot turn into an enormous allocation. */
@@ -298,7 +305,7 @@ object Frames {
         }
     }
 
-    /** Returns null on a clean end of stream; a partial frame raises [EOFException]. */
+    /** Returns null on a clean end of stream; a partial frame raises [FrameTruncatedException]. */
     fun readRequest(input: InputStream): EvalRequest? {
         val payload = readPayload(input) ?: return null
         val source = DataInputStream(payload)
@@ -400,20 +407,35 @@ private fun readReadResponseFrom(source: DataInputStream): ReadResponse {
     return ReadResponse(requestId, line, eof)
 }
 
+/**
+ * Reads one length-prefixed frame, or returns null when the peer closed before a new frame
+ * began. Only an immediate EOF is clean: 1–3 bytes of the 4-byte length prefix, or a
+ * payload shorter than declared, is a [FrameTruncatedException] (ADR-0073) — a bare
+ * `readInt()` could not tell the two apart and reported a truncated prefix as a clean exit.
+ */
 private fun readPayload(input: InputStream): DataInputStream? {
     // No buffering wrapper here: a BufferedInputStream created per call would swallow
     // bytes that belong to the next frame.
     val stream = if (input is DataInputStream) input else DataInputStream(input)
-    val length = checkedLength(try {
-        stream.readInt()
+    val first = stream.read()
+    if (first < 0) return null // clean end of stream: the peer closed before a new frame
+    val rest = ByteArray(3)
+    try {
+        stream.readFully(rest)
     } catch (eof: EOFException) {
-        return null // clean end of stream: the peer closed the connection
-    })
+        throw FrameTruncatedException(CoreText.format("core.protocol.framePrefixTruncated"))
+    }
+    val length = checkedLength(
+        ((first and 0xFF) shl 24) or
+            ((rest[0].toInt() and 0xFF) shl 16) or
+            ((rest[1].toInt() and 0xFF) shl 8) or
+            (rest[2].toInt() and 0xFF)
+    )
     val payload = ByteArray(length)
     try {
         stream.readFully(payload)
     } catch (eof: EOFException) {
-        throw EOFException(CoreText.format("core.protocol.frameTruncated", length))
+        throw FrameTruncatedException(CoreText.format("core.protocol.frameTruncated", length))
     }
     return DataInputStream(payload.inputStream())
 }

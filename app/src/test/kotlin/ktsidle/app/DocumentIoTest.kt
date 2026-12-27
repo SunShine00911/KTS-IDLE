@@ -94,6 +94,22 @@ class DocumentIoTest {
         assertEquals(0, manual.pending())
     }
 
+    /** ADR-0073: a submitter that throws an Error used to leave the in-flight count stuck. */
+    @Test
+    fun `an executor that throws an error still releases the in flight count`() {
+        val failure = AssertionError("executor is broken")
+        val io = DocumentIo(Executor { throw failure })
+        var delivered: Result<Int>? = null
+
+        SwingUtilities.invokeAndWait {
+            io.submit({ 1 }) { delivered = it }
+        }
+
+        assertTrue(delivered?.isFailure == true, "an Error from the executor must still deliver a failure")
+        assertEquals(failure, delivered?.exceptionOrNull())
+        assertTrue(io.isIdle(), "the in flight count must fall back after the failure is delivered")
+    }
+
     @Test
     fun `is idle only after the completion has been delivered`() {
         val manual = ManualExecutor()

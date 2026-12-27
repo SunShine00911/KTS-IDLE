@@ -2,7 +2,6 @@ package ktsidle.core.protocol
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.EOFException
 import ktsidle.core.DiagnosticSeverity
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -10,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 /**
  * Frame codec for the execution-process protocol (ADR-0023, ADR-0046).
@@ -329,9 +330,29 @@ class FramesTest {
         val bytes = encode { HostFrames.writeResponse(it, response(value = "hello world")) }
         val truncated = bytes.copyOf(bytes.size - 4)
 
-        assertThrows(EOFException::class.java) {
+        val failure = assertThrows(FrameTruncatedException::class.java) {
             Frames.readResponse(ByteArrayInputStream(truncated))
         }
+        assertTrue(
+            "截断" in failure.message.orEmpty() || "truncated" in failure.message.orEmpty(),
+            failure.message
+        )
+    }
+
+    /** ADR-0073: a peer that closes 1–3 bytes into the length prefix is not a clean exit. */
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2, 3])
+    fun `a frame closed inside its length prefix is truncated, not a clean end`(prefixBytes: Int) {
+        val bytes = encode { HostFrames.writeResponse(it, response(value = "hello world")) }
+
+        val failure = assertThrows(FrameTruncatedException::class.java) {
+            Frames.readResponse(ByteArrayInputStream(bytes.copyOf(prefixBytes)))
+        }
+        assertTrue(failure is ProtocolException, "a truncated prefix is a protocol error")
+        assertTrue(
+            "前缀" in failure.message.orEmpty() || "prefix" in failure.message.orEmpty(),
+            failure.message
+        )
     }
 
     @Test

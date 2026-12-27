@@ -248,57 +248,6 @@ class ConsoleViewTest {
         assertFalse(text.contains("run1"), "the oldest block should be gone: $text")
     }
 
-    // ---- ADR-0042: a huge output must not become one EDT freeze -----------------
-
-    /**
-     * The document is written in pieces, so the whole text only exists after the event queue
-     * drains. Pumping it here is the same thing a repaint would do between pieces.
-     *
-     * Every read goes through the event thread. Reading the document from the test thread
-     * while a chunk is being inserted is a race the test used to lose under a loaded suite
-     * (one observed failure: the snapshot came back with the output followed by the gap's
-     * padding). Reading on the EDT serialises the snapshot with the insert it is waiting for.
-     */
-    @Test
-    fun `a large output is appended in pieces without losing any of it`() {
-        val console = ConsoleView()
-        val output = (1..20_000).joinToString("") { "line $it\n" }
-
-        onEdt { console.appendOutput(output) }
-        settle(console)
-
-        // What is on screen is folded; what the console hands to copy is the whole thing.
-        assertEquals(output, onEdt { console.fullText() })
-        assertEquals(51, onEdt { console.text() }.count { it == '\n' })
-    }
-
-    @Test
-    fun `a long notice is written in pieces and arrives whole`() {
-        val console = ConsoleView()
-        val text = (1..20_000).joinToString("") { "line $it\n" }
-
-        onEdt { console.appendNotice(text) }
-        var snapshot = ""
-        val deadline = System.currentTimeMillis() + 15_000
-        while (snapshot.length < text.length && System.currentTimeMillis() < deadline) {
-            onEdt { snapshot = console.text() }
-            Thread.sleep(2)
-        }
-
-        assertEquals(text, snapshot)
-    }
-
-    @Test
-    fun `clearing drops pieces that are still queued`() {
-        val console = ConsoleView()
-        onEdt { console.appendOutput("x".repeat(200_000)) }
-        onEdt { console.clear() }
-        // Any queued piece would repaint the console the user just cleared.
-        repeat(3) { onEdt { } }
-
-        assertEquals("", console.text())
-    }
-
     // ---- ADR-0046 §6: a long run folds in the console ------------------------
 
     private fun lines(count: Int) = (1..count).joinToString("") { "line$it\n" }

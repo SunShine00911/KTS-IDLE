@@ -34,11 +34,12 @@ class SessionControllerTest {
             path: String?,
             args: List<String>,
             stdin: String,
-            streams: RunStreams
+            streams: RunStreams,
+            workingDirectory: String?
         ): ExecutionResult = error("boom")
         override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult = error("boom")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
-        override fun prepare(path: String, args: List<String>) = error("unused")
+        override fun prepare(path: String, args: List<String>, workingDirectory: String?) = error("unused")
         override fun reset() = error("unused")
         override val state: SessionState = SessionState.Ready
         override fun stop() = error("unused")
@@ -110,6 +111,25 @@ class SessionControllerTest {
 
         assertEquals(listOf("println(\"hello\")"), session.scripts)
         assertEquals("hello\n", console.output)
+    }
+
+    @Test
+    fun `run carries an explicit working directory to the session`() {
+        val session = FakeSession()
+
+        controller(session, RecordingConsole())
+            .runScript("println(1)", "/tmp/demo.kts", emptyList(), "demo.kts", workingDirectory = "/tmp/data")
+
+        assertEquals("/tmp/data", session.lastWorkingDirectory)
+    }
+
+    @Test
+    fun `prepare carries an explicit working directory to the session`() {
+        val session = FakeSession()
+
+        controller(session, RecordingConsole()).prepare("doc.kts", emptyList(), "/tmp/data")
+
+        assertEquals("/tmp/data", session.preparedWorkingDirectory)
     }
 
     @Test
@@ -409,17 +429,18 @@ class SessionControllerTest {
         path: String?,
         args: List<String>,
         stdin: String,
-        streams: RunStreams
+        streams: RunStreams,
+        workingDirectory: String?
     ): ExecutionResult {
             entered.countDown()
             release.await()
             return ExecutionResult(stdout = "stale output\n", stderr = "")
         }
 
-        override fun prepare(path: String, args: List<String>) = Unit
+        override fun prepare(path: String, args: List<String>, workingDirectory: String?) = Unit
 
         override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult =
-            executeScript(expression, null, emptyList(), stdin, streams)
+            executeScript(expression, null, emptyList(), stdin, streams, null)
 
         /** Ticket 13: a Check must not be routed through the run path, so it stays unused here. */
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
@@ -566,7 +587,8 @@ class SessionControllerTest {
         path: String?,
         args: List<String>,
         stdin: String,
-        streams: RunStreams
+        streams: RunStreams,
+        workingDirectory: String?
     ): ExecutionResult {
             Thread.sleep(millis)
             return ExecutionResult("", "")
@@ -574,7 +596,7 @@ class SessionControllerTest {
 
         override fun evaluate(expression: String, stdin: String, streams: RunStreams): ExecutionResult = error("unused")
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
-        override fun prepare(path: String, args: List<String>) = Unit
+        override fun prepare(path: String, args: List<String>, workingDirectory: String?) = Unit
         override fun reset() = Unit
         override val state: SessionState = SessionState.Ready
         override fun stop() = Unit
@@ -736,7 +758,8 @@ class SessionControllerTest {
             path: String?,
             args: List<String>,
             stdin: String,
-            streams: RunStreams
+            streams: RunStreams,
+            workingDirectory: String?
         ): ExecutionResult {
             streams.output?.accept(OutputChannel.Stdout, "early\n")
             release.await()
@@ -748,7 +771,7 @@ class SessionControllerTest {
             ExecutionResult("", "")
 
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
-        override fun prepare(path: String, args: List<String>) = Unit
+        override fun prepare(path: String, args: List<String>, workingDirectory: String?) = Unit
         override fun reset() = Unit
         override fun stop() = Unit
         override fun restart() = Unit
@@ -821,7 +844,8 @@ class SessionControllerTest {
             path: String?,
             args: List<String>,
             stdin: String,
-            streams: RunStreams
+            streams: RunStreams,
+            workingDirectory: String?
         ): ExecutionResult {
             asked.countDown()
             val line = streams.input?.read(null)
@@ -833,7 +857,7 @@ class SessionControllerTest {
             ExecutionResult("", "")
 
         override fun check(source: String, path: String?): List<ScriptDiagnostic> = error("unused")
-        override fun prepare(path: String, args: List<String>) = Unit
+        override fun prepare(path: String, args: List<String>, workingDirectory: String?) = Unit
         override fun reset() = Unit
         override fun stop() = Unit
         override fun restart() = Unit

@@ -25,6 +25,13 @@ internal interface FindSurface {
     /** What `Ctrl+F3` searches for: the selection this surface owns. */
     fun selection(): String
 
+    /**
+     * The selection as a match range (inclusive end), or null when the caret is collapsed
+     * (ADR-0073). This is what tells the controller whether its remembered match is still
+     * the one on screen, or just a stale index from before the user clicked elsewhere.
+     */
+    fun selectionRange(): IntRange?
+
     fun find(query: String, options: Search.Options): Search.Result
 
     /** Selects one match and brings it into view. */
@@ -49,6 +56,8 @@ internal class EditorFindSurface(
     override fun caret(): Int = editor.caretOffset()
 
     override fun selection(): String = editor.selectedText()
+
+    override fun selectionRange(): IntRange? = editor.selectionRange()
 
     override fun find(query: String, options: Search.Options): Search.Result =
         editor.findResult(query, options, labels)
@@ -79,6 +88,8 @@ internal class ConsoleFindSurface(
     override fun caret(): Int = console.find.caret()
 
     override fun selection(): String = console.find.selection()
+
+    override fun selectionRange(): IntRange? = console.find.selectionRange()
 
     override fun find(query: String, options: Search.Options): Search.Result =
         Search.find(console.text(), query, options, labels)

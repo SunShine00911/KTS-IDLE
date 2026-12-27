@@ -64,6 +64,17 @@ internal class ConsoleFind(private val textPane: JTextPane) {
     /** What `Ctrl+F3` in the console would search for. */
     fun selection(): String = textPane.selectedText ?: ""
 
+    /**
+     * The selection as a match range (inclusive end), or null when the caret is collapsed
+     * (ADR-0073). The inclusive end matches the ranges [show] paints and `Search` returns,
+     * so the controller can compare the two directly.
+     */
+    fun selectionRange(): IntRange? {
+        val start = textPane.selectionStart
+        val end = textPane.selectionEnd
+        return if (start >= end) null else start..(end - 1)
+    }
+
     /** Moves the keyboard into the output, the way a click does. */
     fun focus() = textPane.requestFocusInWindow()
 

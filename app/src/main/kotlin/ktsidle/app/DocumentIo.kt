@@ -47,9 +47,11 @@ class DocumentIo(
                 val outcome = runCatching(work)
                 if (Thread.currentThread() === caller) deliver(outcome) else runOnEdt { deliver(outcome) }
             }
-        } catch (rejected: RuntimeException) {
-            if (SwingUtilities.isEventDispatchThread()) deliver(Result.failure(rejected))
-            else runOnEdt { deliver(Result.failure(rejected)) }
+        } catch (failed: Throwable) {
+            // ADR-0073: also an Error from the executor. Catching only RuntimeException left
+            // the in-flight count stuck after an AssertionError, so the window looked busy forever.
+            if (SwingUtilities.isEventDispatchThread()) deliver(Result.failure(failed))
+            else runOnEdt { deliver(Result.failure(failed)) }
         }
     }
 

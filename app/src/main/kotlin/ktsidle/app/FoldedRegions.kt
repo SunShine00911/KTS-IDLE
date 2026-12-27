@@ -16,7 +16,7 @@ import javax.swing.text.StyledDocument
  * focus and scrolling.
  */
 internal class FoldedRegions(
-    private val document: StyledDocument,
+    private var document: StyledDocument,
     private val attributes: (ConsoleLineStyle) -> AttributeSet,
     private val onChanged: () -> Unit = {},
     private val labels: AppText = UiText.current
@@ -50,6 +50,16 @@ internal class FoldedRegions(
     /** Global switch from the context menu; individual hints expand one region at a time. */
     var folding = true
         private set
+
+    /**
+     * Test seam (ADR-0073): the console swapped its document for one that fails on demand,
+     * so folding has to write there too. The old regions belonged to the old document.
+     */
+    internal fun replaceDocument(replacement: StyledDocument) {
+        regions.clear()
+        open = null
+        document = replacement
+    }
 
     /** True when some region is currently showing a hint instead of its middle. */
     val hasFoldedWork: Boolean get() = regions.any { it.buffer.folded }

@@ -52,13 +52,20 @@ interface KtsSession {
      * With no input source, a read past [stdin] answers end-of-stream instead of waiting —
      * the batch behaviour of v0.1. The window always supplies one, so pressing F5 on a
      * script that reads now waits for the user rather than failing (ADR-0046 §5).
+     *
+     * [workingDirectory] is where the execution process is spawned (ADR-0072): `null`
+     * means the document's own folder, an explicit value overrides it. It belongs to the
+     * run context like the path and arguments — a different directory replaces the session.
+     * The in-process implementation cannot change the JVM's working directory and only
+     * carries the value for context comparison; callers that need real cwd need a process.
      */
     fun executeScript(
         source: String,
         path: String? = null,
         args: List<String> = emptyList(),
         stdin: String = "",
-        streams: RunStreams = RunStreams()
+        streams: RunStreams = RunStreams(),
+        workingDirectory: String? = null
     ): ExecutionResult
 
     /** Evaluates a shell fragment. Fragments are not documents, so they carry no path. */
@@ -106,8 +113,11 @@ interface KtsSession {
      * there: if a process is already serving another document, it is left alone, and the
      * context moves only when a Run asks for a different one. That is what lets the window
      * warm up on open and on save without costing the user their variables.
+     *
+     * [workingDirectory] follows the same rule as in [executeScript] (ADR-0072): `null`
+     * means the document's folder, an explicit value overrides it.
      */
-    fun prepare(path: String, args: List<String> = emptyList())
+    fun prepare(path: String, args: List<String> = emptyList(), workingDirectory: String? = null)
 
     fun reset()
 
@@ -211,9 +221,10 @@ class DefaultKtsSession(
         path: String?,
         args: List<String>,
         stdin: String,
-        streams: RunStreams
+        streams: RunStreams,
+        workingDirectory: String?
     ): ExecutionResult {
-        val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
+        val requested = RunContext.of(path ?: throw MissingRunContextException(), args, workingDirectory)
         return withContext(requested) { runSnippet(source, path, Scope.Document, stdin, streams) }
     }
 
@@ -272,8 +283,8 @@ class DefaultKtsSession(
         }
     }
 
-    /** Nothing to warm: the compiler is already in this process. */
-    override fun prepare(path: String, args: List<String>) = Unit
+    /** Nothing to warm: the compiler is already in this process. The directory is only compared. */
+    override fun prepare(path: String, args: List<String>, workingDirectory: String?) = Unit
 
     /**
      * A different document or a different argument list means a new engine, because

@@ -206,8 +206,8 @@ class ProcessSession(
      *
      * Called from the UI thread's background executor, never from the EDT.
      */
-    override fun prepare(path: String, args: List<String>) {
-        val requested = RunContext.of(path, args)
+    override fun prepare(path: String, args: List<String>, workingDirectory: String?) {
+        val requested = RunContext.of(path, args, workingDirectory)
         if (!canPrewarm(requested)) return
         try {
             requestLock.withLock {
@@ -242,9 +242,10 @@ class ProcessSession(
         path: String?,
         args: List<String>,
         stdin: String,
-        streams: RunStreams
+        streams: RunStreams,
+        workingDirectory: String?
     ): ExecutionResult {
-        val requested = RunContext.of(path ?: throw MissingRunContextException(), args)
+        val requested = RunContext.of(path ?: throw MissingRunContextException(), args, workingDirectory)
         // Diagnostics keep the caller's spelling of the path: the UI matches it against the
         // editor's own string, and a normalised form would silently fail to match.
         return request(RequestKind.ExecuteScript, source, requested, path, stdin, streams)
@@ -641,6 +642,9 @@ class ProcessSession(
                 // The child's stderr is diagnostics about the host itself, never user
                 // output, so it belongs in the parent's console for troubleshooting.
                 redirectErrorStream(false)
+                // ADR-0072: relative paths in the script resolve against the document's
+                // folder. A child started without a context keeps the launcher's directory.
+                if (context != null) directory(context.workingDirectory.toFile())
             }.start()
             process = started
             // Ticket 12: bind it to the process-wide job *before* accepting the connection.
