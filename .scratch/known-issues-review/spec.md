@@ -1,6 +1,6 @@
 # 已知问题第 10 节复核（§10 follow-up）— 规格
 
-**Status:** 已交付（2026-12-27）；版本落点：`0.2.0-rc` 前（`0.2.0-beta.3` 之后）
+**Status:** 已交付（2026-12-27）；版本落点：`0.2.0-rc.1`（发行说明 2026-12-27 已写）
 **Decision:** [ADR-0071](../../docs/adr/0071-known-issues-followup.md)
 
 ## Problem Statement

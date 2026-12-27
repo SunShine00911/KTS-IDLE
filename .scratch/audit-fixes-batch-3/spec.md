@@ -1,6 +1,6 @@
 # KTS IDLE 审计修复批（第三组）— 规格
 
-**Status:** 已定（2026-12-21），待实现
+**Status:** 已交付（2026-12-21）；版本落点：`0.2.0-rc.1`（发行说明 2026-12-27 已写）
 **Decision:** [ADR-0063](../../docs/adr/0063-audit-fixes-batch-3.md)
 
 ## Problem Statement
