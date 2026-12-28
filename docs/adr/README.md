@@ -19,7 +19,7 @@
 - [0011 测试优先放在执行核心的公开接口](./0011-test-at-core-interface.md)
 - [0012 v1 验收采用端到端闭环场景](./0012-end-to-end-acceptance.md)
 - [0013 离线引导阶段允许临时偏离执行核心与构建决策](./0013-offline-bootstrap-deviation.md) — **superseded**（2026-12-01 已还清）
-- [0014 脚本依赖统一走阿里云 Maven 镜像](./0014-maven-mirror-baseline.md)
+- [0014 脚本依赖统一走阿里云 Maven 镜像](./0014-maven-mirror-baseline.md) — 「只走阿里云、不尝试官方源」由 [0074](./0074-dependency-mirror-fallback.md) 修订（2026-12-28）：优先阿里云，失败回退 Maven Central
 - [0015 第一版界面为单窗口左右分栏](./0015-single-window-editor-and-console.md)
 - [0016 编辑器自带词法高亮](./0016-self-lexed-syntax-highlighting.md)
 - [0017 自动缩进采用四空格](./0017-four-space-indentation.md)
@@ -79,3 +79,4 @@
 - [0071 已知问题复核：等输入时子进程退出要释放读取，临时文件清理失败要留痕](./0071-known-issues-followup.md)
 - [0072 运行目录跟着文档走：已保存脚本用脚本所在目录，无名文档保持启动器目录](./0072-working-directory-follows-the-document.md)
 - [0073 feature 重启第一批（v15）：Find Again 重锚、正文粗体与三处失败边界](./0073-feature-restart-first-batch.md)
+- [0074 脚本依赖优先走阿里云镜像，失败回退 Maven Central](./0074-dependency-mirror-fallback.md)

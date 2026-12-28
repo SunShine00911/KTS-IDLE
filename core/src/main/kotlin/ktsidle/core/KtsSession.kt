@@ -559,22 +559,27 @@ class DefaultKtsSession(
         }
 
         /**
-         * Ensure `@file:DependsOn` resolves from the configured mirror even when the script
-         * does not declare a repository itself (ADR-0014). Returns the source to compile and
-         * the number of lines prepended, so diagnostics can be mapped back to user lines.
+         * Ensure `@file:DependsOn` resolves from the mirror first and falls back to Maven
+         * Central when it does not (ADR-0074). A script that declares its own repository is
+         * left untouched. Returns the source to compile and the number of lines prepended,
+         * so diagnostics can be mapped back to user lines.
          */
-        private fun withDefaultRepository(source: String): Pair<String, Int> {
+        internal fun withDefaultRepository(source: String): Pair<String, Int> {
             val declaresRepository = source.lineSequence().any {
                 it.trimStart().startsWith("@file:Repository")
             }
             if (declaresRepository) return source to 0
-            return "$DEFAULT_REPOSITORY_ANNOTATION\n$source" to 1
+            return "$DEFAULT_REPOSITORY_ANNOTATIONS\n$source" to 2
         }
     }
 }
 
-/** Maven mirror used for all script dependency resolution; see ADR-0014. */
+/** Maven mirror tried first for all script dependency resolution; see ADR-0014, ADR-0074. */
 const val DEFAULT_REPOSITORY_URL = "https://maven.aliyun.com/repository/public/"
 
-private const val DEFAULT_REPOSITORY_ANNOTATION =
-    "@file:Repository(\"$DEFAULT_REPOSITORY_URL\")"
+/** Fallback repository when the mirror does not serve an artifact; see ADR-0074. */
+const val FALLBACK_REPOSITORY_URL = "https://repo1.maven.org/maven2/"
+
+private const val DEFAULT_REPOSITORY_ANNOTATIONS =
+    "@file:Repository(\"$DEFAULT_REPOSITORY_URL\")\n" +
+        "@file:Repository(\"$FALLBACK_REPOSITORY_URL\")"

@@ -2,15 +2,18 @@ pluginManagement {
     repositories {
         maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
         maven { url = uri("https://maven.aliyun.com/repository/public/") }
+        // ADR-0074: Aliyun stays first; official repositories are the fallback, not forbidden.
+        mavenCentral()
+        gradlePluginPortal()
     }
-    // The official Gradle Plugin Portal is deliberately excluded: all plugin
-    // artifacts must resolve from the configured Aliyun mirrors.
 }
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         maven { url = uri("https://maven.aliyun.com/repository/public/") }
+        // ADR-0074: fallback when the mirror does not serve an artifact.
+        mavenCentral()
     }
 }
 

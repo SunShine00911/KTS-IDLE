@@ -65,7 +65,7 @@ internal object StackFrames {
     )
 
     /**
-     * @param injectedLines lines the core prepended to the snippet (ADR-0014); snippet lines
+     * @param injectedLines lines the core prepended to the snippet (ADR-0014/ADR-0074); snippet lines
      *   are 1-based inside the *prepared* source, so they must be shifted back.
      */
     fun of(cause: Throwable, injectedLines: Int): List<ScriptFrame> =

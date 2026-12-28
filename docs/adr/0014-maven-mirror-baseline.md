@@ -1,8 +1,11 @@
 ---
 status: accepted
+superseded-by: 0074 (默认仓库无回退部分)
 ---
 
 # 脚本依赖统一走阿里云 Maven 镜像
+
+> 注：本 ADR 中「只走阿里云、不尝试官方源」的仓库策略已由 [ADR-0074](./0074-dependency-mirror-fallback.md) 修订（2026-12-28）：阿里云仍是第一优先源，失败时回退 Maven Central。其余约束（宿主注入、尊重脚本声明、诊断行号回退、缓存与失败诊断）不变。
 
 `@file:DependsOn` 的默认仓库改为阿里云镜像 `https://maven.aliyun.com/repository/public/`，取代 ADR-0006 中「从 Maven Central 解析」的仓库基线。理由：官方 Maven Central 在本机网络下解析缓慢；用户明确要求所有依赖获取走阿里云镜像、不尝试官方源。
 

@@ -61,8 +61,8 @@ class KtsSessionTest {
     @Tag("network")
     @Test
     fun `diagnostic line numbers map back to user source after repository injection`() {
-        // One line is injected before user source; a compile error on user line 1 must
-        // still report line 1, not line 2.
+        // Two lines are injected before user source; a compile error on user line 1 must
+        // still report line 1, not line 3.
         val result = session.runScript("""val x: Int = "not an int"""")
 
         val diagnostic = result.errors.first { "type mismatch" in it.message.lowercase() }
@@ -85,6 +85,58 @@ class KtsSessionTest {
 
         val diagnostic = result.errors.first { "type mismatch" in it.message.lowercase() }
         assertEquals(3, diagnostic.line, "user-declared repo means no injected line; error should be on line 3")
+    }
+
+    @Test
+    fun `default repository injection puts the mirror before the fallback and counts both lines`() {
+        // ADR-0074: the mirror is tried first; Maven Central is only the fallback.
+        val source = """
+            @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
+            println("hi")
+        """.trimIndent()
+
+        val (prepared, injected) = DefaultKtsSession.withDefaultRepository(source)
+
+        assertEquals(2, injected)
+        val lines = prepared.lines()
+        assertEquals("""@file:Repository("$DEFAULT_REPOSITORY_URL")""", lines[0])
+        assertEquals("""@file:Repository("$FALLBACK_REPOSITORY_URL")""", lines[1])
+        assertEquals(source, lines.drop(2).joinToString("\n"))
+        assertEquals("https://maven.aliyun.com/repository/public/", DEFAULT_REPOSITORY_URL)
+        assertEquals("https://repo1.maven.org/maven2/", FALLBACK_REPOSITORY_URL)
+    }
+
+    @Test
+    fun `script declared repository suppresses the default injection`() {
+        val source = """
+            @file:Repository("file:///D:/kts-idle-does-not-exist")
+            @file:DependsOn("org.apache.commons:commons-lang3:3.14.0")
+        """.trimIndent()
+
+        val (prepared, injected) = DefaultKtsSession.withDefaultRepository(source)
+
+        assertEquals(0, injected)
+        assertEquals(source, prepared)
+    }
+
+    @Tag("network")
+    @Test
+    fun `an unreachable first repository falls back to the next one`() {
+        // ADR-0074: repositories are tried in declaration order; a mirror failure must not
+        // stop resolution when a later repository can serve the artifact. The first URL is a
+        // closed local port (connection refused), and 3.11 is not the cached version.
+        val source = """
+            @file:Repository("http://127.0.0.1:1/")
+            @file:Repository("$FALLBACK_REPOSITORY_URL")
+            @file:DependsOn("org.apache.commons:commons-lang3:3.11")
+            import org.apache.commons.lang3.StringUtils
+            println(StringUtils.reverse("fallback"))
+        """.trimIndent()
+
+        val result = DefaultKtsSession().runScript(source)
+
+        assertEquals("kcabllaf", result.stdout.trim())
+        assertTrue(result.errors.isEmpty(), "expected no diagnostics, got ${result.errors}")
     }
 
     @Test

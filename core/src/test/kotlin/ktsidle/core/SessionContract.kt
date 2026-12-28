@@ -252,7 +252,7 @@ interface SessionContract {
         }
     }
 
-    /** Line numbers survive the injected `@file:Repository` line, just as they do for a run. */
+    /** Line numbers survive the injected `@file:Repository` lines, just as they do for a run. */
     @Test
     fun `contract - check keeps the user line number and the document path`() {
         val errors = session.check("val ok = 1\nval contractBad: Int = \"nope\"", contractPath)
