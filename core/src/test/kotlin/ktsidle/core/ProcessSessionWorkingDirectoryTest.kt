@@ -25,18 +25,16 @@ class ProcessSessionWorkingDirectoryTest {
 
     @AfterEach
     fun tearDown() {
-        val pid = process.childPid
         process.close()
         // ADR-0072: the child's working directory is now inside @TempDir. Windows refuses to
-        // delete a directory a still-exiting process holds as its current directory, so let
-        // the kill finish before JUnit removes the tree.
+        // delete a directory while a process still holds it as its current directory, so wait
+        // for the kill to land and the OS to release the handle before JUnit removes the tree.
         val deadline = System.currentTimeMillis() + 5_000
-        while (pid != null && System.currentTimeMillis() < deadline &&
-            ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
-        ) {
-            Thread.sleep(20)
-        }
+        while (System.currentTimeMillis() < deadline && !clearTempTree()) Thread.sleep(20)
+        assertTrue(clearTempTree(), "the temp tree must be removable after close()")
     }
+
+    private fun clearTempTree(): Boolean = dir.listFiles()?.all { it.deleteRecursively() } ?: true
 
     @Test
     fun `a saved script runs in its own folder and relative writes land there`() {
