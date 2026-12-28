@@ -107,9 +107,13 @@ interface SessionContract {
     /** Carried across the process boundary by the protocol (ADR-0023); the UI jumps by it. */
     @Test
     fun `contract - diagnostics remember which document ran`() {
-        val result = session.executeScript("""val x: Int = "nope"""", path = "/tmp/contract.kts")
+        // Under java.io.tmpdir so the parent exists on every platform: since ADR-0072 the
+        // child is spawned in the document's folder, and a made-up "/tmp" maps to a missing
+        // directory on Windows CI.
+        val remembered = File(System.getProperty("java.io.tmpdir"), "contract-remembered.kts").absolutePath
+        val result = session.executeScript("""val x: Int = "nope"""", path = remembered)
 
-        assertEquals("/tmp/contract.kts", result.errors.first().path)
+        assertEquals(remembered, result.errors.first().path)
     }
 
     /**

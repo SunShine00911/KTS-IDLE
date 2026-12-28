@@ -25,7 +25,17 @@ class ProcessSessionWorkingDirectoryTest {
 
     @AfterEach
     fun tearDown() {
+        val pid = process.childPid
         process.close()
+        // ADR-0072: the child's working directory is now inside @TempDir. Windows refuses to
+        // delete a directory a still-exiting process holds as its current directory, so let
+        // the kill finish before JUnit removes the tree.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (pid != null && System.currentTimeMillis() < deadline &&
+            ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+        ) {
+            Thread.sleep(20)
+        }
     }
 
     @Test
